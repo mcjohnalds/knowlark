@@ -1,0 +1,271 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func connect(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := newServer(newStore()).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cs.Close()
+		ss.Close()
+	})
+	return cs
+}
+
+func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return res
+}
+
+func texts(t *testing.T, res *mcp.CallToolResult) []string {
+	t.Helper()
+	var out []string
+	for _, c := range res.Content {
+		tc, ok := c.(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("want text content, got %T", c)
+		}
+		out = append(out, tc.Text)
+	}
+	return out
+}
+
+func TestQuizSession(t *testing.T) {
+	cs := connect(t)
+
+	call(t, cs, "cram_topic_upsert", map[string]any{
+		"id":      "interchange-fees",
+		"content": "# Interchange fees\n\nIssuers charge...",
+	})
+
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":["interchange-fees"]}` {
+		t.Errorf("topic list = %s", got)
+	}
+
+	got := texts(t, call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "interchange-fees"}))
+	want := []string{
+		`{"topic":{"id":"interchange-fees","content":"# Interchange fees\n\nIssuers charge..."}}`,
+		"Page 1 of 1.",
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("get topic = %q, want %q", got, want)
+	}
+
+	// A weak answer schedules the concept for later.
+	got = texts(t, call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id":        "interchange-fees",
+		"concept_id":      "cross-border-surcharge",
+		"concept_content": "Cross border adds a surcharge",
+		"question":        "Why does a cross border sale cost the merchant more?",
+		"answer":          "Because of currency conversion I think",
+		"score":           40,
+	}))
+	if got[0] != "Recorded. Concept `cross-border-surcharge` is now scheduled." {
+		t.Errorf("record attempt = %q", got[0])
+	}
+
+	// A strong answer masters it, and the topic runs dry.
+	got = texts(t, call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id":   "interchange-fees",
+		"concept_id": "cross-border-surcharge",
+		"question":   "Which party sets the cross border surcharge?",
+		"answer":     "The card network",
+		"score":      90,
+	}))
+	if got[0] != "Recorded. Concept `cross-border-surcharge` is now mastered. Congratulate the user." {
+		t.Errorf("record attempt = %q", got[0])
+	}
+	if !strings.Contains(got[1], "has no due concepts remaining") {
+		t.Errorf("want no due concepts message, got %q", got[1])
+	}
+
+	got = texts(t, call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "interchange-fees"}))
+	if !strings.Contains(got[1], `"status":"mastered"`) {
+		t.Errorf("want mastered concept, got %q", got[1])
+	}
+	// Only the last attempts are kept, both of them here.
+	if !strings.Contains(got[1], `"score":40`) || !strings.Contains(got[1], `"score":90`) {
+		t.Errorf("want both attempts, got %q", got[1])
+	}
+}
+
+func TestRecordAttemptErrors(t *testing.T) {
+	cs := connect(t)
+
+	res := call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id": "nope", "concept_id": "c", "question": "q", "answer": "a", "score": 50,
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown topic") {
+		t.Errorf("want unknown topic error, got %q", texts(t, res))
+	}
+
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	res = call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "new", "question": "q", "answer": "a", "score": 50,
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "`concept_content` is required") {
+		t.Errorf("want missing content error, got %q", texts(t, res))
+	}
+
+	// The schema rejects an out of range score before the handler sees it.
+	res = call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"question": "q", "answer": "a", "score": 101,
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "greater than 100") {
+		t.Errorf("want score range error, got %q", texts(t, res))
+	}
+}
+
+func TestUpdateLastAttempt(t *testing.T) {
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+
+	res := call(t, cs, "cram_quiz_update_last_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "c", "score": 70,
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown concept") {
+		t.Errorf("want unknown concept error, got %q", texts(t, res))
+	}
+
+	call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"question": "q", "answer": "a", "score": 90,
+	})
+	if got := texts(t, call(t, cs, "cram_quiz_update_last_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "c", "score": 30,
+	}))[0]; got != "Updated." {
+		t.Errorf("update = %q", got)
+	}
+
+	// Dropping the score undoes the mastery it earned.
+	got := texts(t, call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "t"}))
+	if !strings.Contains(got[1], `"status":"scheduled"`) || !strings.Contains(got[1], `"score":30`) {
+		t.Errorf("want rescored concept, got %q", got[1])
+	}
+}
+
+func TestTopicSplit(t *testing.T) {
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "src", "content": "c"})
+	for _, id := range []string{"a", "b"} {
+		call(t, cs, "cram_quiz_record_attempt", map[string]any{
+			"topic_id": "src", "concept_id": id, "concept_content": id,
+			"question": "q", "answer": "a", "score": 50,
+		})
+	}
+
+	// Leaving a concept behind is rejected.
+	res := call(t, cs, "cram_topic_split", map[string]any{
+		"source": "src",
+		"new_topics": []any{
+			map[string]any{"topic": "one", "content": "1", "concept_ids": []any{"a"}},
+			map[string]any{"topic": "two", "content": "2", "concept_ids": []any{}},
+		},
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "not assigned") {
+		t.Errorf("want unassigned concept error, got %q", texts(t, res))
+	}
+
+	got := texts(t, call(t, cs, "cram_topic_split", map[string]any{
+		"source": "src",
+		"new_topics": []any{
+			map[string]any{"topic": "one", "content": "1", "concept_ids": []any{"a"}},
+			map[string]any{"topic": "two", "content": "2", "concept_ids": []any{"b"}},
+		},
+	}))[0]
+	if got != "Split topic `src` into `one`, `two`." {
+		t.Errorf("split = %q", got)
+	}
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":["one","two"]}` {
+		t.Errorf("topic list = %s", got)
+	}
+	if got := texts(t, call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "two"}))[1]; !strings.Contains(got, `"id":"b"`) {
+		t.Errorf("want concept b in topic two, got %q", got)
+	}
+}
+
+func TestUpsertTooLarge(t *testing.T) {
+	cs := connect(t)
+	res := call(t, cs, "cram_topic_upsert", map[string]any{
+		"id":      "big",
+		"content": strings.Repeat("x", maxChars+1),
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Call `cram_topic_split`") {
+		t.Errorf("want split advice, got %q", texts(t, res))
+	}
+}
+
+func TestGetTopicPagination(t *testing.T) {
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
+		call(t, cs, "cram_quiz_record_attempt", map[string]any{
+			"topic_id": "t", "concept_id": id, "concept_content": strings.Repeat("x", 5000),
+			"question": "q", "answer": "a", "score": 50,
+		})
+	}
+
+	var seen int
+	cursor := ""
+	for page := 1; ; page++ {
+		args := map[string]any{"id": "t"}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		got := texts(t, call(t, cs, "cram_quiz_get_topic", args))
+		footer := got[len(got)-1]
+		if !strings.HasPrefix(footer, "Page ") {
+			t.Fatalf("want footer, got %q", footer)
+		}
+		if (page == 1) != strings.Contains(got[0], `"topic":`) {
+			t.Errorf("page %d topic block = %q", page, got[0])
+		}
+		seen += len(got) - 1
+		if !strings.Contains(footer, "cursor") {
+			if page < 3 {
+				t.Errorf("want more than %d pages", page)
+			}
+			break
+		}
+		cursor = strings.Split(footer, "`")[3]
+	}
+	if seen != 11 { // one topic block plus ten concepts
+		t.Errorf("saw %d blocks, want 11", seen)
+	}
+
+	res := call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "t", "cursor": "nope"})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown cursor") {
+		t.Errorf("want unknown cursor error, got %q", texts(t, res))
+	}
+}
+
+func TestQuizPrompt(t *testing.T) {
+	res, err := connect(t).GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "cram-quiz"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Messages[0].Content.(*mcp.TextContent).Text
+	if got != "Quiz me. Call `cram_quiz_help` if you haven't already." {
+		t.Errorf("prompt = %q", got)
+	}
+}
