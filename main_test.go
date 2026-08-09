@@ -82,6 +82,9 @@ func TestQuizSession(t *testing.T) {
 	if got[0] != "Recorded. Concept `cross-border-surcharge` is now scheduled." {
 		t.Errorf("record attempt = %q", got[0])
 	}
+	if !strings.Contains(got[1], "no due concepts right now") {
+		t.Errorf("want nothing due message, got %q", got[1])
+	}
 
 	// A strong answer masters it, and the topic runs dry.
 	got = texts(t, call(t, cs, "cram_quiz_record_attempt", map[string]any{

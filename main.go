@@ -129,13 +129,16 @@ type topic struct {
 	order []string
 }
 
-func (t *topic) hasDue(now time.Time) bool {
+func (t *topic) counts(now time.Time) (due, mastered int) {
 	for _, c := range t.concepts {
-		if c.status(now) == "due" {
-			return true
+		switch c.status(now) {
+		case "due":
+			due++
+		case "mastered":
+			mastered++
 		}
 	}
-	return false
+	return due, mastered
 }
 
 // store holds every topic in memory. It is shared by every session because the
@@ -351,10 +354,15 @@ func (s *store) recordAttempt(_ context.Context, _ *mcp.CallToolRequest, in reco
 	} else {
 		texts = append(texts, fmt.Sprintf("Recorded. Concept `%s` is now scheduled.", c.id))
 	}
-	if !t.hasDue(now) {
-		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts remaining. Can you imagine any new "+
-			"concepts for the topic that the user should learn? If not, and the user has mastered every concept, "+
+	switch due, mastered := t.counts(now); {
+	case due > 0:
+	case mastered == len(t.concepts):
+		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts remaining and the user has mastered "+
+			"every concept. Can you imagine any new concepts for the topic that the user should learn? If not, "+
 			"congratulate the user and call `cram_topic_delete`.", t.id))
+	default:
+		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts right now. Invent a new concept from "+
+			"the topic's content, or move to another topic.", t.id))
 	}
 	texts = append(texts, disputeText)
 	return textResult(texts...), nil, nil
