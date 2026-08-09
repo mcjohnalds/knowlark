@@ -20,7 +20,7 @@ import (
 const maxChars = 20000
 
 // passScore is the score at or above which the user has recalled a concept.
-const passScore = 80
+const passScore = 85
 
 // maxAttempts is how many attempts a concept keeps before the oldest is dropped.
 const maxAttempts = 5
