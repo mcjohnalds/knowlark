@@ -573,7 +573,7 @@ func newMux(cfg *config) *http.ServeMux {
 	if cfg != nil {
 		a := newAuthServer(cfg)
 		a.routes(mux)
-		handler = cors(a.requireToken(mcpHandler(s)))
+		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s))))
 	}
 	mux.Handle("/mcp", handler)
 
@@ -588,6 +588,20 @@ func newMux(cfg *config) *http.ServeMux {
 			"MCP endpoint: %s/mcp\n", baseOf(cfg, r))
 	})
 	return mux
+}
+
+// forwardedAuth puts the caller's bearer token back where the rest of the
+// server looks for it. CloudFront signs its request to the function URL in the
+// Authorization header, so the Lambda@Edge function copies the original aside
+// first. Nothing else can set it, because a request that arrived any other way
+// carries no valid signature and never reaches the function at all.
+func forwardedAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
+			r.Header.Set("Authorization", v)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // cors lets browser based MCP clients call the endpoint. The endpoint carries a
