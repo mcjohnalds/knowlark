@@ -9,31 +9,16 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // maxChars caps every tool call and every tool response.
 const maxChars = 20000
-
-// passScore is the score at or above which the user has recalled a concept.
-const passScore = 85
-
-// maxAttempts is how many attempts a concept keeps before the oldest is dropped.
-const maxAttempts = 5
-
-// intervals[n] is how long a concept rests after a streak of n passes.
-var intervals = []time.Duration{
-	10 * time.Minute,
-	24 * time.Hour,
-	3 * 24 * time.Hour,
-	7 * 24 * time.Hour,
-	21 * 24 * time.Hour,
-	60 * 24 * time.Hour,
-}
 
 const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
 	"Pick one or two topics. Call `cram_quiz_get_topic` for topics not in your context window. " +
@@ -61,126 +46,6 @@ const instructions = "Cram MCP is a service that lets people cram knowledge into
 	"make some concepts about more than the topic, perhaps spanning multiple topics.\n\n" +
 	"# Topics\n\n" +
 	"When the user wants to create a topic, add information to Cram, etc then use `cram_topic_*` tools."
-
-// Store
-
-type attempt struct {
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
-	Score    int    `json:"score"`
-}
-
-type concept struct {
-	id       string
-	content  string
-	attempts []attempt
-	// streak counts consecutive passing attempts.
-	streak int
-	// dueAt is when the concept comes back around.
-	dueAt time.Time
-}
-
-// status is `due` once the rest interval has elapsed, `mastered` while the user
-// is passing, and `scheduled` while they are not.
-func (c *concept) status(now time.Time) string {
-	if c.dueAt.IsZero() || !now.Before(c.dueAt) {
-		return "due"
-	}
-	if c.streak > 0 {
-		return "mastered"
-	}
-	return "scheduled"
-}
-
-// schedule applies a score, growing the rest interval with the streak.
-func (c *concept) schedule(score int, now time.Time) {
-	if score >= passScore {
-		c.streak++
-	} else {
-		c.streak = 0
-	}
-	i := min(c.streak, len(intervals)-1)
-	c.dueAt = now.Add(intervals[i])
-}
-
-func (c *concept) record(a attempt, now time.Time) {
-	c.attempts = append(c.attempts, a)
-	if len(c.attempts) > maxAttempts {
-		c.attempts = c.attempts[len(c.attempts)-maxAttempts:]
-	}
-	c.schedule(a.Score, now)
-}
-
-// rescore replaces the score of the most recent attempt.
-func (c *concept) rescore(score int, now time.Time) {
-	last := &c.attempts[len(c.attempts)-1]
-	if last.Score >= passScore && c.streak > 0 {
-		c.streak-- // undo the streak the old score earned
-	}
-	last.Score = score
-	c.schedule(score, now)
-}
-
-type topic struct {
-	id       string
-	content  string
-	concepts map[string]*concept
-	// order keeps concepts in the order they were created.
-	order []string
-}
-
-func (t *topic) counts(now time.Time) (due, mastered int) {
-	for _, c := range t.concepts {
-		switch c.status(now) {
-		case "due":
-			due++
-		case "mastered":
-			mastered++
-		}
-	}
-	return due, mastered
-}
-
-// store holds every topic in memory. It is shared by every session because the
-// server has no auth yet.
-type store struct {
-	mu     sync.Mutex
-	topics map[string]*topic
-	order  []string
-}
-
-func newStore() *store {
-	return &store{topics: map[string]*topic{}}
-}
-
-func (s *store) topic(id string) *topic {
-	return s.topics[id]
-}
-
-func (s *store) upsert(id, content string) {
-	t := s.topics[id]
-	if t == nil {
-		t = &topic{id: id, concepts: map[string]*concept{}}
-		s.topics[id] = t
-		s.order = append(s.order, id)
-	}
-	t.content = content
-}
-
-func (s *store) delete(id string) {
-	delete(s.topics, id)
-	s.order = remove(s.order, id)
-}
-
-func remove(ids []string, id string) []string {
-	out := ids[:0]
-	for _, x := range ids {
-		if x != id {
-			out = append(out, x)
-		}
-	}
-	return out
-}
 
 // Tool results
 
@@ -212,11 +77,11 @@ type quizGetTopicIn struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"Cursor to get next page."`
 }
 
-func (s *store) quizGetTopic(_ context.Context, _ *mcp.CallToolRequest, in quizGetTopicIn) (*mcp.CallToolResult, any, error) {
+func (s *store) quizGetTopic(_ context.Context, req *mcp.CallToolRequest, in quizGetTopicIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	t := s.topic(in.ID)
+	t := s.caller(req).topic(in.ID)
 	if t == nil {
 		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
 	}
@@ -321,11 +186,11 @@ type recordAttemptIn struct {
 	Score          int    `json:"score"`
 }
 
-func (s *store) recordAttempt(_ context.Context, _ *mcp.CallToolRequest, in recordAttemptIn) (*mcp.CallToolResult, any, error) {
+func (s *store) recordAttempt(_ context.Context, req *mcp.CallToolRequest, in recordAttemptIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	t := s.topic(in.TopicID)
+	t := s.caller(req).topic(in.TopicID)
 	if t == nil {
 		return errorResult("Unknown topic `%s`. Call `cram_topic_upsert` first.", in.TopicID), nil, nil
 	}
@@ -374,11 +239,11 @@ type updateLastAttemptIn struct {
 	Score     int    `json:"score"`
 }
 
-func (s *store) updateLastAttempt(_ context.Context, _ *mcp.CallToolRequest, in updateLastAttemptIn) (*mcp.CallToolResult, any, error) {
+func (s *store) updateLastAttempt(_ context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	t := s.topic(in.TopicID)
+	t := s.caller(req).topic(in.TopicID)
 	if t == nil {
 		return errorResult("Unknown topic `%s`.", in.TopicID), nil, nil
 	}
@@ -395,11 +260,11 @@ func (s *store) updateLastAttempt(_ context.Context, _ *mcp.CallToolRequest, in 
 
 type topicListIn struct{}
 
-func (s *store) topicList(context.Context, *mcp.CallToolRequest, topicListIn) (*mcp.CallToolResult, any, error) {
+func (s *store) topicList(_ context.Context, req *mcp.CallToolRequest, _ topicListIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ids := s.order
+	ids := s.caller(req).order
 	if ids == nil {
 		ids = []string{}
 	}
@@ -412,11 +277,11 @@ type topicGetIn struct {
 	ID string `json:"id"`
 }
 
-func (s *store) topicGet(_ context.Context, _ *mcp.CallToolRequest, in topicGetIn) (*mcp.CallToolResult, any, error) {
+func (s *store) topicGet(_ context.Context, req *mcp.CallToolRequest, in topicGetIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	t := s.topic(in.ID)
+	t := s.caller(req).topic(in.ID)
 	if t == nil {
 		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
 	}
@@ -428,7 +293,7 @@ type topicUpsertIn struct {
 	Content string `json:"content"`
 }
 
-func (s *store) topicUpsert(_ context.Context, _ *mcp.CallToolRequest, in topicUpsertIn) (*mcp.CallToolResult, any, error) {
+func (s *store) topicUpsert(_ context.Context, req *mcp.CallToolRequest, in topicUpsertIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -439,7 +304,7 @@ func (s *store) topicUpsert(_ context.Context, _ *mcp.CallToolRequest, in topicU
 		return errorResult("Content too large. Call `cram_topic_split` to split `%s` into smaller topics "+
 			"then upsert again.", in.ID), nil, nil
 	}
-	s.upsert(in.ID, in.Content)
+	s.caller(req).upsert(in.ID, in.Content)
 	return textResult(fmt.Sprintf("Saved %s.", in.ID)), nil, nil
 }
 
@@ -454,11 +319,12 @@ type topicSplitIn struct {
 	NewTopics []newTopic `json:"new_topics"`
 }
 
-func (s *store) topicSplit(_ context.Context, _ *mcp.CallToolRequest, in topicSplitIn) (*mcp.CallToolResult, any, error) {
+func (s *store) topicSplit(_ context.Context, req *mcp.CallToolRequest, in topicSplitIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	src := s.topic(in.Source)
+	u := s.caller(req)
+	src := u.topic(in.Source)
 	if src == nil {
 		return errorResult("Unknown topic `%s`.", in.Source), nil, nil
 	}
@@ -476,7 +342,7 @@ func (s *store) topicSplit(_ context.Context, _ *mcp.CallToolRequest, in topicSp
 			return errorResult("Topic `%s` listed twice.", nt.Topic), nil, nil
 		}
 		seenTopic[nt.Topic] = true
-		if nt.Topic != in.Source && s.topic(nt.Topic) != nil {
+		if nt.Topic != in.Source && u.topic(nt.Topic) != nil {
 			return errorResult("Topic `%s` already exists.", nt.Topic), nil, nil
 		}
 		if len(nt.Content) > maxChars {
@@ -503,11 +369,11 @@ func (s *store) topicSplit(_ context.Context, _ *mcp.CallToolRequest, in topicSp
 		}
 	}
 
-	s.delete(in.Source)
+	u.delete(in.Source)
 	var names []string
 	for _, nt := range in.NewTopics {
-		s.upsert(nt.Topic, nt.Content)
-		t := s.topic(nt.Topic)
+		u.upsert(nt.Topic, nt.Content)
+		t := u.topic(nt.Topic)
 		for _, id := range nt.ConceptIDs {
 			t.concepts[id] = src.concepts[id]
 			t.order = append(t.order, id)
@@ -521,14 +387,15 @@ type topicDeleteIn struct {
 	ID string `json:"id"`
 }
 
-func (s *store) topicDelete(_ context.Context, _ *mcp.CallToolRequest, in topicDeleteIn) (*mcp.CallToolResult, any, error) {
+func (s *store) topicDelete(_ context.Context, req *mcp.CallToolRequest, in topicDeleteIn) (*mcp.CallToolResult, any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.topic(in.ID) == nil {
+	u := s.caller(req)
+	if u.topic(in.ID) == nil {
 		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
 	}
-	s.delete(in.ID)
+	u.delete(in.ID)
 	return textResult(fmt.Sprintf("Deleted %s.", in.ID)), nil, nil
 }
 
@@ -683,17 +550,87 @@ func marshal(v any) string {
 	return string(b)
 }
 
+// HTTP
+
+// mcpHandler serves MCP over streamable HTTP. Sessions are stateless and
+// responses are plain JSON, because a Lambda invocation cannot hold a session
+// open or stream to the client.
+func mcpHandler(s *store) http.Handler {
+	server := newServer(s)
+	return mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
+	)
+}
+
+// newMux builds the whole site. Without a config the server runs unauthenticated
+// on one shared knowledge base, which is how it runs locally.
+func newMux(cfg *config) *http.ServeMux {
+	mux := http.NewServeMux()
+	s := newStore()
+
+	handler := cors(mcpHandler(s))
+	if cfg != nil {
+		a := newAuthServer(cfg)
+		a.routes(mux)
+		handler = cors(a.requireToken(mcpHandler(s)))
+	}
+	mux.Handle("/mcp", handler)
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-store")
+		fmt.Fprintf(w, "Cram MCP lets you cram knowledge into your human brain as fast as possible.\n\n"+
+			"MCP endpoint: %s/mcp\n", baseOf(cfg, r))
+	})
+	return mux
+}
+
+// cors lets browser based MCP clients call the endpoint. The endpoint carries a
+// bearer token rather than a cookie, so any origin may call it.
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func baseOf(cfg *config, r *http.Request) string {
+	if cfg != nil {
+		return cfg.baseURL
+	}
+	return "http://" + r.Host
+}
+
 func main() {
+	cfg, err := configFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg == nil {
+		log.Print("no BASE_URL, running without auth on one shared knowledge base")
+	}
+	mux := newMux(cfg)
+
+	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
+		lambda.Start(httpadapter.NewV2(mux).ProxyWithContext)
+		return
+	}
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "localhost:8080"
 	}
-	server := newServer(newStore())
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return server
-	}, nil)
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
 	log.Printf("listening on %s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)

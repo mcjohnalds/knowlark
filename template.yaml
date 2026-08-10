@@ -1,0 +1,178 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Cram MCP server, its OAuth 2.1 authorization server, the function URL in front of it, and the Cognito user pool behind the sign in page.
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: Bucket holding the built Lambda package.
+  CodeKey:
+    Type: String
+    Description: Key of the built Lambda package.
+  BaseUrl:
+    Type: String
+    Default: ""
+    Description: >-
+      Public URL of the server, with no trailing slash. The function URL is only
+      known once the stack exists, so deploy.sh leaves this empty on the first
+      pass and fills it in on the second.
+
+Conditions:
+  Deployed: !Not [!Equals [!Ref BaseUrl, ""]]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}
+      RetentionInDays: 14
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Description: Cram MCP server.
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 30
+      # The knowledge base, the authorization codes, and the token signing key
+      # all live in the process, so a second process means a second, unrelated
+      # set of them. Reserving one execution would say so, but a new account is
+      # capped at ten concurrent executions and AWS will not let any of them be
+      # reserved. Both problems go away once the store moves to DSQL.
+      Role: !GetAtt Role.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          # Never empty, so the server never runs unauthenticated in AWS. Until
+          # the second deploy pass fills in the real URL, every request fails.
+          BASE_URL: !If [Deployed, !Ref BaseUrl, https://unconfigured.invalid]
+          COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+
+  # The public face of the server, and the source of its HTTPS certificate.
+  # The server checks a bearer token on every request itself, so the URL is
+  # open. CloudFront goes in front of this once there is a domain and a WAF to
+  # attach, and it will need a way past OAC, which replaces the caller's
+  # Authorization header with its own signature.
+  Url:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Function.Arn
+      AuthType: NONE
+      InvokeMode: BUFFERED
+
+  # An open function URL needs two statements, not one. Since October 2025
+  # Lambda checks lambda:InvokeFunction as well, and grants with only
+  # lambda:InvokeFunctionUrl get a 403 that never reaches the function.
+  UrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt Function.Arn
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt Function.Arn
+      Action: lambda:InvokeFunction
+      Principal: "*"
+      # Keeps this grant to the URL, rather than opening up every other way of
+      # invoking the function.
+      InvokedViaFunctionUrl: true
+
+  # Cognito serves the sign in page and nothing else. Its tokens stay on the
+  # server, and MCP clients only ever see tokens Cram issued.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Ref AWS::StackName
+      # Passwordless email OTP needs the Essentials tier.
+      UserPoolTier: ESSENTIALS
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      Policies:
+        SignInPolicy:
+          # Cognito insists PASSWORD stays on the list. Managed login offers
+          # the email code alongside it, so nobody has to pick a password.
+          AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]
+      EmailAuthenticationSubject: Your Cram sign in code
+      EmailAuthenticationMessage: "Your Cram sign in code is {####}."
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      DeletionProtection: INACTIVE
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub ${AWS::StackName}-${AWS::AccountId}
+      # Managed login. Version 1, the old hosted UI, cannot do passwordless.
+      ManagedLoginVersion: 2
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Ref AWS::StackName
+      # A public client. PKCE binds the exchange, and the redirect URI is this
+      # server, so there is no secret to keep.
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      CallbackURLs:
+        - !If [Deployed, !Sub "${BaseUrl}/callback", https://unconfigured.invalid/callback]
+      LogoutURLs:
+        - !If [Deployed, !Sub "${BaseUrl}/", https://unconfigured.invalid/]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+
+  Branding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref UserPoolClient
+      UseCognitoProvidedValues: true
+
+Outputs:
+  SiteUrl:
+    Description: Public URL of the server. deploy.sh drops the trailing slash to get BaseUrl.
+    Value: !GetAtt Url.FunctionUrl
+  McpUrl:
+    Description: MCP endpoint.
+    Value: !Sub
+      - ${Base}mcp
+      - Base: !GetAtt Url.FunctionUrl
+  SignInUrl:
+    Description: Sign in without a client asking.
+    Value: !Sub
+      - ${Base}login
+      - Base: !GetAtt Url.FunctionUrl
+  UserPoolId:
+    Value: !Ref UserPool

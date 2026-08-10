@@ -3,6 +3,8 @@ module github.com/mcjohnalds/cram-mcp
 go 1.26.5
 
 require (
+	github.com/aws/aws-lambda-go v1.54.0
+	github.com/awslabs/aws-lambda-go-api-proxy v0.16.2
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 )
