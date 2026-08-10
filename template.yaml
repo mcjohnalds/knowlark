@@ -20,7 +20,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}
-      RetentionInDays: 14
+      RetentionInDays: 90
 
   Role:
     Type: AWS::IAM::Role
