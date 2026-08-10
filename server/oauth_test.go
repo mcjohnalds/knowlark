@@ -17,8 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// fakeCognito stands in for the hosted sign in page. It signs in whoever the
-// `user` query parameter names, without asking anything.
 func fakeCognito(t *testing.T, user string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -45,13 +43,10 @@ func fakeCognito(t *testing.T, user string) *httptest.Server {
 	return s
 }
 
-// site is a running Cram server with auth turned on, plus a browser to drive it.
 type site struct {
-	t       *testing.T
-	url     string
-	browser *http.Client
-	// clientRedirect is where the MCP client asked to be sent back to. The
-	// browser stops rather than following it, since nothing is listening there.
+	t              *testing.T
+	url            string
+	browser        *http.Client
 	clientRedirect *url.URL
 }
 
@@ -59,8 +54,6 @@ func newSite(t *testing.T, user string) *site {
 	t.Helper()
 	cognito := fakeCognito(t, user)
 
-	// The server needs its own base URL to build the config, so it starts out
-	// delegating to a mux that does not exist yet.
 	var s site
 	var mux http.Handler
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +117,6 @@ func decode(t *testing.T, res *http.Response) map[string]any {
 	return out
 }
 
-// register registers an MCP client and returns its client id.
 func (s *site) register(name string, redirects ...string) string {
 	s.t.Helper()
 	b, _ := json.Marshal(map[string]any{"client_name": name, "redirect_uris": redirects})
@@ -164,8 +156,6 @@ func (s *site) authorizeURL(clientID, challenge string) string {
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
-// authorize walks the whole browser flow and returns the authorization code the
-// client would have received.
 func (s *site) authorize(clientID, challenge string) string {
 	s.t.Helper()
 	res := s.get(s.authorizeURL(clientID, challenge))
@@ -194,7 +184,6 @@ func (s *site) authorize(clientID, challenge string) string {
 	return code
 }
 
-// exchange redeems an authorization code.
 func (s *site) exchange(clientID, code, verifier string) *http.Response {
 	s.t.Helper()
 	return s.postForm("/token", url.Values{
@@ -206,7 +195,6 @@ func (s *site) exchange(clientID, code, verifier string) *http.Response {
 	})
 }
 
-// connectMCP opens an MCP session carrying the access token.
 func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 	s.t.Helper()
 	http := *s.browser
@@ -237,7 +225,6 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-// signIn runs the whole flow and returns an access token.
 func (s *site) signIn() (clientID, accessToken, refreshToken string) {
 	s.t.Helper()
 	clientID = s.register("Test Client", redirectURI)
@@ -284,7 +271,6 @@ func TestMCPNeedsAToken(t *testing.T) {
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no token = %d, want 401", res.StatusCode)
 	}
-	// The client learns where to authorize from this header.
 	want := s.url + "/.well-known/oauth-protected-resource"
 	if got := res.Header.Get("WWW-Authenticate"); !strings.Contains(got, want) {
 		t.Errorf("WWW-Authenticate = %q, want it to name %q", got, want)
@@ -301,7 +287,6 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A second user of the same server sees none of the first user's topics.
 	b := newSite(t, "user-b")
 	_, accessB, _ := b.signIn()
 	res, err := b.connectMCP(accessB).CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
@@ -328,7 +313,6 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	clientID := s.register("Test Client", redirectURI)
 	_, challenge := pkce()
 
-	// An unregistered redirect URI never gets an error redirected to it.
 	res := s.get("/authorize?" + url.Values{
 		"response_type": {"code"}, "client_id": {clientID},
 		"redirect_uri":   {"http://evil.example/callback"},
@@ -341,7 +325,6 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 		t.Error("an unregistered redirect URI was followed")
 	}
 
-	// A client that skips PKCE is turned away.
 	s.browser.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		s.clientRedirect = req.URL
 		return http.ErrUseLastResponse
@@ -359,8 +342,6 @@ func TestConsentIsPerClient(t *testing.T) {
 	s := newSite(t, "user-a")
 	s.signIn()
 
-	// The user is signed in now, but a second client still has to be approved,
-	// so a client someone else registered cannot ride the session.
 	other := s.register("Another Client", redirectURI)
 	_, challenge := pkce()
 	res := s.get(s.authorizeURL(other, challenge))
@@ -391,7 +372,6 @@ func TestCodeIsSingleUse(t *testing.T) {
 	}
 	body(t, res)
 
-	// Replaying the code revokes what the first exchange handed out.
 	res = s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("refresh after a replayed code = %d, want 400", res.StatusCode)
@@ -425,7 +405,6 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 		t.Error("refresh token was not rotated")
 	}
 
-	// Using the old token again means it leaked, so the new one dies too.
 	res = s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("reused refresh token = %d, want 400", res.StatusCode)
@@ -509,7 +488,6 @@ func TestMatchRedirect(t *testing.T) {
 		{"https://app.example/cb", true},
 		{"https://app.example/cb2", false},
 		{"https://evil.example/cb", false},
-		// A loopback client only learns its port when it opens its listener.
 		{"http://127.0.0.1:51234/callback", true},
 		{"http://127.0.0.1:51234/other", false},
 		{"https://127.0.0.1:51234/callback", false},

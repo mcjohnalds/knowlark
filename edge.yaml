@@ -1,31 +1,17 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: >-
-  The two things CloudFront can only read out of us-east-1: the TLS certificate
-  for the domain, and the Lambda@Edge function that sits between CloudFront and
-  the function URL.
+Description: Certificate and edge function.
 
 Parameters:
   DomainName:
     Type: String
-    Description: Domain the certificate covers.
   HostedZoneId:
     Type: String
-    Description: Zone the validation record goes into.
   Code:
     Type: String
-    Description: >-
-      Contents of edge/index.js, which deploy.sh reads. Inline code stops at
-      4096 characters, and so does a parameter, so the file has to stay small.
   CodeHash:
     Type: String
-    Description: >-
-      Hash of the code. CloudFormation publishes a Lambda version once and
-      never again, so the hash goes in the version's description to make a
-      code change look like a new version.
 
 Resources:
-  # Creation blocks until the record resolves, which means until the zone is
-  # delegated at the registrar.
   Certificate:
     Type: AWS::CertificateManager::Certificate
     Properties:
@@ -48,32 +34,28 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
 
-  # Why this function exists is explained in edge/index.js.
   Function:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub ${AWS::StackName}-edge
-      Description: Repairs what an origin access control breaks.
       Runtime: nodejs22.x
       Handler: index.handler
       Role: !GetAtt Role.Arn
-      # Lambda@Edge allows no environment variables and no more than five
-      # seconds on an origin request.
       Timeout: 5
       MemorySize: 128
       Code:
         ZipFile: !Ref Code
 
-  # CloudFront takes a version, never $LATEST.
   Version:
     Type: AWS::Lambda::Version
     Properties:
       FunctionName: !Ref Function
+      # Goes in the version description so that a change publishes a new
+      # version.
       Description: !Ref CodeHash
 
 Outputs:
   CertificateArn:
     Value: !Ref Certificate
   EdgeFunctionArn:
-    Description: Version ARN, which is what a distribution needs.
     Value: !Ref Version

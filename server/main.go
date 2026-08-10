@@ -1,4 +1,3 @@
-// Cram MCP server.
 package main
 
 import (
@@ -17,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// maxChars caps every tool call and every tool response.
 const maxChars = 20000
 
 const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
@@ -47,8 +45,6 @@ const instructions = "Cram MCP is a service that lets people cram knowledge into
 	"# Topics\n\n" +
 	"When the user wants to create a topic, add information to Cram, etc then use `cram_topic_*` tools."
 
-// Tool results
-
 func textResult(texts ...string) *mcp.CallToolResult {
 	res := &mcp.CallToolResult{}
 	for _, t := range texts {
@@ -63,8 +59,6 @@ func errorResult(format string, a ...any) *mcp.CallToolResult {
 		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, a...)}},
 	}
 }
-
-// Tools
 
 type quizHelpIn struct{}
 
@@ -118,8 +112,6 @@ type conceptOut struct {
 	Attempts []attempt `json:"attempts"`
 }
 
-// topicBlocks renders one block for the topic followed by one per concept, plus
-// the concept id each block belongs to, empty for the topic block.
 func topicBlocks(t *topic, now time.Time) (blocks, ids []string) {
 	blocks = append(blocks, marshal(struct {
 		Topic topicOut `json:"topic"`
@@ -140,8 +132,6 @@ func topicBlocks(t *topic, now time.Time) (blocks, ids []string) {
 	return blocks, ids
 }
 
-// packPages greedily fills pages up to the response cap, leaving room for the
-// footer. Every page holds at least one block.
 func packPages(blocks []string) [][]string {
 	limit := maxChars - 500
 	var pages [][]string
@@ -158,7 +148,6 @@ func packPages(blocks []string) [][]string {
 	return append(pages, page)
 }
 
-// endOf returns the index just past the last block of a page.
 func endOf(pages [][]string, page int) int {
 	n := 0
 	for i := 0; i <= page; i++ {
@@ -167,7 +156,6 @@ func endOf(pages [][]string, page int) int {
 	return n
 }
 
-// pageAfter finds the page starting just after the block named by the cursor.
 func pageAfter(pages [][]string, ids []string, cursor string) (int, bool) {
 	for page := 0; page+1 < len(pages); page++ {
 		if ids[endOf(pages, page)-1] == cursor {
@@ -332,7 +320,6 @@ func (s *store) topicSplit(_ context.Context, req *mcp.CallToolRequest, in topic
 		return errorResult("A split needs at least two new topics."), nil, nil
 	}
 
-	// Every new topic needs a free id and content within the cap.
 	seenTopic := map[string]bool{}
 	for _, nt := range in.NewTopics {
 		if nt.Topic == "" {
@@ -350,7 +337,6 @@ func (s *store) topicSplit(_ context.Context, req *mcp.CallToolRequest, in topic
 		}
 	}
 
-	// Every concept of the source moves to exactly one new topic.
 	moved := map[string]bool{}
 	for _, nt := range in.NewTopics {
 		for _, id := range nt.ConceptIDs {
@@ -398,8 +384,6 @@ func (s *store) topicDelete(_ context.Context, req *mcp.CallToolRequest, in topi
 	u.delete(in.ID)
 	return textResult(fmt.Sprintf("Deleted %s.", in.ID)), nil, nil
 }
-
-// Server
 
 func newServer(s *store) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
@@ -476,7 +460,6 @@ func newServer(s *store) *mcp.Server {
 	return server
 }
 
-// scoreSchema infers a schema and bounds its score to 0-100.
 func scoreSchema[T any]() *jsonschema.Schema {
 	s := inferSchema[T]()
 	score := s.Properties["score"]
@@ -485,7 +468,6 @@ func scoreSchema[T any]() *jsonschema.Schema {
 	return s
 }
 
-// splitSchema infers a schema and demands at least two new topics.
 func splitSchema() *jsonschema.Schema {
 	s := inferSchema[topicSplitIn]()
 	s.Properties["new_topics"].MinItems = jsonschema.Ptr(2)
@@ -500,9 +482,6 @@ func inferSchema[T any]() *jsonschema.Schema {
 	return s
 }
 
-// capMiddleware keeps tool calls and tool responses under the character cap.
-// Oversized topic content is left to cram_topic_upsert and cram_topic_split,
-// which answer with actionable advice instead.
 func capMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 	ownsCap := map[string]bool{"cram_topic_upsert": true, "cram_topic_split": true}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -519,7 +498,6 @@ func capMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
-// truncate trims a result's text blocks down to the character cap.
 func truncate(res *mcp.CallToolResult) {
 	left := maxChars
 	for i, c := range res.Content {
@@ -550,11 +528,6 @@ func marshal(v any) string {
 	return string(b)
 }
 
-// HTTP
-
-// mcpHandler serves MCP over streamable HTTP. Sessions are stateless and
-// responses are plain JSON, because a Lambda invocation cannot hold a session
-// open or stream to the client.
 func mcpHandler(s *store) http.Handler {
 	server := newServer(s)
 	return mcp.NewStreamableHTTPHandler(
@@ -563,8 +536,6 @@ func mcpHandler(s *store) http.Handler {
 	)
 }
 
-// newMux builds the whole site. Without a config the server runs unauthenticated
-// on one shared knowledge base, which is how it runs locally.
 func newMux(cfg *config) *http.ServeMux {
 	mux := http.NewServeMux()
 	s := newStore()
@@ -590,11 +561,6 @@ func newMux(cfg *config) *http.ServeMux {
 	return mux
 }
 
-// forwardedAuth puts the caller's bearer token back where the rest of the
-// server looks for it. CloudFront signs its request to the function URL in the
-// Authorization header, so the Lambda@Edge function copies the original aside
-// first. Nothing else can set it, because a request that arrived any other way
-// carries no valid signature and never reaches the function at all.
 func forwardedAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
@@ -604,8 +570,6 @@ func forwardedAuth(next http.Handler) http.Handler {
 	})
 }
 
-// cors lets browser based MCP clients call the endpoint. The endpoint carries a
-// bearer token rather than a cookie, so any origin may call it.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")

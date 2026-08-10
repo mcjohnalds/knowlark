@@ -1,16 +1,11 @@
-// Lambda@Edge, between CloudFront and the Lambda function URL.
-//
-// An origin access control locks the function URL to one distribution, which
-// is the only way to shut it that cannot be worked around by finding its
-// address. It costs two repairs, both of which have to happen at the edge.
+// The CloudFront signature needs the Authorization header, so the caller's
+// bearer token moves to X-Forwarded-Authorization. The signature also covers
+// the body, so this function adds x-amz-content-sha256. On the way back, the
+// function URL renames WWW-Authenticate, and this function renames it back.
 'use strict';
 
 const crypto = require('crypto');
 
-// The signature goes in the Authorization header, which is where MCP clients
-// put their bearer token, so the token moves aside. Lambda also rejects any
-// signature that does not cover the body, and CloudFront only hashes a body
-// it is handed.
 function onRequest(request) {
   const headers = request.headers;
   if (headers.authorization) {
@@ -36,10 +31,6 @@ function onRequest(request) {
   return request;
 }
 
-// A function URL renames WWW-Authenticate, and a client that cannot read that
-// header never finds the authorization server. A CloudFront function cannot
-// put it back, since viewer response functions do not run on the 401 that is
-// the only response carrying it.
 function onResponse(response) {
   const headers = response.headers;
   const remapped = headers['x-amzn-remapped-www-authenticate'];

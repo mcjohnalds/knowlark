@@ -2,15 +2,6 @@
 # Build Cram MCP and deploy it to AWS.
 #
 #   AWS_PROFILE=sandbox ./deploy.sh
-#
-# The server's own URL is part of its config: it is the OAuth issuer, the
-# resource every access token names, and the redirect URI Cognito sends the
-# user back to. The URL is a domain we chose, so one pass is enough.
-#
-# Two stacks, because CloudFront only reads certificates and edge functions
-# out of us-east-1.
-# The hosted zone is neither. It is made by hand, once, for the whole account.
-# See readme.md.
 
 set -o pipefail
 
@@ -24,7 +15,6 @@ die() {
   exit 1
 }
 
-# output <region> <stack> <key>
 output() {
   aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
     --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue" \
@@ -62,9 +52,6 @@ if ! aws s3api head-bucket --bucket "$bucket" --region "$region" \
 fi
 aws s3 cp bootstrap.zip "s3://$bucket/$key" >/dev/null || die "upload failed"
 
-# The edge function's code goes in as a parameter rather than on the command
-# line, since it runs to several lines. The first run of this sits waiting for
-# the certificate, which stays pending until the zone is delegated.
 jq -n --rawfile code edge/index.js --arg domain "$domain" \
   --arg zone "$zone_id" --arg hash "$(shasum -a 256 edge/index.js |
     cut -c1-16)" '[

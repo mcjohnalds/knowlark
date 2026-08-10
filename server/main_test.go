@@ -70,7 +70,6 @@ func TestQuizSession(t *testing.T) {
 		t.Errorf("get topic = %q, want %q", got, want)
 	}
 
-	// A weak answer schedules the concept for later.
 	got = texts(t, call(t, cs, "cram_quiz_record_attempt", map[string]any{
 		"topic_id":        "interchange-fees",
 		"concept_id":      "cross-border-surcharge",
@@ -86,7 +85,6 @@ func TestQuizSession(t *testing.T) {
 		t.Errorf("want nothing due message, got %q", got[1])
 	}
 
-	// A strong answer masters it, and the topic runs dry.
 	got = texts(t, call(t, cs, "cram_quiz_record_attempt", map[string]any{
 		"topic_id":   "interchange-fees",
 		"concept_id": "cross-border-surcharge",
@@ -105,7 +103,6 @@ func TestQuizSession(t *testing.T) {
 	if !strings.Contains(got[1], `"status":"mastered"`) {
 		t.Errorf("want mastered concept, got %q", got[1])
 	}
-	// Only the last attempts are kept, both of them here.
 	if !strings.Contains(got[1], `"score":40`) || !strings.Contains(got[1], `"score":90`) {
 		t.Errorf("want both attempts, got %q", got[1])
 	}
@@ -129,7 +126,6 @@ func TestRecordAttemptErrors(t *testing.T) {
 		t.Errorf("want missing content error, got %q", texts(t, res))
 	}
 
-	// The schema rejects an out of range score before the handler sees it.
 	res = call(t, cs, "cram_quiz_record_attempt", map[string]any{
 		"topic_id": "t", "concept_id": "c", "concept_content": "x",
 		"question": "q", "answer": "a", "score": 101,
@@ -160,7 +156,6 @@ func TestUpdateLastAttempt(t *testing.T) {
 		t.Errorf("update = %q", got)
 	}
 
-	// Dropping the score undoes the mastery it earned.
 	got := texts(t, call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "t"}))
 	if !strings.Contains(got[1], `"status":"scheduled"`) || !strings.Contains(got[1], `"score":30`) {
 		t.Errorf("want rescored concept, got %q", got[1])
@@ -177,7 +172,6 @@ func TestTopicSplit(t *testing.T) {
 		})
 	}
 
-	// Leaving a concept behind is rejected.
 	res := call(t, cs, "cram_topic_split", map[string]any{
 		"source": "src",
 		"new_topics": []any{
@@ -252,7 +246,7 @@ func TestGetTopicPagination(t *testing.T) {
 		}
 		cursor = strings.Split(footer, "`")[3]
 	}
-	if seen != 11 { // one topic block plus ten concepts
+	if seen != 11 {
 		t.Errorf("saw %d blocks, want 11", seen)
 	}
 

@@ -1,27 +1,19 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Cram MCP server, its OAuth 2.1 authorization server, the CloudFront distribution in front of it, and the Cognito user pool behind the sign in page.
+Description: Cram MCP server, its CloudFront distribution, and its Cognito user pool.
 
 Parameters:
   CodeBucket:
     Type: String
-    Description: Bucket holding the built Lambda package.
   CodeKey:
     Type: String
-    Description: Key of the built Lambda package.
   DomainName:
     Type: String
-    Description: >-
-      Public domain of the server. Choosing it rather than discovering it is
-      what lets the server be handed its own URL on the first deploy.
   HostedZoneId:
     Type: String
-    Description: Zone the domain's record goes into.
   CertificateArn:
     Type: String
-    Description: Certificate for the domain, in us-east-1, from edge.yaml.
   EdgeFunctionArn:
     Type: String
-    Description: Lambda@Edge version, in us-east-1, from edge.yaml.
 
 Resources:
   LogGroup:
@@ -53,25 +45,16 @@ Resources:
       Architectures: [arm64]
       MemorySize: 256
       Timeout: 30
-      # The knowledge base, the authorization codes, and the token signing key
-      # all live in the process, so a second process means a second, unrelated
-      # set of them. Reserving one execution would say so, but a new account is
-      # capped at ten concurrent executions and AWS will not let any of them be
-      # reserved. Both problems go away once the store moves to DSQL.
       Role: !GetAtt Role.Arn
       Code:
         S3Bucket: !Ref CodeBucket
         S3Key: !Ref CodeKey
       Environment:
         Variables:
-          # Never empty, so the server never runs unauthenticated in AWS.
           BASE_URL: !Sub https://${DomainName}
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
 
-  # AWS_IAM is the only way to shut the URL that cannot be worked around by
-  # finding its address. Everything the signature breaks, the Lambda@Edge
-  # function in edge.yaml repairs.
   Url:
     Type: AWS::Lambda::Url
     Properties:
@@ -79,9 +62,6 @@ Resources:
       AuthType: AWS_IAM
       InvokeMode: BUFFERED
 
-  # A function URL needs two statements, not one. Since October 2025 Lambda
-  # checks lambda:InvokeFunction as well, and grants with only
-  # lambda:InvokeFunctionUrl get a 403 that never reaches the function.
   UrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -97,8 +77,6 @@ Resources:
       FunctionName: !GetAtt Function.Arn
       Action: lambda:InvokeFunction
       Principal: cloudfront.amazonaws.com
-      # Keeps this grant to the URL, rather than opening up every other way of
-      # invoking the function.
       InvokedViaFunctionUrl: true
       SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
@@ -107,13 +85,10 @@ Resources:
     Properties:
       OriginAccessControlConfig:
         Name: !Ref AWS::StackName
-        Description: Lets only this distribution reach the function URL.
         OriginAccessControlOriginType: lambda
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # The public face of the server. A WAF attaches here, and static assets get
-  # their own behaviour pointing at S3, once there are any.
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -138,14 +113,11 @@ Resources:
           TargetOriginId: function
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
-          # Every response so far is per user. Caching starts with /static.
+          # CachingDisabled.
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-          # Everything except Host, which has to stay the origin's own for the
-          # signature to check out.
+          # AllViewerExceptHostHeader.
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           LambdaFunctionAssociations:
-            # The body is needed to hash it. CloudFront truncates it past one
-            # megabyte, which no tool call comes near.
             - EventType: origin-request
               IncludeBody: true
               LambdaFunctionARN: !Ref EdgeFunctionArn
@@ -161,7 +133,7 @@ Resources:
           Type: A
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
-            # The one CloudFront zone id, the same in every account.
+            # CloudFront's zone id.
             HostedZoneId: Z2FDTNDATAQYW2
         - Name: !Ref DomainName
           Type: AAAA
@@ -169,21 +141,17 @@ Resources:
             DNSName: !GetAtt Distribution.DomainName
             HostedZoneId: Z2FDTNDATAQYW2
 
-  # Cognito serves the sign in page and nothing else. Its tokens stay on the
-  # server, and MCP clients only ever see tokens Cram issued.
   UserPool:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Ref AWS::StackName
-      # Passwordless email OTP needs the Essentials tier.
       UserPoolTier: ESSENTIALS
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
       MfaConfiguration: "OFF"
       Policies:
         SignInPolicy:
-          # Cognito insists PASSWORD stays on the list. Managed login offers
-          # the email code alongside it, so nobody has to pick a password.
+          # Cognito insists that PASSWORD stays on the list.
           AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]
       EmailAuthenticationSubject: Your Cram sign in code
       EmailAuthenticationMessage: "Your Cram sign in code is {####}."
@@ -200,7 +168,6 @@ Resources:
     Properties:
       UserPoolId: !Ref UserPool
       Domain: !Sub ${AWS::StackName}-${AWS::AccountId}
-      # Managed login. Version 1, the old hosted UI, cannot do passwordless.
       ManagedLoginVersion: 2
 
   UserPoolClient:
@@ -208,8 +175,6 @@ Resources:
     Properties:
       UserPoolId: !Ref UserPool
       ClientName: !Ref AWS::StackName
-      # A public client. PKCE binds the exchange, and the redirect URI is this
-      # server, so there is no secret to keep.
       GenerateSecret: false
       ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       SupportedIdentityProviders: [COGNITO]
@@ -232,13 +197,10 @@ Resources:
 
 Outputs:
   SiteUrl:
-    Description: Public URL of the server.
     Value: !Sub https://${DomainName}
   McpUrl:
-    Description: MCP endpoint.
     Value: !Sub https://${DomainName}/mcp
   SignInUrl:
-    Description: Sign in without a client asking.
     Value: !Sub https://${DomainName}/login
   UserPoolId:
     Value: !Ref UserPool
