@@ -43,3 +43,5 @@ Integration testing:
 npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method tools/list
 npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method ...
 ```
+
+E2E testing as an agent, see `./agent-e2e-test.md`.

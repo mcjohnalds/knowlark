@@ -32,6 +32,31 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: true
 
+  TestBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-test-${AWS::AccountId}-${AWS::Region}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+
+  TestBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TestBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub ${TestBucket.Arn}/*
+
   Role:
     Type: AWS::IAM::Role
     Properties:
@@ -161,6 +186,12 @@ Resources:
       AutoVerifiedAttributes: [email]
       MfaConfiguration: "OFF"
       Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: false
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
         SignInPolicy:
           # Cognito insists that PASSWORD stays on the list.
           AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]
@@ -215,3 +246,7 @@ Outputs:
     Value: !Sub https://${DomainName}/login
   UserPoolId:
     Value: !Ref UserPool
+  TestBucket:
+    Value: !Ref TestBucket
+  InspectorClientId:
+    Value: !Sub https://${TestBucket.RegionalDomainName}/mcp-inspector.json

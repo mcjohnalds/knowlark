@@ -80,6 +80,19 @@ aws cloudformation deploy --region "$region" --stack-name "$stack" \
   "HostedZoneId=$zone_id" "CertificateArn=$cert" "EdgeFunctionArn=$edge" ||
   die "cloudformation deploy failed"
 
+test_bucket=$(output "$region" "$stack" TestBucket)
+inspector=$(output "$region" "$stack" InspectorClientId)
+[ -n "$test_bucket" ] && [ -n "$inspector" ] ||
+  die "the stack is missing an output"
+
+echo "Uploading the client ID metadata document for MCP Inspector."
+jq --arg id "$inspector" '{client_id: $id} + .' mcp-inspector.json \
+  >client-doc.json || die "cannot build the inspector document"
+aws s3 cp client-doc.json "s3://$test_bucket/mcp-inspector.json" \
+  --content-type application/json --cache-control max-age=300 >/dev/null ||
+  die "cannot upload the inspector document"
+
 echo
-echo "MCP endpoint: $(output "$region" "$stack" McpUrl)"
-echo "Sign in:      $(output "$region" "$stack" SignInUrl)"
+echo "MCP endpoint:        $(output "$region" "$stack" McpUrl)"
+echo "Sign in:             $(output "$region" "$stack" SignInUrl)"
+echo "Inspector client id: $inspector"
