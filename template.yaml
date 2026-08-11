@@ -22,6 +22,16 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}
       RetentionInDays: 90
 
+  SigningKey:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: >-
+        HMAC key that signs Cram access tokens, session cookies, and redirect
+        state. Every Lambda instance must sign with the same key.
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
   Role:
     Type: AWS::IAM::Role
     Properties:
@@ -54,6 +64,7 @@ Resources:
           BASE_URL: !Sub https://${DomainName}
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
+          SIGNING_KEY: !Sub "{{resolve:secretsmanager:${SigningKey}}}"
 
   Url:
     Type: AWS::Lambda::Url

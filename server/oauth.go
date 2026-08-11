@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -35,12 +38,23 @@ const (
 
 	sessionCookie = "__Host-cram-session"
 	nonceCookie   = "__Host-cram-nonce"
+
+	docTimeout  = 10 * time.Second
+	docMaxBytes = 64 << 10
+	docMinLife  = time.Minute
+	docLife     = 15 * time.Minute
+	docMaxLife  = 24 * time.Hour
 )
 
 type config struct {
 	baseURL       string
 	cognitoDomain string
 	cognitoClient string
+	signingKey    []byte
+
+	// fetch retrieves client ID metadata documents. Tests replace it to reach a
+	// document server on loopback, which the production client blocks.
+	fetch *http.Client
 }
 
 func configFromEnv() (*config, error) {
@@ -52,9 +66,11 @@ func configFromEnv() (*config, error) {
 		baseURL:       base,
 		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
+		signingKey:    []byte(os.Getenv("SIGNING_KEY")),
 	}
-	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" {
-		return nil, errors.New("BASE_URL is set, so COGNITO_DOMAIN and COGNITO_CLIENT_ID must be too")
+	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || len(cfg.signingKey) == 0 {
+		return nil, errors.New(
+			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY must be too")
 	}
 	return cfg, nil
 }
@@ -77,23 +93,40 @@ type refreshToken struct {
 	used   bool
 }
 
+type cachedDoc struct {
+	doc *clientDoc
+	exp time.Time
+}
+
 type authServer struct {
-	cfg *config
-	key []byte
+	cfg   *config
+	key   []byte
+	fetch *http.Client
 
 	mu       sync.Mutex
 	codes    map[string]*authCode
 	refresh  map[string]*refreshToken
 	consents map[string]time.Time
+	docs     map[string]*cachedDoc
 }
 
 func newAuthServer(cfg *config) *authServer {
+	key := cfg.signingKey
+	if len(key) == 0 {
+		key = random(32)
+	}
+	fetch := cfg.fetch
+	if fetch == nil {
+		fetch = safeClient()
+	}
 	return &authServer{
 		cfg:      cfg,
-		key:      random(32),
+		key:      key,
+		fetch:    fetch,
 		codes:    map[string]*authCode{},
 		refresh:  map[string]*refreshToken{},
 		consents: map[string]time.Time{},
+		docs:     map[string]*cachedDoc{},
 	}
 }
 
@@ -101,7 +134,6 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	mux.Handle("/.well-known/oauth-protected-resource", a.resourceMetadata())
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", a.resourceMetadata())
 	mux.Handle("/.well-known/oauth-authorization-server", cors(http.HandlerFunc(a.serverMetadata)))
-	mux.Handle("/register", cors(http.HandlerFunc(a.register)))
 	mux.Handle("/token", cors(http.HandlerFunc(a.token)))
 	mux.HandleFunc("GET /authorize", a.authorize)
 	mux.HandleFunc("GET /callback", a.callback)
@@ -115,18 +147,16 @@ func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
 func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
 
 type claims struct {
-	Typ       string   `json:"typ"`
-	Exp       int64    `json:"exp"`
-	Iss       string   `json:"iss,omitempty"`
-	Aud       string   `json:"aud,omitempty"`
-	Sub       string   `json:"sub,omitempty"`
-	Scope     string   `json:"scope,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Redirects []string `json:"redirect_uris,omitempty"`
-	Client    string   `json:"client,omitempty"`
-	Nonce     string   `json:"nonce,omitempty"`
-	Return    string   `json:"return,omitempty"`
-	Verifier  string   `json:"verifier,omitempty"`
+	Typ      string `json:"typ"`
+	Exp      int64  `json:"exp"`
+	Iss      string `json:"iss,omitempty"`
+	Aud      string `json:"aud,omitempty"`
+	Sub      string `json:"sub,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+	Client   string `json:"client,omitempty"`
+	Nonce    string `json:"nonce,omitempty"`
+	Return   string `json:"return,omitempty"`
+	Verifier string `json:"verifier,omitempty"`
 }
 
 func (a *authServer) sign(c *claims) string {
@@ -212,53 +242,157 @@ func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 		"issuer":                                a.cfg.baseURL,
 		"authorization_endpoint":                a.url("/authorize"),
 		"token_endpoint":                        a.url("/token"),
-		"registration_endpoint":                 a.url("/register"),
 		"scopes_supported":                      []string{scopeCram},
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		"code_challenge_methods_supported":      []string{"S256"},
+		"client_id_metadata_document_supported": true,
 	})
 }
 
-func (a *authServer) register(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+// clientDoc is an OAuth Client ID Metadata Document, which a client hosts at the
+// HTTPS URL it uses as its client_id.
+type clientDoc struct {
+	ClientID     string   `json:"client_id"`
+	ClientName   string   `json:"client_name"`
+	RedirectURIs []string `json:"redirect_uris"`
+}
+
+func (a *authServer) client(ctx context.Context, id string) (*clientDoc, error) {
+	if err := checkClientID(id); err != nil {
+		return nil, err
 	}
-	var in oauthex.ClientRegistrationMetadata
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
-		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "Body must be JSON.")
-		return
+	if doc, ok := a.cachedDoc(id); ok {
+		return doc, nil
 	}
-	if len(in.RedirectURIs) == 0 {
-		oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "At least one redirect_uri is required.")
-		return
+	doc, life, err := a.fetchDoc(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	for _, u := range in.RedirectURIs {
+	a.mu.Lock()
+	a.docs[id] = &cachedDoc{doc: doc, exp: time.Now().Add(life)}
+	a.mu.Unlock()
+	return doc, nil
+}
+
+func (a *authServer) cachedDoc(id string) (*clientDoc, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.docs[id]
+	if c == nil || time.Now().After(c.exp) {
+		return nil, false
+	}
+	return c.doc, true
+}
+
+func checkClientID(id string) error {
+	u, err := url.Parse(id)
+	if err != nil {
+		return errors.New("client_id is not a URL")
+	}
+	if u.Scheme != "https" {
+		return errors.New("client_id must use https")
+	}
+	if u.Host == "" || u.User != nil {
+		return errors.New("client_id must name a host and carry no userinfo")
+	}
+	if u.Path == "" || u.Path == "/" {
+		return errors.New("client_id must have a path component")
+	}
+	if u.Fragment != "" {
+		return errors.New("client_id must not have a fragment")
+	}
+	return nil
+}
+
+func (a *authServer) fetchDoc(ctx context.Context, id string) (*clientDoc, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, docTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := a.fetch.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, 0, fmt.Errorf("the client_id document said %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, docMaxBytes+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(body) > docMaxBytes {
+		return nil, 0, errors.New("the client_id document is too large")
+	}
+
+	var doc clientDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, 0, errors.New("the client_id document is not JSON")
+	}
+	if doc.ClientID != id {
+		return nil, 0, errors.New("the client_id document names another client_id")
+	}
+	if len(doc.RedirectURIs) == 0 {
+		return nil, 0, errors.New("the client_id document lists no redirect_uris")
+	}
+	for _, u := range doc.RedirectURIs {
 		if err := checkRedirect(u); err != nil {
-			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
-			return
+			return nil, 0, err
 		}
 	}
-	name := in.ClientName
-	if name == "" {
-		name = "An unnamed MCP client"
+	if doc.ClientName == "" {
+		doc.ClientName = "An unnamed MCP client"
 	}
-	id := a.sign(&claims{
-		Typ:       "client",
-		Exp:       time.Now().Add(10 * 365 * 24 * time.Hour).Unix(),
-		Name:      name,
-		Redirects: in.RedirectURIs,
-	})
+	return &doc, cacheLife(res.Header.Get("Cache-Control")), nil
+}
 
-	out := oauthex.ClientRegistrationResponse{ClientRegistrationMetadata: in, ClientID: id}
-	out.ClientName = name
-	out.TokenEndpointAuthMethod = "none"
-	out.GrantTypes = []string{"authorization_code", "refresh_token"}
-	out.ResponseTypes = []string{"code"}
-	out.Scope = scopeCram
-	writeJSON(w, http.StatusCreated, &out)
+func cacheLife(header string) time.Duration {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "no-store" || part == "no-cache" {
+			return docMinLife
+		}
+		if !strings.HasPrefix(part, "max-age=") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(part, "max-age="))
+		if err != nil {
+			break
+		}
+		return min(max(time.Duration(n)*time.Second, docMinLife), docMaxLife)
+	}
+	return docLife
+}
+
+func safeClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second, Control: blockPrivate}
+	return &http.Client{
+		Transport: &http.Transport{DialContext: dialer.DialContext},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("a client_id document must not redirect")
+		},
+	}
+}
+
+func blockPrivate(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("cannot parse the address %q", address)
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return fmt.Errorf("the address %s is not on the public internet", ip)
+	}
+	return nil
 }
 
 func checkRedirect(raw string) error {
@@ -311,14 +445,16 @@ func matchRedirect(registered []string, want string) bool {
 func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	client, err := a.unsign(q.Get("client_id"), "client")
+	clientID := q.Get("client_id")
+	client, err := a.client(r.Context(), clientID)
 	if err != nil {
-		page(w, http.StatusBadRequest, "Unknown client. Register with Cram before authorizing.")
+		page(w, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
+			"The client_id must be an https URL that serves the client's metadata.")
 		return
 	}
 	redirect := q.Get("redirect_uri")
-	if !matchRedirect(client.Redirects, redirect) {
-		page(w, http.StatusBadRequest, "This client asked to be sent somewhere it is not registered for.")
+	if !matchRedirect(client.RedirectURIs, redirect) {
+		page(w, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.")
 		return
 	}
 
@@ -345,12 +481,12 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		a.toCognito(w, r, "/authorize?"+r.URL.RawQuery)
 		return
 	}
-	if !a.hasConsent(user, q.Get("client_id")) {
-		a.consentPage(w, user, client.Name, redirect, q.Get("client_id"), "/authorize?"+r.URL.RawQuery)
+	if !a.hasConsent(user, clientID) {
+		a.consentPage(w, user, client.ClientName, clientID, redirect, "/authorize?"+r.URL.RawQuery)
 		return
 	}
 
-	code := a.newCode(user, q.Get("client_id"), redirect, q.Get("code_challenge"))
+	code := a.newCode(user, clientID, redirect, q.Get("code_challenge"))
 	to, _ := url.Parse(redirect)
 	v := to.Query()
 	v.Set("code", code)
@@ -563,6 +699,8 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 <dd>Read, add, change, and delete your topics, and record your quiz attempts.</dd>
 <dt>It will not be able to</dt>
 <dd>See your email address, or reach anything else in your account.</dd>
+<dt>It identifies itself as</dt>
+<dd><code>{{.ClientID}}</code></dd>
 <dt>After you approve, you go to</dt>
 <dd><code>{{.Redirect}}</code></dd>
 </dl>
@@ -575,7 +713,7 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 </body>
 </html>`))
 
-func (a *authServer) consentPage(w http.ResponseWriter, user, name, redirect, client, ret string) {
+func (a *authServer) consentPage(w http.ResponseWriter, user, name, client, redirect, ret string) {
 	req := a.sign(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(redirectLife).Unix(),
@@ -585,7 +723,7 @@ func (a *authServer) consentPage(w http.ResponseWriter, user, name, redirect, cl
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	consentTmpl.Execute(w, struct{ Client, Redirect, Request string }{name, redirect, req})
+	consentTmpl.Execute(w, struct{ Client, ClientID, Redirect, Request string }{name, client, redirect, req})
 }
 
 func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
@@ -734,6 +872,11 @@ func (a *authServer) prune() {
 	for k, exp := range a.consents {
 		if now.After(exp) {
 			delete(a.consents, k)
+		}
+	}
+	for k, c := range a.docs {
+		if now.After(c.exp) {
+			delete(a.docs, k)
 		}
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,7 +14,9 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -43,10 +47,87 @@ func fakeCognito(t *testing.T, user string) *httptest.Server {
 	return s
 }
 
+// docHost serves Client ID Metadata Documents over TLS, standing in for the
+// sites that MCP clients host their own metadata on.
+type docHost struct {
+	t     *testing.T
+	url   string
+	fetch *http.Client
+
+	mu    sync.Mutex
+	docs  map[string]string
+	hits  map[string]int
+	cache string
+}
+
+func newDocHost(t *testing.T) *docHost {
+	t.Helper()
+	h := &docHost{t: t, docs: map[string]string{}, hits: map[string]int{}}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		doc, ok := h.docs[r.URL.Path]
+		h.hits[r.URL.Path]++
+		cache := h.cache
+		h.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if cache != "" {
+			w.Header().Set("Cache-Control", cache)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, doc)
+	}))
+	t.Cleanup(server.Close)
+	h.url = server.URL
+	h.fetch = &http.Client{
+		Transport: server.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("a client_id document must not redirect")
+		},
+	}
+	return h
+}
+
+// put serves doc at path and returns the client_id it belongs to.
+func (h *docHost) put(path string, doc map[string]any) string {
+	h.t.Helper()
+	id := h.url + path
+	if _, ok := doc["client_id"]; !ok {
+		doc["client_id"] = id
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.docs[path] = string(b)
+	h.mu.Unlock()
+	return id
+}
+
+func (h *docHost) client(name string, redirects ...string) string {
+	h.t.Helper()
+	path := "/" + strings.ReplaceAll(strings.ToLower(name), " ", "-") + ".json"
+	return h.put(path, map[string]any{"client_name": name, "redirect_uris": redirects})
+}
+
+func (h *docHost) fetches(clientID string) int {
+	u, err := url.Parse(clientID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hits[u.Path]
+}
+
 type site struct {
 	t              *testing.T
 	url            string
 	browser        *http.Client
+	docs           *docHost
 	clientRedirect *url.URL
 }
 
@@ -62,7 +143,13 @@ func newSite(t *testing.T, user string) *site {
 	t.Cleanup(server.Close)
 	s.t = t
 	s.url = server.URL
-	mux = newMux(&config{baseURL: server.URL, cognitoDomain: cognito.URL, cognitoClient: "cognito-client"})
+	s.docs = newDocHost(t)
+	mux = newMux(&config{
+		baseURL:       server.URL,
+		cognitoDomain: cognito.URL,
+		cognitoClient: "cognito-client",
+		fetch:         s.docs.fetch,
+	})
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -115,23 +202,6 @@ func decode(t *testing.T, res *http.Response) map[string]any {
 		t.Fatalf("body is not JSON: %v", err)
 	}
 	return out
-}
-
-func (s *site) register(name string, redirects ...string) string {
-	s.t.Helper()
-	b, _ := json.Marshal(map[string]any{"client_name": name, "redirect_uris": redirects})
-	res, err := s.browser.Post(s.url+"/register", "application/json", strings.NewReader(string(b)))
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if res.StatusCode != http.StatusCreated {
-		s.t.Fatalf("register = %d %s", res.StatusCode, body(s.t, res))
-	}
-	id, _ := decode(s.t, res)["client_id"].(string)
-	if id == "" {
-		s.t.Fatal("register returned no client_id")
-	}
-	return id
 }
 
 const redirectURI = "http://127.0.0.1:1/callback"
@@ -227,7 +297,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (s *site) signIn() (clientID, accessToken, refreshToken string) {
 	s.t.Helper()
-	clientID = s.register("Test Client", redirectURI)
+	clientID = s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientID, challenge)
 	res := s.exchange(clientID, code, verifier)
@@ -310,7 +380,7 @@ func TestTokenForAnotherServerIsRejected(t *testing.T) {
 
 func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	s := newSite(t, "user-a")
-	clientID := s.register("Test Client", redirectURI)
+	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
 
 	res := s.get("/authorize?" + url.Values{
@@ -342,7 +412,7 @@ func TestConsentIsPerClient(t *testing.T) {
 	s := newSite(t, "user-a")
 	s.signIn()
 
-	other := s.register("Another Client", redirectURI)
+	other := s.docs.client("Another Client", redirectURI)
 	_, challenge := pkce()
 	res := s.get(s.authorizeURL(other, challenge))
 	page := body(t, res)
@@ -356,7 +426,7 @@ func TestConsentIsPerClient(t *testing.T) {
 
 func TestCodeIsSingleUse(t *testing.T) {
 	s := newSite(t, "user-a")
-	clientID := s.register("Test Client", redirectURI)
+	clientID := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientID, challenge)
 
@@ -381,7 +451,7 @@ func TestCodeIsSingleUse(t *testing.T) {
 
 func TestWrongVerifierIsRejected(t *testing.T) {
 	s := newSite(t, "user-a")
-	clientID := s.register("Test Client", redirectURI)
+	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
 	code := s.authorize(clientID, challenge)
 
@@ -418,18 +488,134 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	body(t, res)
 }
 
-func TestRegisterChecksRedirectURIs(t *testing.T) {
+// authorizeStatus starts an authorization and reports the status the browser
+// lands on. A rejected client_id never reaches the consent page.
+func (s *site) authorizeStatus(clientID string) int {
+	s.t.Helper()
+	_, challenge := pkce()
+	res := s.get(s.authorizeURL(clientID, challenge))
+	body(s.t, res)
+	if s.clientRedirect != nil {
+		s.clientRedirect = nil
+		s.t.Error("a rejected client was redirected to anyway")
+	}
+	return res.StatusCode
+}
+
+func TestDocumentRedirectURIsAreChecked(t *testing.T) {
 	s := newSite(t, "user-a")
-	for _, bad := range []string{"http://example.com/cb", "javascript:alert(1)", "not a uri"} {
-		b, _ := json.Marshal(map[string]any{"redirect_uris": []string{bad}})
-		res, err := s.browser.Post(s.url+"/register", "application/json", strings.NewReader(string(b)))
-		if err != nil {
-			t.Fatal(err)
+	for i, bad := range []string{"http://example.com/cb", "javascript:alert(1)", "not a uri"} {
+		id := s.docs.put(fmt.Sprintf("/bad-%d.json", i),
+			map[string]any{"client_name": "Bad Client", "redirect_uris": []string{bad}})
+		if got := s.authorizeStatus(id); got != http.StatusBadRequest {
+			t.Errorf("redirect_uri %q = %d, want 400", bad, got)
 		}
-		if res.StatusCode != http.StatusBadRequest {
-			t.Errorf("register %q = %d, want 400", bad, res.StatusCode)
+	}
+}
+
+func TestDocumentMustNameItsOwnClientID(t *testing.T) {
+	s := newSite(t, "user-a")
+	id := s.docs.put("/liar.json", map[string]any{
+		"client_id":     "https://someone.else.example/client.json",
+		"client_name":   "Liar",
+		"redirect_uris": []string{redirectURI},
+	})
+	if got := s.authorizeStatus(id); got != http.StatusBadRequest {
+		t.Errorf("mismatched client_id = %d, want 400", got)
+	}
+}
+
+func TestUnservedDocumentIsRejected(t *testing.T) {
+	s := newSite(t, "user-a")
+	if got := s.authorizeStatus(s.docs.url + "/missing.json"); got != http.StatusBadRequest {
+		t.Errorf("missing document = %d, want 400", got)
+	}
+}
+
+func TestDocumentIsCached(t *testing.T) {
+	s := newSite(t, "user-a")
+	s.docs.cache = "max-age=600"
+	clientID := s.docs.client("Test Client", redirectURI)
+
+	verifier, challenge := pkce()
+	code := s.authorize(clientID, challenge)
+	if res := s.exchange(clientID, code, verifier); res.StatusCode != http.StatusOK {
+		t.Fatalf("token = %d %s", res.StatusCode, body(t, res))
+	}
+
+	// Consent already stands, so this authorization redirects straight back.
+	_, challenge = pkce()
+	body(t, s.get(s.authorizeURL(clientID, challenge)))
+	if s.clientRedirect == nil {
+		t.Fatal("the second authorization did not reach the client")
+	}
+	s.clientRedirect = nil
+
+	if got := s.docs.fetches(clientID); got != 1 {
+		t.Errorf("fetched the document %d times, want 1", got)
+	}
+}
+
+func TestCacheLife(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{"", docLife},
+		{"max-age=600", 10 * time.Minute},
+		{"public, max-age=600", 10 * time.Minute},
+		{"max-age=1", docMinLife},
+		{"max-age=999999999", docMaxLife},
+		{"no-store", docMinLife},
+		{"max-age=banana", docLife},
+	} {
+		if got := cacheLife(tc.header); got != tc.want {
+			t.Errorf("cacheLife(%q) = %v, want %v", tc.header, got, tc.want)
 		}
-		body(t, res)
+	}
+}
+
+func TestCheckClientID(t *testing.T) {
+	for _, tc := range []struct {
+		id string
+		ok bool
+	}{
+		{"https://app.example/client.json", true},
+		{"https://app.example/a/b/client.json", true},
+		{"http://app.example/client.json", false},
+		{"https://app.example", false},
+		{"https://app.example/", false},
+		{"https://user:pw@app.example/client.json", false},
+		{"https://app.example/client.json#frag", false},
+		{"not a url", false},
+		{"", false},
+	} {
+		if err := checkClientID(tc.id); (err == nil) != tc.ok {
+			t.Errorf("checkClientID(%q) = %v, want ok=%v", tc.id, err, tc.ok)
+		}
+	}
+}
+
+func TestBlockedAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		address string
+		ok      bool
+	}{
+		{"93.184.216.34:443", true},
+		{"[2606:2800:220:1:248:1893:25c8:1946]:443", true},
+		{"127.0.0.1:443", false},
+		{"[::1]:443", false},
+		{"10.0.0.1:443", false},
+		{"192.168.1.1:443", false},
+		{"172.16.0.1:443", false},
+		{"169.254.169.254:443", false},
+		{"0.0.0.0:443", false},
+		{"[fd00::1]:443", false},
+		{"224.0.0.1:443", false},
+	} {
+		if err := blockPrivate("tcp", tc.address, nil); (err == nil) != tc.ok {
+			t.Errorf("blockPrivate(%q) = %v, want ok=%v", tc.address, err, tc.ok)
+		}
 	}
 }
 
@@ -449,11 +635,16 @@ func TestMetadata(t *testing.T) {
 		"issuer":                 s.url,
 		"authorization_endpoint": s.url + "/authorize",
 		"token_endpoint":         s.url + "/token",
-		"registration_endpoint":  s.url + "/register",
 	} {
 		if got[k] != want {
 			t.Errorf("%s = %v, want %v", k, got[k], want)
 		}
+	}
+	if got["client_id_metadata_document_supported"] != true {
+		t.Error("metadata does not advertise Client ID Metadata Document support")
+	}
+	if _, ok := got["registration_endpoint"]; ok {
+		t.Error("metadata still advertises a registration endpoint")
 	}
 }
 

@@ -6,6 +6,12 @@ MCP.
 You talk to your agent to add study material to a knowledge base, and the agent
 quizzes you on it using mastery learning and spaced repetition.
 
+## Run
+
+```
+go run .
+```
+
 ## Deploy
 
 ```
@@ -22,3 +28,18 @@ AWS_PROFILE=sandbox aws route53 create-hosted-zone \
 
 `adowen.com` is at Cloudflare. Add the four name servers it prints there as an
 `NS` record set on `sandbox`, DNS only.
+
+## Testing
+
+Unit testing:
+
+```
+go test ./...
+```
+
+Integration testing:
+
+```
+npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method tools/list
+npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method ...
+```
