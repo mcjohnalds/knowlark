@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -39,7 +41,9 @@ const (
 	sessionCookie = "__Host-cram-session"
 	nonceCookie   = "__Host-cram-nonce"
 
-	docTimeout  = 10 * time.Second
+	secretTimeout = 3 * time.Second
+
+	docTimeout  = 3 * time.Second
 	docMaxBytes = 64 << 10
 	docMinLife  = time.Minute
 	docLife     = 15 * time.Minute
@@ -51,13 +55,10 @@ type config struct {
 	cognitoDomain string
 	cognitoClient string
 	signingKey    []byte
-
-	// fetch retrieves client ID metadata documents. Tests replace it to reach a
-	// document server on loopback, which the production client blocks.
 	fetch *http.Client
 }
 
-func configFromEnv() (*config, error) {
+func configFromEnv(ctx context.Context) (*config, error) {
 	base := strings.TrimSuffix(os.Getenv("BASE_URL"), "/")
 	if base == "" {
 		return nil, nil
@@ -66,13 +67,37 @@ func configFromEnv() (*config, error) {
 		baseURL:       base,
 		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
-		signingKey:    []byte(os.Getenv("SIGNING_KEY")),
 	}
-	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || len(cfg.signingKey) == 0 {
+	secret := os.Getenv("SIGNING_KEY_SECRET_ID")
+	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || secret == "" {
 		return nil, errors.New(
-			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY must be too")
+			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_SECRET_ID must be too")
 	}
+	key, err := fetchSigningKey(ctx, secret)
+	if err != nil {
+		return nil, err
+	}
+	cfg.signingKey = key
 	return cfg, nil
+}
+
+func fetchSigningKey(ctx context.Context, secret string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
+	defer cancel()
+
+	aws, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load the AWS config: %w", err)
+	}
+	out, err := secretsmanager.NewFromConfig(aws).GetSecretValue(ctx,
+		&secretsmanager.GetSecretValueInput{SecretId: &secret})
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the signing key from %s: %w", secret, err)
+	}
+	if out.SecretString == nil || *out.SecretString == "" {
+		return nil, fmt.Errorf("the signing key in %s is empty", secret)
+	}
+	return []byte(*out.SecretString), nil
 }
 
 type authCode struct {
@@ -251,8 +276,6 @@ func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// clientDoc is an OAuth Client ID Metadata Document, which a client hosts at the
-// HTTPS URL it uses as its client_id.
 type clientDoc struct {
 	ClientID     string   `json:"client_id"`
 	ClientName   string   `json:"client_name"`

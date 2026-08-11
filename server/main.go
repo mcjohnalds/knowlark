@@ -592,7 +592,7 @@ func baseOf(cfg *config, r *http.Request) string {
 }
 
 func main() {
-	cfg, err := configFromEnv()
+	cfg, err := configFromEnv(context.Background())
 	if err != nil {
 		log.Fatal(err)
 	}
