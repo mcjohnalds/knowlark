@@ -29,7 +29,17 @@ AWS_PROFILE=sandbox aws route53 create-hosted-zone \
 `adowen.com` is at Cloudflare. Add the four name servers it prints there as an
 `NS` record set on `sandbox`, DNS only.
 
-## Testing
+## Lint
+
+```
+go vet ./...
+AWS_PROFILE=sandbox aws cloudformation validate-template \
+  --region us-west-2 --template-body file://template.yaml
+AWS_PROFILE=sandbox aws cloudformation validate-template \
+  --region us-east-1 --template-body file://edge.yaml
+```
+
+## Test
 
 Unit testing:
 
