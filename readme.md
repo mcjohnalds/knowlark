@@ -9,8 +9,28 @@ quizzes you on it using mastery learning and spaced repetition.
 ## Run
 
 ```
-go run .
+go run ./server
 ```
+
+This runs without auth.
+
+To run with auth, set `BASE_URL`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, and
+`SIGNING_KEY_CIPHERTEXT` then:
+
+```
+AWS_PROFILE=sandbox go run ./server
+```
+
+## Bootstrap
+
+Create zone:
+
+```
+AWS_PROFILE=sandbox aws route53 create-hosted-zone \
+  --name sandbox.adowen.com --caller-reference sandbox-adowen-1
+```
+
+Add name servers to `adowen.com` DNS.
 
 ## Deploy
 
@@ -18,16 +38,15 @@ go run .
 AWS_PROFILE=sandbox ./deploy.sh
 ```
 
-The hosted zone for `sandbox.adowen.com` belongs to the account rather than to
-Cram, so create it by hand, once:
+## Fast Lambda Deploy
+
+If you only changed the server Lambda code, run this instead:
 
 ```
-AWS_PROFILE=sandbox aws route53 create-hosted-zone \
-  --name sandbox.adowen.com --caller-reference sandbox-adowen-1
+AWS_PROFILE=sandbox ./deploy-lambda.sh
 ```
 
-`adowen.com` is at Cloudflare. Add the four name servers it prints there as an
-`NS` record set on `sandbox`, DNS only.
+It's much faster.
 
 ## Lint
 
@@ -54,4 +73,8 @@ npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method 
 npx -y @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --method ...
 ```
 
-E2E testing as an agent, see `./agent-e2e-test.md`.
+E2E testing as an agent: see `./agent-e2e-test.md`.
+
+## Guidelines
+
+If your change raises cold start time, benchmark before and after.

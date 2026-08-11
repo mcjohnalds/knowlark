@@ -23,7 +23,7 @@ import (
 	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -55,7 +55,7 @@ type config struct {
 	cognitoDomain string
 	cognitoClient string
 	signingKey    []byte
-	fetch *http.Client
+	fetch         *http.Client
 }
 
 func configFromEnv(ctx context.Context) (*config, error) {
@@ -68,12 +68,12 @@ func configFromEnv(ctx context.Context) (*config, error) {
 		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
 	}
-	secret := os.Getenv("SIGNING_KEY_SECRET_ID")
-	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || secret == "" {
+	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
+	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || blob == "" {
 		return nil, errors.New(
-			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_SECRET_ID must be too")
+			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_CIPHERTEXT must be too")
 	}
-	key, err := fetchSigningKey(ctx, secret)
+	key, err := fetchSigningKey(ctx, blob)
 	if err != nil {
 		return nil, err
 	}
@@ -81,23 +81,27 @@ func configFromEnv(ctx context.Context) (*config, error) {
 	return cfg, nil
 }
 
-func fetchSigningKey(ctx context.Context, secret string) ([]byte, error) {
+func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
 	defer cancel()
 
+	ciphertext, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		return nil, fmt.Errorf("SIGNING_KEY_CIPHERTEXT is not base64: %w", err)
+	}
 	aws, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load the AWS config: %w", err)
 	}
-	out, err := secretsmanager.NewFromConfig(aws).GetSecretValue(ctx,
-		&secretsmanager.GetSecretValueInput{SecretId: &secret})
+	out, err := kms.NewFromConfig(aws).Decrypt(ctx,
+		&kms.DecryptInput{CiphertextBlob: ciphertext})
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the signing key from %s: %w", secret, err)
+		return nil, fmt.Errorf("cannot decrypt the signing key: %w", err)
 	}
-	if out.SecretString == nil || *out.SecretString == "" {
-		return nil, fmt.Errorf("the signing key in %s is empty", secret)
+	if len(out.Plaintext) == 0 {
+		return nil, errors.New("the signing key is empty")
 	}
-	return []byte(*out.SecretString), nil
+	return out.Plaintext, nil
 }
 
 type authCode struct {

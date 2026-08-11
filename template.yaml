@@ -14,6 +14,9 @@ Parameters:
     Type: String
   EdgeFunctionArn:
     Type: String
+  SigningKeyCiphertext:
+    Type: String
+    Default: ""
 
 Resources:
   LogGroup:
@@ -22,15 +25,17 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}
       RetentionInDays: 90
 
-  SigningKey:
-    Type: AWS::SecretsManager::Secret
+  SigningKmsKey:
+    Type: AWS::KMS::Key
     Properties:
-      Description: >-
-        HMAC key that signs Cram access tokens, session cookies, and redirect
-        state. Every Lambda instance must sign with the same key.
-      GenerateSecretString:
-        PasswordLength: 64
-        ExcludePunctuation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: "*"
 
   TestBucket:
     Type: AWS::S3::Bucket
@@ -74,15 +79,14 @@ Resources:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref SigningKey
+                Action: kms:Decrypt
+                Resource: !GetAtt SigningKmsKey.Arn
 
   Function:
     Type: AWS::Lambda::Function
     DependsOn: LogGroup
     Properties:
       FunctionName: !Ref AWS::StackName
-      Description: Cram MCP server.
       Runtime: provided.al2023
       Handler: bootstrap
       Architectures: [arm64]
@@ -97,7 +101,7 @@ Resources:
           BASE_URL: !Sub https://${DomainName}
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
-          SIGNING_KEY_SECRET_ID: !Ref SigningKey
+          SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
 
   Url:
     Type: AWS::Lambda::Url
@@ -254,6 +258,8 @@ Outputs:
     Value: !Sub https://${DomainName}/login
   UserPoolId:
     Value: !Ref UserPool
+  SigningKmsKeyArn:
+    Value: !GetAtt SigningKmsKey.Arn
   TestBucket:
     Value: !Ref TestBucket
   InspectorClientId:
