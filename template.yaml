@@ -14,6 +14,10 @@ Parameters:
     Type: String
   EdgeFunctionArn:
     Type: String
+  DbClusterArn:
+    Type: String
+  DbEndpoint:
+    Type: String
   SigningKeyCiphertext:
     Type: String
     Default: ""
@@ -81,6 +85,13 @@ Resources:
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !GetAtt SigningKmsKey.Arn
+        - PolicyName: connect-to-the-database
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dsql:DbConnectAdmin
+                Resource: !Ref DbClusterArn
 
   Function:
     Type: AWS::Lambda::Function
@@ -102,6 +113,7 @@ Resources:
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
+          DB_ENDPOINT: !Ref DbEndpoint
 
   Url:
     Type: AWS::Lambda::Url

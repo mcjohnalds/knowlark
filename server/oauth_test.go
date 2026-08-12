@@ -148,7 +148,7 @@ func newSite(t *testing.T, user string) *site {
 		cognitoDomain: cognito.URL,
 		cognitoClient: "cognito-client",
 		fetch:         s.docs.fetch,
-	}, newLogger(s.logs))
+	}, nil, newLogger(s.logs))
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -645,7 +645,7 @@ func TestMetadata(t *testing.T) {
 }
 
 func TestLocalRunNeedsNoToken(t *testing.T) {
-	server := httptest.NewServer(newMux(nil, newLogger(io.Discard)))
+	server := httptest.NewServer(newMux(nil, nil, newLogger(io.Discard)))
 	defer server.Close()
 
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).

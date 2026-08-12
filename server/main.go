@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,10 +14,14 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const maxChars = 20000
+
+const maxBodyBytes = 1 << 20
 
 const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
 	"Pick one or two topics. Call `cram_quiz_get_topic` for topics not in your context window. " +
@@ -557,6 +562,17 @@ func marshal(v any) string {
 	return string(b)
 }
 
+type foo struct {
+	ID  uuid.UUID `json:"id"`
+	Bar string    `json:"bar"`
+}
+
+func failDB(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	log.ErrorContext(r.Context(), "request error", "err", err.Error())
+	writeJSON(w, http.StatusInternalServerError,
+		map[string]string{"error": "the database is unavailable"})
+}
+
 func mcpHandler(s *store, log *slog.Logger) http.Handler {
 	server := newServer(s, log)
 	return mcp.NewStreamableHTTPHandler(
@@ -565,7 +581,7 @@ func mcpHandler(s *store, log *slog.Logger) http.Handler {
 	)
 }
 
-func newMux(cfg *config, log *slog.Logger) http.Handler {
+func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	s := newStore()
 
@@ -576,6 +592,58 @@ func newMux(cfg *config, log *slog.Logger) http.Handler {
 		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
 	}
 	mux.Handle("/mcp", handler)
+
+	mux.HandleFunc("GET /foos", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+
+		rows, err := pool.Query(ctx, "SELECT id, bar FROM foos")
+		if err != nil {
+			failDB(w, r, log, err)
+			return
+		}
+		defer rows.Close()
+
+		foos := []foo{}
+		for rows.Next() {
+			var id [16]byte
+			var f foo
+			if err := rows.Scan(&id, &f.Bar); err != nil {
+				failDB(w, r, log, err)
+				return
+			}
+			f.ID = id
+			foos = append(foos, f)
+		}
+		if err := rows.Err(); err != nil {
+			failDB(w, r, log, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, foos)
+	})
+
+	mux.HandleFunc("POST /foos", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Bar string `json:"bar"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&in); err != nil {
+			log.ErrorContext(r.Context(), "request error", "err", err.Error())
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "the body must be JSON holding a bar string"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+
+		f := foo{ID: uuid.New(), Bar: in.Bar}
+		if _, err := pool.Exec(ctx, "INSERT INTO foos (id, bar) VALUES ($1, $2)",
+			[16]byte(f.ID), f.Bar); err != nil {
+			failDB(w, r, log, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, f)
+	})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -623,8 +691,36 @@ func baseOf(cfg *config, r *http.Request) string {
 
 func main() {
 	log := newLogger(os.Stdout)
+	ctx := context.Background()
 
-	cfg, err := configFromEnv(context.Background())
+	endpoint := os.Getenv("DB_ENDPOINT")
+	if endpoint == "" {
+		log.Error("DB_ENDPOINT must name an Aurora DSQL cluster")
+		os.Exit(1)
+	}
+
+	if len(os.Args) > 1 {
+		if os.Args[1] != "migrate" {
+			log.Error("usage: server [migrate]")
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
+		defer cancel()
+		pool, err := openDB(ctx, endpoint)
+		if err != nil {
+			log.Error(err.Error())
+			os.Exit(1)
+		}
+		defer pool.Close()
+		if err := migrate(ctx, pool, log); err != nil {
+			log.Error(err.Error())
+			os.Exit(1)
+		}
+		log.Info("migrated")
+		return
+	}
+
+	cfg, err := configFromEnv(ctx)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
@@ -632,7 +728,15 @@ func main() {
 	if cfg == nil {
 		log.Info("no BASE_URL, running without auth on one shared knowledge base")
 	}
-	handler := newMux(cfg, log)
+
+	pool, err := openDB(ctx, endpoint)
+	if err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	handler := newMux(cfg, pool, log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)

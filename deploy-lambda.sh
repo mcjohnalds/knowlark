@@ -5,8 +5,8 @@
 
 set -o pipefail
 
-stack=${STACK:-cram}
-region=${AWS_REGION:-us-west-2}
+stack=cram
+region=us-west-2
 
 die() {
   echo "deploy-lambda: $*" >&2

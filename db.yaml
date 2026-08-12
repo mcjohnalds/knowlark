@@ -1,0 +1,14 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: An Aurora DSQL cluster for Cram MCP.
+
+Resources:
+  Cluster:
+    Type: AWS::DSQL::Cluster
+    Properties:
+      DeletionProtectionEnabled: false
+
+Outputs:
+  ClusterArn:
+    Value: !GetAtt Cluster.ResourceArn
+  Endpoint:
+    Value: !GetAtt Cluster.Endpoint
