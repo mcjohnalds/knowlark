@@ -496,10 +496,8 @@ func logMiddleware(log *slog.Logger) mcp.Middleware {
 			}
 			log.InfoContext(ctx, "tool call start", "tool", p.Name)
 			res, err := next(ctx, method, req)
-			if ctr, ok := res.(*mcp.CallToolResult); ok && ctr.IsError {
-				log.WarnContext(ctx, "tool call error", "err", resultText(ctr))
-			} else if err != nil {
-				log.ErrorContext(ctx, "tool call error", "err", err.Error())
+			if text := errText(res, err); text != "" {
+				log.ErrorContext(ctx, "error", "err", text)
 			}
 			log.InfoContext(ctx, "tool call end")
 			return res, err
@@ -507,8 +505,15 @@ func logMiddleware(log *slog.Logger) mcp.Middleware {
 	}
 }
 
-func resultText(res *mcp.CallToolResult) string {
-	for _, c := range res.Content {
+func errText(res mcp.Result, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	ctr, ok := res.(*mcp.CallToolResult)
+	if !ok || !ctr.IsError {
+		return ""
+	}
+	for _, c := range ctr.Content {
 		if t, ok := c.(*mcp.TextContent); ok {
 			return t.Text
 		}
@@ -568,7 +573,7 @@ type foo struct {
 }
 
 func failDB(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
-	log.ErrorContext(r.Context(), "request error", "err", err.Error())
+	log.ErrorContext(r.Context(), "error", "err", err.Error())
 	writeJSON(w, http.StatusInternalServerError,
 		map[string]string{"error": "the database is unavailable"})
 }
@@ -589,8 +594,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 	if cfg != nil {
 		a := newAuthServer(cfg, pool, log)
 		a.routes(mux)
-		handler = cors(forwardedAuth(logFailures(log, slog.LevelWarn,
-			a.requireToken(mcpHandler(s, log)))))
+		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
 	}
 	mux.Handle("/mcp", handler)
 
@@ -628,7 +632,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 			Bar string `json:"bar"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&in); err != nil {
-			log.WarnContext(r.Context(), "request error", "err", err.Error())
+			log.ErrorContext(r.Context(), "error", "err", err.Error())
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": "the body must be JSON holding a bar string"})
 			return
@@ -648,7 +652,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			log.WarnContext(r.Context(), "request error", "err", "no route for "+r.URL.Path)
+			log.ErrorContext(r.Context(), "error", "err", "no route for "+r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}

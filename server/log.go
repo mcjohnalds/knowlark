@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -44,17 +43,6 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
 		log.InfoContext(r.Context(), "request end", "status", sw.status)
-	})
-}
-
-func logFailures(log *slog.Logger, level slog.Level, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(sw, r)
-		if sw.status >= http.StatusBadRequest {
-			log.Log(r.Context(), level, "request error", "err",
-				fmt.Sprintf("the request failed with status %d", sw.status))
-		}
 	})
 }
 
