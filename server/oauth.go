@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -131,6 +132,7 @@ type authServer struct {
 	cfg   *config
 	key   []byte
 	fetch *http.Client
+	log   *slog.Logger
 
 	mu       sync.Mutex
 	codes    map[string]*authCode
@@ -139,7 +141,7 @@ type authServer struct {
 	docs     map[string]*cachedDoc
 }
 
-func newAuthServer(cfg *config) *authServer {
+func newAuthServer(cfg *config, log *slog.Logger) *authServer {
 	key := cfg.signingKey
 	if len(key) == 0 {
 		key = random(32)
@@ -152,6 +154,7 @@ func newAuthServer(cfg *config) *authServer {
 		cfg:      cfg,
 		key:      key,
 		fetch:    fetch,
+		log:      log,
 		codes:    map[string]*authCode{},
 		refresh:  map[string]*refreshToken{},
 		consents: map[string]time.Time{},
@@ -230,13 +233,15 @@ func (a *authServer) mac(body string) []byte {
 	return h.Sum(nil)
 }
 
-func (a *authServer) verifyToken(_ context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
+func (a *authServer) verifyToken(ctx context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
 	c, err := a.unsign(token, "access")
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
+	if err == nil && c.Aud != a.resource() {
+		err = fmt.Errorf("token audience is %q", c.Aud)
 	}
-	if c.Aud != a.resource() {
-		return nil, fmt.Errorf("%w: token audience is %q", sdkauth.ErrInvalidToken, c.Aud)
+	if err != nil {
+		err = fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
+		a.log.ErrorContext(ctx, "request error", "err", err.Error())
+		return nil, err
 	}
 	return &sdkauth.TokenInfo{
 		Scopes:     strings.Fields(c.Scope),
@@ -264,7 +269,7 @@ func (a *authServer) resourceMetadata() http.Handler {
 
 func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -475,31 +480,32 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	clientID := q.Get("client_id")
 	client, err := a.client(r.Context(), clientID)
 	if err != nil {
-		page(w, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
-			"The client_id must be an https URL that serves the client's metadata.")
+		a.failPage(w, r, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
+			"The client_id must be an https URL that serves the client's metadata.", err)
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirect(client.RedirectURIs, redirect) {
-		page(w, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.")
+		a.failPage(w, r, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.",
+			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientID))
 		return
 	}
 
 	state := q.Get("state")
 	if q.Get("response_type") != "code" {
-		redirectError(w, r, redirect, state, "unsupported_response_type", "Only the code response type is supported.")
+		a.failRedirect(w, r, redirect, state, "unsupported_response_type", "Only the code response type is supported.")
 		return
 	}
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
-		redirectError(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required.")
+		a.failRedirect(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required.")
 		return
 	}
 	if s := q.Get("scope"); s != "" && s != scopeCram {
-		redirectError(w, r, redirect, state, "invalid_scope", "The only scope is `cram`.")
+		a.failRedirect(w, r, redirect, state, "invalid_scope", "The only scope is `cram`.")
 		return
 	}
 	if res := q.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != a.resource() {
-		redirectError(w, r, redirect, state, "invalid_target", "This server only issues tokens for "+a.resource()+".")
+		a.failRedirect(w, r, redirect, state, "invalid_target", "This server only issues tokens for "+a.resource()+".")
 		return
 	}
 
@@ -509,7 +515,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.hasConsent(user, clientID) {
-		a.consentPage(w, user, client.ClientName, clientID, redirect, "/authorize?"+r.URL.RawQuery)
+		a.consentPage(w, r, user, client.ClientName, clientID, redirect, "/authorize?"+r.URL.RawQuery)
 		return
 	}
 
@@ -538,22 +544,6 @@ func (a *authServer) newCode(user, client, redirect, challenge string) string {
 		exp:         time.Now().Add(codeLife),
 	}
 	return code
-}
-
-func redirectError(w http.ResponseWriter, r *http.Request, redirect, state, code, desc string) {
-	to, err := url.Parse(redirect)
-	if err != nil {
-		page(w, http.StatusBadRequest, desc)
-		return
-	}
-	v := to.Query()
-	v.Set("error", code)
-	v.Set("error_description", desc)
-	if state != "" {
-		v.Set("state", state)
-	}
-	to.RawQuery = v.Encode()
-	http.Redirect(w, r, to.String(), http.StatusFound)
 }
 
 func (a *authServer) login(w http.ResponseWriter, r *http.Request) {
@@ -605,17 +595,17 @@ func (a *authServer) toCognito(w http.ResponseWriter, r *http.Request, ret strin
 func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
-		page(w, http.StatusBadRequest, "Sign in failed: "+e)
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed: "+e, nil)
 		return
 	}
 	state, err := a.unsign(q.Get("state"), "state")
 	if err != nil {
-		page(w, http.StatusBadRequest, "This sign in link is no longer valid. Start again.")
+		a.failPage(w, r, http.StatusBadRequest, "This sign in link is no longer valid. Start again.", err)
 		return
 	}
 	nonce, err := r.Cookie(nonceCookie)
 	if err != nil || subtle.ConstantTimeCompare([]byte(nonce.Value), []byte(state.Nonce)) != 1 {
-		page(w, http.StatusBadRequest, "This sign in did not start in this browser. Start again.")
+		a.failPage(w, r, http.StatusBadRequest, "This sign in did not start in this browser. Start again.", nil)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -625,7 +615,7 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 
 	user, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
 	if err != nil {
-		page(w, http.StatusBadGateway, "Could not complete sign in. Try again.")
+		a.failPage(w, r, http.StatusBadGateway, "Could not complete sign in. Try again.", err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -740,7 +730,7 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 </body>
 </html>`))
 
-func (a *authServer) consentPage(w http.ResponseWriter, user, name, client, redirect, ret string) {
+func (a *authServer) consentPage(w http.ResponseWriter, r *http.Request, user, name, client, redirect, ret string) {
 	req := a.sign(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(redirectLife).Unix(),
@@ -750,18 +740,20 @@ func (a *authServer) consentPage(w http.ResponseWriter, user, name, client, redi
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	consentTmpl.Execute(w, struct{ Client, ClientID, Redirect, Request string }{name, client, redirect, req})
+	if err := consentTmpl.Execute(w, struct{ Client, ClientID, Redirect, Request string }{name, client, redirect, req}); err != nil {
+		a.log.ErrorContext(r.Context(), "request error", "err", err.Error())
+	}
 }
 
 func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.session(r)
 	if !ok {
-		page(w, http.StatusUnauthorized, "You are signed out. Start again.")
+		a.failPage(w, r, http.StatusUnauthorized, "You are signed out. Start again.", nil)
 		return
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user {
-		page(w, http.StatusBadRequest, "This form is stale. Start again.")
+		a.failPage(w, r, http.StatusBadRequest, "This form is stale. Start again.", nil)
 		return
 	}
 	if r.FormValue("action") != "approve" {
@@ -783,7 +775,7 @@ func (a *authServer) hasConsent(user, client string) bool {
 
 func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -793,7 +785,7 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		a.refreshGrant(w, r)
 	default:
-		oauthError(w, http.StatusBadRequest, "unsupported_grant_type",
+		a.failOAuth(w, r, http.StatusBadRequest, "unsupported_grant_type",
 			"Use authorization_code or refresh_token.")
 	}
 }
@@ -805,21 +797,21 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 
 	c := a.codes[r.FormValue("code")]
 	if c == nil || time.Now().After(c.exp) {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "Unknown or expired authorization code.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "Unknown or expired authorization code.")
 		return
 	}
 	if c.used {
 		a.revokeFamily(c.family)
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "This authorization code was already used.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This authorization code was already used.")
 		return
 	}
 	if c.client != r.FormValue("client_id") || c.redirectURI != r.FormValue("redirect_uri") {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "This code was issued to another client.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This code was issued to another client.")
 		return
 	}
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 	if base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "The code_verifier does not match the code_challenge.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "The code_verifier does not match the code_challenge.")
 		return
 	}
 
@@ -835,16 +827,16 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 
 	t := a.refresh[r.FormValue("refresh_token")]
 	if t == nil || time.Now().After(t.exp) {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "Unknown or expired refresh token.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "Unknown or expired refresh token.")
 		return
 	}
 	if t.used {
 		a.revokeFamily(t.family)
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "This refresh token was already used. Authorize again.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This refresh token was already used. Authorize again.")
 		return
 	}
 	if id := r.FormValue("client_id"); id != "" && id != t.client {
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "This refresh token was issued to another client.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This refresh token was issued to another client.")
 		return
 	}
 	t.used = true
@@ -938,10 +930,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func oauthError(w http.ResponseWriter, status int, code, desc string) {
-	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
-}
-
 func page(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -950,4 +938,34 @@ func page(w http.ResponseWriter, status int, msg string) {
 		`<meta name="viewport" content="width=device-width, initial-scale=1"><title>Cram MCP</title></head>`+
 		`<body style="font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 32rem; padding: 3rem 1rem">`+
 		`<p>%s</p></body></html>`, template.HTMLEscapeString(msg))
+}
+
+func (a *authServer) failPage(w http.ResponseWriter, r *http.Request, status int, msg string, cause error) {
+	if cause == nil {
+		cause = errors.New(msg)
+	}
+	a.log.ErrorContext(r.Context(), "request error", "err", cause.Error())
+	page(w, status, msg)
+}
+
+func (a *authServer) failOAuth(w http.ResponseWriter, r *http.Request, status int, code, desc string) {
+	a.log.ErrorContext(r.Context(), "request error", "err", code+": "+desc)
+	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
+}
+
+func (a *authServer) failRedirect(w http.ResponseWriter, r *http.Request, redirect, state, code, desc string) {
+	a.log.ErrorContext(r.Context(), "request error", "err", code+": "+desc)
+	to, err := url.Parse(redirect)
+	if err != nil {
+		page(w, http.StatusBadRequest, desc)
+		return
+	}
+	v := to.Query()
+	v.Set("error", code)
+	v.Set("error_description", desc)
+	if state != "" {
+		v.Set("state", state)
+	}
+	to.RawQuery = v.Encode()
+	http.Redirect(w, r, to.String(), http.StatusFound)
 }

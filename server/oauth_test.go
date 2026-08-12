@@ -47,8 +47,6 @@ func fakeCognito(t *testing.T, user string) *httptest.Server {
 	return s
 }
 
-// docHost serves Client ID Metadata Documents over TLS, standing in for the
-// sites that MCP clients host their own metadata on.
 type docHost struct {
 	t     *testing.T
 	url   string
@@ -90,7 +88,6 @@ func newDocHost(t *testing.T) *docHost {
 	return h
 }
 
-// put serves doc at path and returns the client_id it belongs to.
 func (h *docHost) put(path string, doc map[string]any) string {
 	h.t.Helper()
 	id := h.url + path
@@ -129,6 +126,7 @@ type site struct {
 	browser        *http.Client
 	docs           *docHost
 	clientRedirect *url.URL
+	logs           *logSink
 }
 
 func newSite(t *testing.T, user string) *site {
@@ -144,12 +142,13 @@ func newSite(t *testing.T, user string) *site {
 	s.t = t
 	s.url = server.URL
 	s.docs = newDocHost(t)
+	s.logs = newLogSink()
 	mux = newMux(&config{
 		baseURL:       server.URL,
 		cognitoDomain: cognito.URL,
 		cognitoClient: "cognito-client",
 		fetch:         s.docs.fetch,
-	})
+	}, newLogger(s.logs))
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -370,7 +369,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	s := newSite(t, "user-a")
-	a := newAuthServer(&config{baseURL: s.url})
+	a := newAuthServer(&config{baseURL: s.url}, newLogger(io.Discard))
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp", Sub: "user-a",
 		Scope: scopeCram, Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
@@ -488,8 +487,6 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	body(t, res)
 }
 
-// authorizeStatus starts an authorization and reports the status the browser
-// lands on. A rejected client_id never reaches the consent page.
 func (s *site) authorizeStatus(clientID string) int {
 	s.t.Helper()
 	_, challenge := pkce()
@@ -543,7 +540,6 @@ func TestDocumentIsCached(t *testing.T) {
 		t.Fatalf("token = %d %s", res.StatusCode, body(t, res))
 	}
 
-	// Consent already stands, so this authorization redirects straight back.
 	_, challenge = pkce()
 	body(t, s.get(s.authorizeURL(clientID, challenge)))
 	if s.clientRedirect == nil {
@@ -649,7 +645,7 @@ func TestMetadata(t *testing.T) {
 }
 
 func TestLocalRunNeedsNoToken(t *testing.T) {
-	server := httptest.NewServer(newMux(nil))
+	server := httptest.NewServer(newMux(nil, newLogger(io.Discard)))
 	defer server.Close()
 
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	ss, err := newServer(newStore()).Connect(ctx, st, nil)
+	ss, err := newServer(newStore(), newLogger(io.Discard)).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

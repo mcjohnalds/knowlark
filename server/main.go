@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -385,14 +385,14 @@ func (s *store) topicDelete(_ context.Context, req *mcp.CallToolRequest, in topi
 	return textResult(fmt.Sprintf("Deleted %s.", in.ID)), nil, nil
 }
 
-func newServer(s *store) *mcp.Server {
+func newServer(s *store, log *slog.Logger) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
 		Title:   "Cram MCP",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{Instructions: instructions})
 
-	server.AddReceivingMiddleware(capMiddleware)
+	server.AddReceivingMiddleware(logMiddleware(log), capMiddleware)
 
 	server.AddPrompt(&mcp.Prompt{
 		Name:        "cram-quiz",
@@ -482,6 +482,35 @@ func inferSchema[T any]() *jsonschema.Schema {
 	return s
 }
 
+func logMiddleware(log *slog.Logger) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+			if !ok {
+				return next(ctx, method, req)
+			}
+			log.InfoContext(ctx, "tool call start", "tool", p.Name)
+			res, err := next(ctx, method, req)
+			if ctr, ok := res.(*mcp.CallToolResult); ok && ctr.IsError {
+				log.ErrorContext(ctx, "tool call error", "err", resultText(ctr))
+			} else if err != nil {
+				log.ErrorContext(ctx, "tool call error", "err", err.Error())
+			}
+			log.InfoContext(ctx, "tool call end")
+			return res, err
+		}
+	}
+}
+
+func resultText(res *mcp.CallToolResult) string {
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			return t.Text
+		}
+	}
+	return "tool failed"
+}
+
 func capMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 	ownsCap := map[string]bool{"cram_topic_upsert": true, "cram_topic_split": true}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -528,28 +557,29 @@ func marshal(v any) string {
 	return string(b)
 }
 
-func mcpHandler(s *store) http.Handler {
-	server := newServer(s)
+func mcpHandler(s *store, log *slog.Logger) http.Handler {
+	server := newServer(s, log)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	)
 }
 
-func newMux(cfg *config) *http.ServeMux {
+func newMux(cfg *config, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	s := newStore()
 
-	handler := cors(mcpHandler(s))
+	handler := cors(mcpHandler(s, log))
 	if cfg != nil {
-		a := newAuthServer(cfg)
+		a := newAuthServer(cfg, log)
 		a.routes(mux)
-		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s))))
+		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
 	}
 	mux.Handle("/mcp", handler)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
+			log.ErrorContext(r.Context(), "request error", "err", "no route for "+r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
@@ -558,7 +588,7 @@ func newMux(cfg *config) *http.ServeMux {
 		fmt.Fprintf(w, "Cram MCP lets you cram knowledge into your human brain as fast as possible.\n\n"+
 			"MCP endpoint: %s/mcp\n", baseOf(cfg, r))
 	})
-	return mux
+	return logRequests(log, mux)
 }
 
 func forwardedAuth(next http.Handler) http.Handler {
@@ -592,25 +622,29 @@ func baseOf(cfg *config, r *http.Request) string {
 }
 
 func main() {
+	log := newLogger(os.Stdout)
+
 	cfg, err := configFromEnv(context.Background())
 	if err != nil {
-		log.Fatal(err)
+		log.Error(err.Error())
+		os.Exit(1)
 	}
 	if cfg == nil {
-		log.Print("no BASE_URL, running without auth on one shared knowledge base")
+		log.Info("no BASE_URL, running without auth on one shared knowledge base")
 	}
-	mux := newMux(cfg)
+	handler := newMux(cfg, log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
-		lambda.Start(httpadapter.NewV2(mux).ProxyWithContext)
+		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)
 		return
 	}
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "localhost:8080"
 	}
-	log.Printf("listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Fatal(err)
+	log.Info("listening", "addr", addr)
+	if err := http.ListenAndServe(addr, handler); err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
 	}
 }
