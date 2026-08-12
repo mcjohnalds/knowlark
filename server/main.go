@@ -497,7 +497,7 @@ func logMiddleware(log *slog.Logger) mcp.Middleware {
 			log.InfoContext(ctx, "tool call start", "tool", p.Name)
 			res, err := next(ctx, method, req)
 			if ctr, ok := res.(*mcp.CallToolResult); ok && ctr.IsError {
-				log.ErrorContext(ctx, "tool call error", "err", resultText(ctr))
+				log.WarnContext(ctx, "tool call error", "err", resultText(ctr))
 			} else if err != nil {
 				log.ErrorContext(ctx, "tool call error", "err", err.Error())
 			}
@@ -587,9 +587,10 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 
 	handler := cors(mcpHandler(s, log))
 	if cfg != nil {
-		a := newAuthServer(cfg, log)
+		a := newAuthServer(cfg, pool, log)
 		a.routes(mux)
-		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
+		handler = cors(forwardedAuth(logFailures(log, slog.LevelWarn,
+			a.requireToken(mcpHandler(s, log)))))
 	}
 	mux.Handle("/mcp", handler)
 
@@ -627,7 +628,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 			Bar string `json:"bar"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&in); err != nil {
-			log.ErrorContext(r.Context(), "request error", "err", err.Error())
+			log.WarnContext(r.Context(), "request error", "err", err.Error())
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": "the body must be JSON holding a bar string"})
 			return
@@ -647,7 +648,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			log.ErrorContext(r.Context(), "request error", "err", "no route for "+r.URL.Path)
+			log.WarnContext(r.Context(), "request error", "err", "no route for "+r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}

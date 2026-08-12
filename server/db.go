@@ -14,6 +14,7 @@ import (
 const (
 	openTimeout    = time.Second
 	queryTimeout   = time.Second
+	txTimeout      = 2 * time.Second
 	migrateTimeout = time.Minute
 )
 
@@ -34,6 +35,33 @@ var migrations = []migration{{
 			id  uuid NOT NULL,
 			bar text NOT NULL,
 			PRIMARY KEY (id)
+		)`,
+	},
+}, {
+	version: "20260812-auth",
+	statements: []string{
+		`CREATE TABLE IF NOT EXISTS authorization_codes (
+			code_hash      text        NOT NULL,
+			grant_id       uuid        NOT NULL,
+			user_id        uuid        NOT NULL,
+			client_id      text        NOT NULL,
+			redirect_uri   text        NOT NULL,
+			code_challenge text        NOT NULL,
+			used           boolean     NOT NULL,
+			expires_at     timestamptz NOT NULL,
+			PRIMARY KEY (code_hash)
+		)`,
+		`CREATE TABLE IF NOT EXISTS refresh_grants (
+			id        uuid    NOT NULL,
+			user_id   uuid    NOT NULL,
+			client_id text    NOT NULL,
+			rotation  integer NOT NULL,
+			PRIMARY KEY (id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS authorized_clients (
+			user_id   uuid NOT NULL,
+			client_id text NOT NULL,
+			PRIMARY KEY (user_id, client_id)
 		)`,
 	},
 }}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,7 +88,7 @@ func summary(lines []map[string]any, keys ...string) []string {
 }
 
 func TestRequestStartLogs(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	body(t, s.get("/"))
 
 	got := s.logs.from(t, "request start", "method", "path", "status")
@@ -117,7 +118,7 @@ func TestRequestIDIsTheWholeLambdaRequestID(t *testing.T) {
 }
 
 func TestToolCallLogs(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
@@ -139,7 +140,7 @@ func TestToolCallLogs(t *testing.T) {
 }
 
 func TestToolErrorLogs(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
@@ -152,7 +153,7 @@ func TestToolErrorLogs(t *testing.T) {
 	got := s.logs.from(t, "tool call start", "tool", "err", "status")
 	want := []string{
 		"INFO tool call start tool=cram_topic_get",
-		"ERROR tool call error err=Unknown topic `missing`.",
+		"WARN tool call error err=Unknown topic `missing`.",
 		"INFO tool call end",
 		"INFO request end status=200",
 	}
@@ -162,7 +163,7 @@ func TestToolErrorLogs(t *testing.T) {
 }
 
 func TestSchemaRejectionLogs(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
@@ -174,19 +175,19 @@ func TestSchemaRejectionLogs(t *testing.T) {
 	}
 
 	got := s.logs.from(t, "tool call start", "tool", "err", "status")
-	if len(got) != 4 || !strings.Contains(got[1], "ERROR") || !strings.Contains(got[1], "greater than 100") {
+	if len(got) != 4 || !strings.Contains(got[1], "WARN") || !strings.Contains(got[1], "greater than 100") {
 		t.Errorf("got %q, want an error between tool start and tool end", got)
 	}
 }
 
 func TestHandlerErrorsLogOnce(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	body(t, s.get("/nowhere"))
 	body(t, s.postForm("/token", url.Values{"grant_type": {"password"}}))
 
 	var got []string
 	for _, l := range s.logs.lines(t) {
-		if field(l, "level") == "ERROR" {
+		if field(l, "level") == "WARN" {
 			got = append(got, field(l, "err"))
 		}
 	}
@@ -199,8 +200,47 @@ func TestHandlerErrorsLogOnce(t *testing.T) {
 	}
 }
 
+func TestFailuresOutsideAHandlerWarn(t *testing.T) {
+	s := newSite(t)
+	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	got := s.logs.from(t, "request error", "err", "status")
+	want := []string{
+		"WARN request error err=the request failed with status 401",
+		"INFO request end status=401",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFailuresUseTheLevelTheRouteChose(t *testing.T) {
+	for _, level := range []slog.Level{slog.LevelWarn, slog.LevelError} {
+		sink := newLogSink()
+		log := newLogger(sink)
+		h := logRequests(log, logFailures(log, level, http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			})))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/mcp", nil))
+
+		got := sink.from(t, "request error", "err", "status")
+		want := []string{
+			level.String() + " request error err=the request failed with status 401",
+			"INFO request end status=401",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", level, got, want)
+		}
+	}
+}
+
 func TestBadTokenLogs(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +254,11 @@ func TestBadTokenLogs(t *testing.T) {
 	res.Body.Close()
 
 	got := s.logs.from(t, "request error", "err", "status")
-	want := []string{"ERROR request error err=invalid token: malformed token", "INFO request end status=401"}
+	want := []string{
+		"WARN request error err=invalid token: malformed token",
+		"WARN request error err=the request failed with status 401",
+		"INFO request end status=401",
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}

@@ -25,6 +25,10 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -33,10 +37,8 @@ const (
 	scopeCram = "cram"
 
 	accessLife   = time.Hour
-	refreshLife  = 30 * 24 * time.Hour
 	codeLife     = time.Minute
 	sessionLife  = 30 * 24 * time.Hour
-	consentLife  = 365 * 24 * time.Hour
 	redirectLife = 10 * time.Minute
 
 	sessionCookie = "__Host-cram-session"
@@ -49,6 +51,8 @@ const (
 	docMinLife  = time.Minute
 	docLife     = 15 * time.Minute
 	docMaxLife  = 24 * time.Hour
+
+	unavailable = "Cram is unavailable. Try again in a moment."
 )
 
 type config struct {
@@ -105,24 +109,6 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 	return out.Plaintext, nil
 }
 
-type authCode struct {
-	user        string
-	client      string
-	redirectURI string
-	challenge   string
-	family      string
-	exp         time.Time
-	used        bool
-}
-
-type refreshToken struct {
-	user   string
-	client string
-	family string
-	exp    time.Time
-	used   bool
-}
-
 type cachedDoc struct {
 	doc *clientDoc
 	exp time.Time
@@ -132,16 +118,14 @@ type authServer struct {
 	cfg   *config
 	key   []byte
 	fetch *http.Client
+	pool  *pgxpool.Pool
 	log   *slog.Logger
 
-	mu       sync.Mutex
-	codes    map[string]*authCode
-	refresh  map[string]*refreshToken
-	consents map[string]time.Time
-	docs     map[string]*cachedDoc
+	mu   sync.Mutex
+	docs map[string]*cachedDoc
 }
 
-func newAuthServer(cfg *config, log *slog.Logger) *authServer {
+func newAuthServer(cfg *config, pool *pgxpool.Pool, log *slog.Logger) *authServer {
 	key := cfg.signingKey
 	if len(key) == 0 {
 		key = random(32)
@@ -151,14 +135,12 @@ func newAuthServer(cfg *config, log *slog.Logger) *authServer {
 		fetch = safeClient()
 	}
 	return &authServer{
-		cfg:      cfg,
-		key:      key,
-		fetch:    fetch,
-		log:      log,
-		codes:    map[string]*authCode{},
-		refresh:  map[string]*refreshToken{},
-		consents: map[string]time.Time{},
-		docs:     map[string]*cachedDoc{},
+		cfg:   cfg,
+		key:   key,
+		fetch: fetch,
+		pool:  pool,
+		log:   log,
+		docs:  map[string]*cachedDoc{},
 	}
 }
 
@@ -180,7 +162,7 @@ func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
 
 type claims struct {
 	Typ      string `json:"typ"`
-	Exp      int64  `json:"exp"`
+	Exp      int64  `json:"exp,omitempty"`
 	Iss      string `json:"iss,omitempty"`
 	Aud      string `json:"aud,omitempty"`
 	Sub      string `json:"sub,omitempty"`
@@ -189,6 +171,8 @@ type claims struct {
 	Nonce    string `json:"nonce,omitempty"`
 	Return   string `json:"return,omitempty"`
 	Verifier string `json:"verifier,omitempty"`
+	Grant    string `json:"grant,omitempty"`
+	Rotation int    `json:"rotation,omitempty"`
 }
 
 func (a *authServer) sign(c *claims) string {
@@ -221,7 +205,7 @@ func (a *authServer) unsign(token, typ string) (*claims, error) {
 	if c.Typ != typ {
 		return nil, fmt.Errorf("want a %s token, got %s", typ, c.Typ)
 	}
-	if time.Now().After(time.Unix(c.Exp, 0)) {
+	if c.Exp != 0 && time.Now().After(time.Unix(c.Exp, 0)) {
 		return nil, errors.New("expired")
 	}
 	return &c, nil
@@ -240,7 +224,7 @@ func (a *authServer) verifyToken(ctx context.Context, token string, _ *http.Requ
 	}
 	if err != nil {
 		err = fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
-		a.log.ErrorContext(ctx, "request error", "err", err.Error())
+		a.log.WarnContext(ctx, "request error", "err", err.Error())
 		return nil, err
 	}
 	return &sdkauth.TokenInfo{
@@ -269,7 +253,7 @@ func (a *authServer) resourceMetadata() http.Handler {
 
 func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusMethodNotAllowed, "Method not allowed.", nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -302,10 +286,20 @@ func (a *authServer) client(ctx context.Context, id string) (*clientDoc, error) 
 	if err != nil {
 		return nil, err
 	}
-	a.mu.Lock()
-	a.docs[id] = &cachedDoc{doc: doc, exp: time.Now().Add(life)}
-	a.mu.Unlock()
+	a.cacheDoc(id, doc, life)
 	return doc, nil
+}
+
+func (a *authServer) cacheDoc(id string, doc *clientDoc, life time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for k, c := range a.docs {
+		if now.After(c.exp) {
+			delete(a.docs, k)
+		}
+	}
+	a.docs[id] = &cachedDoc{doc: doc, exp: now.Add(life)}
 }
 
 func (a *authServer) cachedDoc(id string) (*clientDoc, bool) {
@@ -480,32 +474,32 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	clientID := q.Get("client_id")
 	client, err := a.client(r.Context(), clientID)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
 			"The client_id must be an https URL that serves the client's metadata.", err)
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirect(client.RedirectURIs, redirect) {
-		a.failPage(w, r, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.",
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.",
 			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientID))
 		return
 	}
 
 	state := q.Get("state")
 	if q.Get("response_type") != "code" {
-		a.failRedirect(w, r, redirect, state, "unsupported_response_type", "Only the code response type is supported.")
+		a.failRedirect(w, r, slog.LevelWarn, redirect, state, "unsupported_response_type", "Only the code response type is supported.")
 		return
 	}
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
-		a.failRedirect(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required.")
+		a.failRedirect(w, r, slog.LevelWarn, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required.")
 		return
 	}
 	if s := q.Get("scope"); s != "" && s != scopeCram {
-		a.failRedirect(w, r, redirect, state, "invalid_scope", "The only scope is `cram`.")
+		a.failRedirect(w, r, slog.LevelWarn, redirect, state, "invalid_scope", "The only scope is `cram`.")
 		return
 	}
 	if res := q.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != a.resource() {
-		a.failRedirect(w, r, redirect, state, "invalid_target", "This server only issues tokens for "+a.resource()+".")
+		a.failRedirect(w, r, slog.LevelWarn, redirect, state, "invalid_target", "This server only issues tokens for "+a.resource()+".")
 		return
 	}
 
@@ -514,12 +508,21 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		a.toCognito(w, r, "/authorize?"+r.URL.RawQuery)
 		return
 	}
-	if !a.hasConsent(user, clientID) {
+	allowed, err := a.clientAllowed(r.Context(), user, clientID)
+	if err != nil {
+		a.failDBPage(w, r, err)
+		return
+	}
+	if !allowed {
 		a.consentPage(w, r, user, client.ClientName, clientID, redirect, "/authorize?"+r.URL.RawQuery)
 		return
 	}
 
-	code := a.newCode(user, clientID, redirect, q.Get("code_challenge"))
+	code, err := a.newCode(r.Context(), user, clientID, redirect, q.Get("code_challenge"))
+	if err != nil {
+		a.failDBPage(w, r, err)
+		return
+	}
 	to, _ := url.Parse(redirect)
 	v := to.Query()
 	v.Set("code", code)
@@ -531,19 +534,38 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to.String(), http.StatusFound)
 }
 
-func (a *authServer) newCode(user, client, redirect, challenge string) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.prune()
+func (a *authServer) newCode(ctx context.Context, user, client, redirect, challenge string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
 	code := token()
-	a.codes[code] = &authCode{
-		user:        user,
-		client:      client,
-		redirectURI: redirect,
-		challenge:   challenge,
-		exp:         time.Now().Add(codeLife),
+	args := pgx.NamedArgs{
+		"code_hash":      codeHash(code),
+		"grant_id":       uuid.NewString(),
+		"user_id":        user,
+		"client_id":      client,
+		"redirect_uri":   redirect,
+		"code_challenge": challenge,
+		"expires_at":     time.Now().Add(codeLife),
 	}
-	return code
+	err := occretry.ExecWithRetry(ctx, a.pool, occretry.DefaultConfig(), `
+		INSERT INTO authorization_codes (
+			code_hash, grant_id, user_id, client_id,
+			redirect_uri, code_challenge, used, expires_at
+		) VALUES (
+			@code_hash, @grant_id, @user_id, @client_id,
+			@redirect_uri, @code_challenge, false, @expires_at
+		)
+	`, args)
+	if err != nil {
+		return "", fmt.Errorf("cannot store the authorization code: %w", err)
+	}
+	return code, nil
+}
+
+func codeHash(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 func (a *authServer) login(w http.ResponseWriter, r *http.Request) {
@@ -595,17 +617,17 @@ func (a *authServer) toCognito(w http.ResponseWriter, r *http.Request, ret strin
 func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
-		a.failPage(w, r, http.StatusBadRequest, "Sign in failed: "+e, nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "Sign in failed: "+e, nil)
 		return
 	}
 	state, err := a.unsign(q.Get("state"), "state")
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "This sign in link is no longer valid. Start again.", err)
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "This sign in link is no longer valid. Start again.", err)
 		return
 	}
 	nonce, err := r.Cookie(nonceCookie)
 	if err != nil || subtle.ConstantTimeCompare([]byte(nonce.Value), []byte(state.Nonce)) != 1 {
-		a.failPage(w, r, http.StatusBadRequest, "This sign in did not start in this browser. Start again.", nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "This sign in did not start in this browser. Start again.", nil)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -615,7 +637,7 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 
 	user, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadGateway, "Could not complete sign in. Try again.", err)
+		a.failPage(w, r, slog.LevelError, http.StatusBadGateway, "Could not complete sign in. Try again.", err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -748,34 +770,61 @@ func (a *authServer) consentPage(w http.ResponseWriter, r *http.Request, user, n
 func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.session(r)
 	if !ok {
-		a.failPage(w, r, http.StatusUnauthorized, "You are signed out. Start again.", nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusUnauthorized, "You are signed out. Start again.", nil)
 		return
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user {
-		a.failPage(w, r, http.StatusBadRequest, "This form is stale. Start again.", nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusBadRequest, "This form is stale. Start again.", nil)
 		return
 	}
 	if r.FormValue("action") != "approve" {
 		page(w, http.StatusOK, "Denied. You can close this page.")
 		return
 	}
-	a.mu.Lock()
-	a.consents[user+" "+req.Client] = time.Now().Add(consentLife)
-	a.mu.Unlock()
+	if err := a.allowClient(r.Context(), user, req.Client); err != nil {
+		a.failDBPage(w, r, err)
+		return
+	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
 }
 
-func (a *authServer) hasConsent(user, client string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	exp, ok := a.consents[user+" "+client]
-	return ok && time.Now().Before(exp)
+func (a *authServer) allowClient(ctx context.Context, user, client string) error {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
+	err := occretry.ExecWithRetry(ctx, a.pool, occretry.DefaultConfig(), `
+		INSERT INTO authorized_clients (user_id, client_id)
+		VALUES ($1, $2)
+		ON CONFLICT (user_id, client_id) DO NOTHING
+	`, user, client)
+	if err != nil {
+		return fmt.Errorf("cannot record the authorized client: %w", err)
+	}
+	return nil
+}
+
+func (a *authServer) clientAllowed(ctx context.Context, user, client string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
+	var one int
+	err := a.pool.QueryRow(ctx, `
+		SELECT 1 FROM authorized_clients
+		WHERE user_id = $1 AND client_id = $2
+	`, user, client).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("cannot read the authorized client: %w", err)
+	}
+	return true, nil
 }
 
 func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
+		a.failPage(w, r, slog.LevelWarn, http.StatusMethodNotAllowed, "Method not allowed.", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -785,65 +834,167 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		a.refreshGrant(w, r)
 	default:
-		a.failOAuth(w, r, http.StatusBadRequest, "unsupported_grant_type",
+		a.failOAuth(w, r, slog.LevelWarn, http.StatusBadRequest, "unsupported_grant_type",
 			"Use authorization_code or refresh_token.")
 	}
 }
 
 func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.prune()
+	ctx, cancel := context.WithTimeout(r.Context(), txTimeout)
+	defer cancel()
 
-	c := a.codes[r.FormValue("code")]
-	if c == nil || time.Now().After(c.exp) {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "Unknown or expired authorization code.")
-		return
-	}
-	if c.used {
-		a.revokeFamily(c.family)
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This authorization code was already used.")
-		return
-	}
-	if c.client != r.FormValue("client_id") || c.redirectURI != r.FormValue("redirect_uri") {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This code was issued to another client.")
-		return
-	}
+	hash := codeHash(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-	if base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "The code_verifier does not match the code_challenge.")
+	verifier := base64.RawURLEncoding.EncodeToString(sum[:])
+	clientID := r.FormValue("client_id")
+	redirect := r.FormValue("redirect_uri")
+
+	var user, grant, denied string
+	err := occretry.WithRetry(ctx, a.pool, occretry.DefaultConfig(), func(tx pgx.Tx) error {
+		user, grant, denied = "", "", ""
+
+		var row struct {
+			grant     string
+			user      string
+			client    string
+			redirect  string
+			challenge string
+			used      bool
+		}
+		err := tx.QueryRow(ctx, `
+			SELECT grant_id, user_id, client_id, redirect_uri, code_challenge, used
+			FROM authorization_codes
+			WHERE code_hash = $1 AND expires_at > now()
+		`, hash).Scan(&row.grant, &row.user, &row.client, &row.redirect, &row.challenge, &row.used)
+		if errors.Is(err, pgx.ErrNoRows) {
+			denied = "Unknown or expired authorization code."
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.used {
+			if _, err := tx.Exec(ctx, "DELETE FROM refresh_grants WHERE id = $1", row.grant); err != nil {
+				return err
+			}
+			denied = "This authorization code was already used."
+			return nil
+		}
+		if row.client != clientID || row.redirect != redirect {
+			denied = "This code was issued to another client."
+			return nil
+		}
+		if row.challenge != verifier {
+			denied = "The code_verifier does not match the code_challenge."
+			return nil
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE authorization_codes SET used = true
+			WHERE code_hash = $1 AND used = false
+		`, hash)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			denied = "This authorization code was already used."
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
+			VALUES (@id, @user_id, @client_id, 0)
+		`, pgx.NamedArgs{
+			"id":        row.grant,
+			"user_id":   row.user,
+			"client_id": row.client,
+		}); err != nil {
+			return err
+		}
+		user, grant = row.user, row.grant
+		return nil
+	})
+	if err != nil {
+		a.failDB(w, r, err)
 		return
 	}
-
-	c.used = true
-	c.family = token()
-	a.issue(w, c.user, c.client, c.family)
+	if denied != "" {
+		a.failOAuth(w, r, slog.LevelWarn, http.StatusBadRequest, "invalid_grant", denied)
+		return
+	}
+	a.issue(w, user, grant, 0)
 }
 
 func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.prune()
+	ctx, cancel := context.WithTimeout(r.Context(), txTimeout)
+	defer cancel()
 
-	t := a.refresh[r.FormValue("refresh_token")]
-	if t == nil || time.Now().After(t.exp) {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "Unknown or expired refresh token.")
+	t, err := a.unsign(r.FormValue("refresh_token"), "refresh")
+	if err != nil {
+		a.failOAuth(w, r, slog.LevelWarn, http.StatusBadRequest, "invalid_grant", "Unknown refresh token.")
 		return
 	}
-	if t.used {
-		a.revokeFamily(t.family)
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This refresh token was already used. Authorize again.")
+	clientID := r.FormValue("client_id")
+
+	var user, denied string
+	var rotation int
+	err = occretry.WithRetry(ctx, a.pool, occretry.DefaultConfig(), func(tx pgx.Tx) error {
+		user, denied, rotation = "", "", 0
+
+		var row struct {
+			user     string
+			client   string
+			rotation int
+		}
+		err := tx.QueryRow(ctx, `
+			SELECT user_id, client_id, rotation
+			FROM refresh_grants
+			WHERE id = $1
+		`, t.Grant).Scan(&row.user, &row.client, &row.rotation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			denied = "Unknown or revoked refresh token. Authorize again."
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.rotation != t.Rotation {
+			if _, err := tx.Exec(ctx, "DELETE FROM refresh_grants WHERE id = $1", t.Grant); err != nil {
+				return err
+			}
+			denied = "This refresh token was already used. Authorize again."
+			return nil
+		}
+		if clientID != "" && clientID != row.client {
+			denied = "This refresh token was issued to another client."
+			return nil
+		}
+		var next int
+		err = tx.QueryRow(ctx, `
+			UPDATE refresh_grants SET rotation = rotation + 1
+			WHERE id = $1 AND rotation = $2
+			RETURNING rotation
+		`, t.Grant, t.Rotation).Scan(&next)
+		if errors.Is(err, pgx.ErrNoRows) {
+			denied = "Unknown or revoked refresh token. Authorize again."
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		user, rotation = row.user, next
+		return nil
+	})
+	if err != nil {
+		a.failDB(w, r, err)
 		return
 	}
-	if id := r.FormValue("client_id"); id != "" && id != t.client {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "This refresh token was issued to another client.")
+	if denied != "" {
+		a.failOAuth(w, r, slog.LevelWarn, http.StatusBadRequest, "invalid_grant", denied)
 		return
 	}
-	t.used = true
-	a.issue(w, t.user, t.client, t.family)
+	a.issue(w, user, t.Grant, rotation)
 }
 
-func (a *authServer) issue(w http.ResponseWriter, user, client, family string) {
+func (a *authServer) issue(w http.ResponseWriter, user, grant string, rotation int) {
 	access := a.sign(&claims{
 		Typ:   "access",
 		Iss:   a.cfg.baseURL,
@@ -852,52 +1003,18 @@ func (a *authServer) issue(w http.ResponseWriter, user, client, family string) {
 		Scope: scopeCram,
 		Exp:   time.Now().Add(accessLife).Unix(),
 	})
-	next := token()
-	a.refresh[next] = &refreshToken{
-		user:   user,
-		client: client,
-		family: family,
-		exp:    time.Now().Add(refreshLife),
-	}
+	refresh := a.sign(&claims{
+		Typ:      "refresh",
+		Grant:    grant,
+		Rotation: rotation,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  access,
 		"token_type":    "Bearer",
 		"expires_in":    int(accessLife.Seconds()),
-		"refresh_token": next,
+		"refresh_token": refresh,
 		"scope":         scopeCram,
 	})
-}
-
-func (a *authServer) revokeFamily(family string) {
-	for k, t := range a.refresh {
-		if t.family == family {
-			delete(a.refresh, k)
-		}
-	}
-}
-
-func (a *authServer) prune() {
-	now := time.Now()
-	for k, c := range a.codes {
-		if now.After(c.exp) {
-			delete(a.codes, k)
-		}
-	}
-	for k, t := range a.refresh {
-		if now.After(t.exp) {
-			delete(a.refresh, k)
-		}
-	}
-	for k, exp := range a.consents {
-		if now.After(exp) {
-			delete(a.consents, k)
-		}
-	}
-	for k, c := range a.docs {
-		if now.After(c.exp) {
-			delete(a.docs, k)
-		}
-	}
 }
 
 func random(n int) []byte {
@@ -940,21 +1057,31 @@ func page(w http.ResponseWriter, status int, msg string) {
 		`<p>%s</p></body></html>`, template.HTMLEscapeString(msg))
 }
 
-func (a *authServer) failPage(w http.ResponseWriter, r *http.Request, status int, msg string, cause error) {
+func (a *authServer) failPage(w http.ResponseWriter, r *http.Request, level slog.Level, status int, msg string, cause error) {
 	if cause == nil {
 		cause = errors.New(msg)
 	}
-	a.log.ErrorContext(r.Context(), "request error", "err", cause.Error())
+	a.log.Log(r.Context(), level, "request error", "err", cause.Error())
 	page(w, status, msg)
 }
 
-func (a *authServer) failOAuth(w http.ResponseWriter, r *http.Request, status int, code, desc string) {
-	a.log.ErrorContext(r.Context(), "request error", "err", code+": "+desc)
+func (a *authServer) failDB(w http.ResponseWriter, r *http.Request, cause error) {
+	a.log.ErrorContext(r.Context(), "request error", "err", cause.Error())
+	writeJSON(w, http.StatusServiceUnavailable,
+		map[string]string{"error": "server_error", "error_description": unavailable})
+}
+
+func (a *authServer) failDBPage(w http.ResponseWriter, r *http.Request, cause error) {
+	a.failPage(w, r, slog.LevelError, http.StatusServiceUnavailable, unavailable, cause)
+}
+
+func (a *authServer) failOAuth(w http.ResponseWriter, r *http.Request, level slog.Level, status int, code, desc string) {
+	a.log.Log(r.Context(), level, "request error", "err", code+": "+desc)
 	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
 
-func (a *authServer) failRedirect(w http.ResponseWriter, r *http.Request, redirect, state, code, desc string) {
-	a.log.ErrorContext(r.Context(), "request error", "err", code+": "+desc)
+func (a *authServer) failRedirect(w http.ResponseWriter, r *http.Request, level slog.Level, redirect, state, code, desc string) {
+	a.log.Log(r.Context(), level, "request error", "err", code+": "+desc)
 	to, err := url.Parse(redirect)
 	if err != nil {
 		page(w, http.StatusBadRequest, desc)

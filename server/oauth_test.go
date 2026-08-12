@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -123,14 +126,19 @@ func (h *docHost) fetches(clientID string) int {
 type site struct {
 	t              *testing.T
 	url            string
+	user           string
+	pool           *pgxpool.Pool
 	browser        *http.Client
 	docs           *docHost
 	clientRedirect *url.URL
 	logs           *logSink
+	start          func()
 }
 
-func newSite(t *testing.T, user string) *site {
+func newSite(t *testing.T) *site {
 	t.Helper()
+	pool := testDB(t)
+	user := uuid.NewString()
 	cognito := fakeCognito(t, user)
 
 	var s site
@@ -141,14 +149,20 @@ func newSite(t *testing.T, user string) *site {
 	t.Cleanup(server.Close)
 	s.t = t
 	s.url = server.URL
+	s.user = user
+	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = newLogSink()
-	mux = newMux(&config{
+	cfg := &config{
 		baseURL:       server.URL,
 		cognitoDomain: cognito.URL,
 		cognitoClient: "cognito-client",
+		signingKey:    random(32),
 		fetch:         s.docs.fetch,
-	}, nil, newLogger(s.logs))
+	}
+	s.start = func() { mux = newMux(cfg, pool, newLogger(s.logs)) }
+	s.start()
+	t.Cleanup(s.wipe)
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -164,6 +178,21 @@ func newSite(t *testing.T, user string) *site {
 		return nil
 	}
 	return &s
+}
+
+func (s *site) restart() {
+	s.t.Helper()
+	s.start()
+}
+
+func (s *site) wipe() {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients"} {
+		if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", s.user); err != nil {
+			s.t.Errorf("cannot clean %s: %v", table, err)
+		}
+	}
 }
 
 func (s *site) get(path string) *http.Response {
@@ -313,7 +342,7 @@ func (s *site) signIn() (clientID, accessToken, refreshToken string) {
 }
 
 func TestSignInAndCallTool(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	_, access, _ := s.signIn()
 
 	cs := s.connectMCP(access)
@@ -330,7 +359,7 @@ func TestSignInAndCallTool(t *testing.T) {
 }
 
 func TestMCPNeedsAToken(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 
 	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -347,7 +376,7 @@ func TestMCPNeedsAToken(t *testing.T) {
 }
 
 func TestKnowledgeBaseIsPerUser(t *testing.T) {
-	a := newSite(t, "user-a")
+	a := newSite(t)
 	_, accessA, _ := a.signIn()
 	if _, err := a.connectMCP(accessA).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_upsert",
@@ -356,7 +385,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := newSite(t, "user-b")
+	b := newSite(t)
 	_, accessB, _ := b.signIn()
 	res, err := b.connectMCP(accessB).CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
 	if err != nil {
@@ -368,8 +397,8 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 }
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
-	s := newSite(t, "user-a")
-	a := newAuthServer(&config{baseURL: s.url}, newLogger(io.Discard))
+	s := newSite(t)
+	a := newAuthServer(&config{baseURL: s.url}, s.pool, newLogger(io.Discard))
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp", Sub: "user-a",
 		Scope: scopeCram, Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
@@ -378,7 +407,7 @@ func TestTokenForAnotherServerIsRejected(t *testing.T) {
 }
 
 func TestAuthorizeRejectsBadRequests(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
 
@@ -408,7 +437,7 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 }
 
 func TestConsentIsPerClient(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	s.signIn()
 
 	other := s.docs.client("Another Client", redirectURI)
@@ -424,7 +453,7 @@ func TestConsentIsPerClient(t *testing.T) {
 }
 
 func TestCodeIsSingleUse(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientID, challenge)
@@ -449,7 +478,7 @@ func TestCodeIsSingleUse(t *testing.T) {
 }
 
 func TestWrongVerifierIsRejected(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
 	code := s.authorize(clientID, challenge)
@@ -462,7 +491,7 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 }
 
 func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	_, _, refresh := s.signIn()
 
 	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
@@ -487,6 +516,60 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	body(t, res)
 }
 
+func TestExpiredCodeIsRejected(t *testing.T) {
+	s := newSite(t)
+	clientID := s.docs.client("Test Client", redirectURI)
+	verifier, challenge := pkce()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	code := token()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO authorization_codes (
+			code_hash, grant_id, user_id, client_id,
+			redirect_uri, code_challenge, used, expires_at
+		) VALUES (
+			@code_hash, @grant_id, @user_id, @client_id,
+			@redirect_uri, @code_challenge, false, @expires_at
+		)
+	`, pgx.NamedArgs{
+		"code_hash":      codeHash(code),
+		"grant_id":       uuid.NewString(),
+		"user_id":        s.user,
+		"client_id":      clientID,
+		"redirect_uri":   redirectURI,
+		"code_challenge": challenge,
+		"expires_at":     time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res := s.exchange(clientID, code, verifier)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("expired code = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+}
+
+func TestGrantsSurviveARestart(t *testing.T) {
+	s := newSite(t)
+	clientID, _, refresh := s.signIn()
+	s.restart()
+
+	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("refresh after a restart = %d %s", res.StatusCode, body(t, res))
+	}
+	body(t, res)
+
+	_, challenge := pkce()
+	body(t, s.get(s.authorizeURL(clientID, challenge)))
+	if s.clientRedirect == nil {
+		t.Fatal("the client had to consent again after a restart")
+	}
+	s.clientRedirect = nil
+}
+
 func (s *site) authorizeStatus(clientID string) int {
 	s.t.Helper()
 	_, challenge := pkce()
@@ -500,7 +583,7 @@ func (s *site) authorizeStatus(clientID string) int {
 }
 
 func TestDocumentRedirectURIsAreChecked(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	for i, bad := range []string{"http://example.com/cb", "javascript:alert(1)", "not a uri"} {
 		id := s.docs.put(fmt.Sprintf("/bad-%d.json", i),
 			map[string]any{"client_name": "Bad Client", "redirect_uris": []string{bad}})
@@ -511,7 +594,7 @@ func TestDocumentRedirectURIsAreChecked(t *testing.T) {
 }
 
 func TestDocumentMustNameItsOwnClientID(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	id := s.docs.put("/liar.json", map[string]any{
 		"client_id":     "https://someone.else.example/client.json",
 		"client_name":   "Liar",
@@ -523,14 +606,14 @@ func TestDocumentMustNameItsOwnClientID(t *testing.T) {
 }
 
 func TestUnservedDocumentIsRejected(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	if got := s.authorizeStatus(s.docs.url + "/missing.json"); got != http.StatusBadRequest {
 		t.Errorf("missing document = %d, want 400", got)
 	}
 }
 
 func TestDocumentIsCached(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 	s.docs.cache = "max-age=600"
 	clientID := s.docs.client("Test Client", redirectURI)
 
@@ -616,7 +699,7 @@ func TestBlockedAddresses(t *testing.T) {
 }
 
 func TestMetadata(t *testing.T) {
-	s := newSite(t, "user-a")
+	s := newSite(t)
 
 	got := decode(t, s.get("/.well-known/oauth-protected-resource"))
 	if got["resource"] != s.url+"/mcp" {
