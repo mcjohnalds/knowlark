@@ -160,6 +160,11 @@ func newSite(t *testing.T) *site {
 		signingKey:    random(32),
 		fetch:         s.docs.fetch,
 	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("logs: %v", s.logs.lines(t))
+		}
+	})
 	s.start = func() { mux = newMux(cfg, pool, newLogger(s.logs)) }
 	s.start()
 	t.Cleanup(s.wipe)
@@ -342,6 +347,7 @@ func (s *site) signIn() (clientID, accessToken, refreshToken string) {
 }
 
 func TestSignInAndCallTool(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	_, access, _ := s.signIn()
 
@@ -359,6 +365,7 @@ func TestSignInAndCallTool(t *testing.T) {
 }
 
 func TestMCPNeedsAToken(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 
 	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
@@ -376,6 +383,7 @@ func TestMCPNeedsAToken(t *testing.T) {
 }
 
 func TestKnowledgeBaseIsPerUser(t *testing.T) {
+	t.Parallel()
 	a := newSite(t)
 	_, accessA, _ := a.signIn()
 	if _, err := a.connectMCP(accessA).CallTool(context.Background(), &mcp.CallToolParams{
@@ -397,6 +405,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 }
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	a := newAuthServer(&config{baseURL: s.url}, s.pool, newLogger(io.Discard))
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp", Sub: "user-a",
@@ -407,6 +416,7 @@ func TestTokenForAnotherServerIsRejected(t *testing.T) {
 }
 
 func TestAuthorizeRejectsBadRequests(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
@@ -437,6 +447,7 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 }
 
 func TestConsentIsPerClient(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	s.signIn()
 
@@ -453,6 +464,7 @@ func TestConsentIsPerClient(t *testing.T) {
 }
 
 func TestCodeIsSingleUse(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
@@ -478,6 +490,7 @@ func TestCodeIsSingleUse(t *testing.T) {
 }
 
 func TestWrongVerifierIsRejected(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
@@ -491,6 +504,7 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 }
 
 func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	_, _, refresh := s.signIn()
 
@@ -517,6 +531,7 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 }
 
 func TestExpiredCodeIsRejected(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	clientID := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
@@ -552,6 +567,7 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 }
 
 func TestGrantsSurviveARestart(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	clientID, _, refresh := s.signIn()
 	s.restart()
@@ -583,6 +599,7 @@ func (s *site) authorizeStatus(clientID string) int {
 }
 
 func TestDocumentRedirectURIsAreChecked(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	for i, bad := range []string{"http://example.com/cb", "javascript:alert(1)", "not a uri"} {
 		id := s.docs.put(fmt.Sprintf("/bad-%d.json", i),
@@ -594,6 +611,7 @@ func TestDocumentRedirectURIsAreChecked(t *testing.T) {
 }
 
 func TestDocumentMustNameItsOwnClientID(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	id := s.docs.put("/liar.json", map[string]any{
 		"client_id":     "https://someone.else.example/client.json",
@@ -606,6 +624,7 @@ func TestDocumentMustNameItsOwnClientID(t *testing.T) {
 }
 
 func TestUnservedDocumentIsRejected(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	if got := s.authorizeStatus(s.docs.url + "/missing.json"); got != http.StatusBadRequest {
 		t.Errorf("missing document = %d, want 400", got)
@@ -613,6 +632,7 @@ func TestUnservedDocumentIsRejected(t *testing.T) {
 }
 
 func TestDocumentIsCached(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	s.docs.cache = "max-age=600"
 	clientID := s.docs.client("Test Client", redirectURI)
@@ -699,6 +719,7 @@ func TestBlockedAddresses(t *testing.T) {
 }
 
 func TestMetadata(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 
 	got := decode(t, s.get("/.well-known/oauth-protected-resource"))

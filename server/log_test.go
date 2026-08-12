@@ -87,6 +87,7 @@ func summary(lines []map[string]any, keys ...string) []string {
 }
 
 func TestRequestStartLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	body(t, s.get("/"))
 
@@ -117,6 +118,7 @@ func TestRequestIDIsTheWholeLambdaRequestID(t *testing.T) {
 }
 
 func TestToolCallLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	_, access, _ := s.signIn()
 
@@ -139,6 +141,7 @@ func TestToolCallLogs(t *testing.T) {
 }
 
 func TestToolErrorLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	_, access, _ := s.signIn()
 
@@ -162,6 +165,7 @@ func TestToolErrorLogs(t *testing.T) {
 }
 
 func TestSchemaRejectionLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	_, access, _ := s.signIn()
 
@@ -180,6 +184,7 @@ func TestSchemaRejectionLogs(t *testing.T) {
 }
 
 func TestHandlerErrorsLogOnce(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	body(t, s.get("/nowhere"))
 	body(t, s.postForm("/token", url.Values{"grant_type": {"password"}}))
@@ -200,6 +205,7 @@ func TestHandlerErrorsLogOnce(t *testing.T) {
 }
 
 func TestMissingTokenLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -218,6 +224,7 @@ func TestMissingTokenLogs(t *testing.T) {
 }
 
 func TestBadTokenLogs(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
 	if err != nil {

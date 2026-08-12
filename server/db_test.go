@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -23,6 +24,7 @@ const (
 	testRegion  = "us-west-2"
 	testStack   = "cram-db-test"
 	testTimeout = 10 * time.Second
+	testConns   = 16
 )
 
 var (
@@ -48,7 +50,12 @@ func openTestDB() (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
 	defer cancel()
 
-	pool, err := openDB(ctx, endpoint)
+	poolConfig, err := pgxpool.ParseConfig("")
+	if err != nil {
+		return nil, err
+	}
+	poolConfig.MaxConns = testConns
+	pool, err := dsql.NewPool(ctx, dsql.Config{Host: endpoint}, poolConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +63,34 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
+	if err := warmDB(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
 	return pool, nil
+}
+
+// warmDB acquires idle database connections. We need to acquire ahead of time
+// or else queries would time out.
+func warmDB(ctx context.Context, pool *pgxpool.Pool) error {
+	conns := make([]*pgxpool.Conn, testConns)
+	errs := make([]error, testConns)
+	var wg sync.WaitGroup
+	for i := range conns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			conns[i], errs[i] = pool.Acquire(ctx)
+		}()
+	}
+	wg.Wait()
+
+	for _, conn := range conns {
+		if conn != nil {
+			conn.Release()
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func testEndpoint() (string, error) {
@@ -84,6 +118,7 @@ func testEndpoint() (string, error) {
 }
 
 func TestFoos(t *testing.T) {
+	t.Parallel()
 	pool := testDB(t)
 	server := httptest.NewServer(newMux(nil, pool, newLogger(io.Discard)))
 	defer server.Close()
@@ -137,6 +172,7 @@ func TestFoos(t *testing.T) {
 }
 
 func TestPostFooRejectsBadJSON(t *testing.T) {
+	t.Parallel()
 	pool := testDB(t)
 	server := httptest.NewServer(newMux(nil, pool, newLogger(io.Discard)))
 	defer server.Close()
