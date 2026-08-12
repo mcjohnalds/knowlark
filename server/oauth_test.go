@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -127,6 +126,7 @@ type site struct {
 	t              *testing.T
 	url            string
 	user           string
+	cfg            *config
 	pool           *pgxpool.Pool
 	browser        *http.Client
 	docs           *docHost
@@ -152,7 +152,7 @@ func newSite(t *testing.T) *site {
 	s.user = user
 	s.pool = pool
 	s.docs = newDocHost(t)
-	s.logs = newLogSink()
+	s.logs = &logSink{}
 	cfg := &config{
 		baseURL:       server.URL,
 		cognitoDomain: cognito.URL,
@@ -160,6 +160,7 @@ func newSite(t *testing.T) *site {
 		signingKey:    random(32),
 		fetch:         s.docs.fetch,
 	}
+	s.cfg = cfg
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("logs: %v", s.logs.lines(t))
@@ -183,11 +184,6 @@ func newSite(t *testing.T) *site {
 		return nil
 	}
 	return &s
-}
-
-func (s *site) restart() {
-	s.t.Helper()
-	s.start()
 }
 
 func (s *site) wipe() {
@@ -317,6 +313,18 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 	return cs
 }
 
+func (s *site) accessTokenFor(user string) string {
+	s.t.Helper()
+	a := newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
+	return a.sign(&claims{
+		Typ:   "access",
+		Aud:   s.url + "/mcp",
+		Sub:   user,
+		Scope: scopeCram,
+		Exp:   time.Now().Add(accessLife).Unix(),
+	})
+}
+
 type bearer struct {
 	token string
 	next  http.RoundTripper
@@ -346,24 +354,6 @@ func (s *site) signIn() (clientID, accessToken, refreshToken string) {
 	return clientID, access, refresh
 }
 
-func TestSignInAndCallTool(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	_, access, _ := s.signIn()
-
-	cs := s.connectMCP(access)
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "cram_topic_upsert",
-		Arguments: map[string]any{"id": "t", "content": "c"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.Content[0].(*mcp.TextContent).Text; got != "Saved t." {
-		t.Errorf("upsert = %q", got)
-	}
-}
-
 func TestMCPNeedsAToken(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
@@ -384,18 +374,21 @@ func TestMCPNeedsAToken(t *testing.T) {
 
 func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	t.Parallel()
-	a := newSite(t)
-	_, accessA, _ := a.signIn()
-	if _, err := a.connectMCP(accessA).CallTool(context.Background(), &mcp.CallToolParams{
+	s := newSite(t)
+	_, access, _ := s.signIn()
+	res, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_upsert",
 		Arguments: map[string]any{"id": "mine", "content": "c"},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if got := res.Content[0].(*mcp.TextContent).Text; got != "Saved mine." {
+		t.Errorf("upsert = %q", got)
+	}
 
-	b := newSite(t)
-	_, accessB, _ := b.signIn()
-	res, err := b.connectMCP(accessB).CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
+	other := s.connectMCP(s.accessTokenFor(uuid.NewString()))
+	res, err = other.CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +399,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
-	a := newAuthServer(&config{baseURL: s.url}, s.pool, newLogger(io.Discard))
+	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, newLogger(io.Discard))
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp", Sub: "user-a",
 		Scope: scopeCram, Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
@@ -570,7 +562,7 @@ func TestGrantsSurviveARestart(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	clientID, _, refresh := s.signIn()
-	s.restart()
+	s.start()
 
 	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	if res.StatusCode != http.StatusOK {
@@ -598,36 +590,44 @@ func (s *site) authorizeStatus(clientID string) int {
 	return res.StatusCode
 }
 
-func TestDocumentRedirectURIsAreChecked(t *testing.T) {
+func TestBadClientDocumentsAreRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	for i, bad := range []string{"http://example.com/cb", "javascript:alert(1)", "not a uri"} {
-		id := s.docs.put(fmt.Sprintf("/bad-%d.json", i),
-			map[string]any{"client_name": "Bad Client", "redirect_uris": []string{bad}})
-		if got := s.authorizeStatus(id); got != http.StatusBadRequest {
-			t.Errorf("redirect_uri %q = %d, want 400", bad, got)
+	for _, tc := range []struct {
+		name string
+		path string
+		doc  map[string]any
+	}{{
+		name: "a redirect URI on another host",
+		path: "/bad-host.json",
+		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"http://example.com/cb"}},
+	}, {
+		name: "a javascript redirect URI",
+		path: "/bad-scheme.json",
+		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"javascript:alert(1)"}},
+	}, {
+		name: "a redirect URI that is not a URI",
+		path: "/bad-uri.json",
+		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"not a uri"}},
+	}, {
+		name: "a document naming someone else's client_id",
+		path: "/liar.json",
+		doc: map[string]any{
+			"client_id":     "https://someone.else.example/client.json",
+			"client_name":   "Liar",
+			"redirect_uris": []string{redirectURI},
+		},
+	}, {
+		name: "no document at that URL",
+		path: "/missing.json",
+	}} {
+		id := s.docs.url + tc.path
+		if tc.doc != nil {
+			id = s.docs.put(tc.path, tc.doc)
 		}
-	}
-}
-
-func TestDocumentMustNameItsOwnClientID(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	id := s.docs.put("/liar.json", map[string]any{
-		"client_id":     "https://someone.else.example/client.json",
-		"client_name":   "Liar",
-		"redirect_uris": []string{redirectURI},
-	})
-	if got := s.authorizeStatus(id); got != http.StatusBadRequest {
-		t.Errorf("mismatched client_id = %d, want 400", got)
-	}
-}
-
-func TestUnservedDocumentIsRejected(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	if got := s.authorizeStatus(s.docs.url + "/missing.json"); got != http.StatusBadRequest {
-		t.Errorf("missing document = %d, want 400", got)
+		if got := s.authorizeStatus(id); got != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", tc.name, got)
+		}
 	}
 }
 

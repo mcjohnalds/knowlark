@@ -21,8 +21,6 @@ type logSink struct {
 	buf bytes.Buffer
 }
 
-func newLogSink() *logSink { return &logSink{} }
-
 func (s *logSink) Write(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +84,7 @@ func summary(lines []map[string]any, keys ...string) []string {
 	return out
 }
 
-func TestRequestStartLogs(t *testing.T) {
+func TestRequestLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	body(t, s.get("/"))
@@ -100,7 +98,7 @@ func TestRequestStartLogs(t *testing.T) {
 
 func TestRequestIDIsTheWholeLambdaRequestID(t *testing.T) {
 	const id = "7b284adb-e9f4-11e8-9739-2dfe598c3fcd"
-	sink := newLogSink()
+	sink := &logSink{}
 	log := newLogger(sink)
 	h := logRequests(log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.ErrorContext(r.Context(), "boom")
@@ -177,9 +175,18 @@ func TestSchemaRejectionLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := s.logs.from(t, "tool call start", "tool", "err", "status")
-	if len(got) != 4 || !strings.HasPrefix(got[1], "ERROR") || !strings.Contains(got[1], "greater than 100") {
-		t.Errorf("got %q, want the rejection between tool start and tool end", got)
+	got := s.logs.from(t, "tool call start", "tool", "status")
+	want := []string{
+		"INFO tool call start tool=cram_quiz_record_attempt",
+		"ERROR error",
+		"INFO tool call end",
+		"INFO request end status=200",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if line := s.logs.from(t, "error", "err")[0]; !strings.Contains(line, "greater than 100") {
+		t.Errorf("error line = %q, want the score limit", line)
 	}
 }
 
@@ -204,46 +211,41 @@ func TestHandlerErrorsLogOnce(t *testing.T) {
 	}
 }
 
-func TestMissingTokenLogs(t *testing.T) {
+func TestRejectedTokenLogs(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
-	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
+	for _, tc := range []struct {
+		name    string
+		header  string
+		wantErr string
+	}{
+		{"no token", "", "no bearer token"},
+		{"a token the server cannot read", "Bearer not-a-token", "malformed token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t)
+			req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			res, err := s.browser.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
 
-	got := s.logs.from(t, "error", "err", "status")
-	want := []string{
-		"ERROR error err=no bearer token",
-		"INFO request end status=401",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestBadTokenLogs(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer not-a-token")
-	res, err := s.browser.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-
-	got := s.logs.from(t, "error", "err", "status")
-	want := []string{
-		"ERROR error err=malformed token",
-		"INFO request end status=401",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+			got := s.logs.from(t, "error", "err", "status")
+			want := []string{
+				"ERROR error err=" + tc.wantErr,
+				"INFO request end status=401",
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
 	}
 }

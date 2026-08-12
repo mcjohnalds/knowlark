@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,7 +70,7 @@ func TestQuizSession(t *testing.T) {
 		`{"topic":{"id":"interchange-fees","content":"# Interchange fees\n\nIssuers charge..."}}`,
 		"Page 1 of 1.",
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !slices.Equal(got, want) {
 		t.Errorf("get topic = %q, want %q", got, want)
 	}
 
@@ -213,42 +216,84 @@ func TestUpsertTooLarge(t *testing.T) {
 	}
 }
 
+var footerCursor = regexp.MustCompile("cursor `([^`]+)`")
+
+func TestArgumentsTooLarge(t *testing.T) {
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+
+	res := call(t, cs, "cram_quiz_get_topic", map[string]any{
+		"id": "t", "cursor": strings.Repeat("x", maxChars),
+	})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Tool call too large") {
+		t.Errorf("want a size error, got %q", texts(t, res))
+	}
+}
+
+func TestLargeResultIsTruncated(t *testing.T) {
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{
+		"id": "t", "content": strings.Repeat("x", maxChars),
+	})
+
+	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "t"}))[0]
+	if len(got) > maxChars {
+		t.Errorf("result is %d characters, want at most %d", len(got), maxChars)
+	}
+	if !strings.HasSuffix(got, "\n[truncated]") {
+		t.Errorf("result does not end in the truncation marker: %q", got[len(got)-20:])
+	}
+}
+
 func TestGetTopicPagination(t *testing.T) {
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
-	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
+	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	for _, id := range ids {
 		call(t, cs, "cram_quiz_record_attempt", map[string]any{
 			"topic_id": "t", "concept_id": id, "concept_content": strings.Repeat("x", 5000),
 			"question": "q", "answer": "a", "score": 50,
 		})
 	}
 
-	var seen int
+	var blocks []string
 	cursor := ""
-	for page := 1; ; page++ {
+	pages := 0
+	for {
+		pages++
+		if pages > len(ids) {
+			t.Fatal("pagination never ran out of pages")
+		}
 		args := map[string]any{"id": "t"}
 		if cursor != "" {
 			args["cursor"] = cursor
 		}
 		got := texts(t, call(t, cs, "cram_quiz_get_topic", args))
 		footer := got[len(got)-1]
-		if !strings.HasPrefix(footer, "Page ") {
-			t.Fatalf("want footer, got %q", footer)
+		if want := fmt.Sprintf("Page %d of ", pages); !strings.HasPrefix(footer, want) {
+			t.Fatalf("footer = %q, want it to start with %q", footer, want)
 		}
-		if (page == 1) != strings.Contains(got[0], `"topic":`) {
-			t.Errorf("page %d topic block = %q", page, got[0])
-		}
-		seen += len(got) - 1
-		if !strings.Contains(footer, "cursor") {
-			if page < 3 {
-				t.Errorf("want more than %d pages", page)
-			}
+		blocks = append(blocks, got[:len(got)-1]...)
+		m := footerCursor.FindStringSubmatch(footer)
+		if m == nil {
 			break
 		}
-		cursor = strings.Split(footer, "`")[3]
+		cursor = m[1]
 	}
-	if seen != 11 {
-		t.Errorf("saw %d blocks, want 11", seen)
+
+	if pages < 2 {
+		t.Errorf("%d blocks fit on %d page, want more than one page", len(blocks), pages)
+	}
+	if len(blocks) != len(ids)+1 {
+		t.Errorf("saw %d blocks, want %d", len(blocks), len(ids)+1)
+	}
+	if !strings.HasPrefix(blocks[0], `{"topic":`) {
+		t.Errorf("first block = %q, want the topic", blocks[0])
+	}
+	for _, b := range blocks[1:] {
+		if !strings.HasPrefix(b, `{"concept":`) {
+			t.Errorf("block = %q, want a concept", b)
+		}
 	}
 
 	res := call(t, cs, "cram_quiz_get_topic", map[string]any{"id": "t", "cursor": "nope"})
