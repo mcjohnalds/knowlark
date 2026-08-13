@@ -9,6 +9,9 @@ that password instead.
 
 Use `agent-browser --headless`. Never open a page in the user's browser.
 
+Always run `@modelcontextprotocol/inspector` with the `--cli` flag or else it
+will open in a web browser.
+
 ## 1. Read the stack outputs
 
 ```
