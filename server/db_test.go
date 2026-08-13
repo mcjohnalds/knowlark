@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,9 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
+	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -59,6 +62,10 @@ func openTestDB() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := dropTables(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
 	if err := migrate(ctx, pool, newLogger(io.Discard)); err != nil {
 		pool.Close()
 		return nil, err
@@ -68,6 +75,36 @@ func openTestDB() (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	return pool, nil
+}
+
+func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
+	rows, err := pool.Query(ctx,
+		"SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+	if err != nil {
+		return fmt.Errorf("cannot list the test tables: %w", err)
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		names = append(names, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	retry := occretry.DefaultConfig()
+	for _, name := range names {
+		drop := "DROP TABLE " + pgx.Identifier{name}.Sanitize()
+		if err := occretry.ExecWithRetry(ctx, pool, retry, drop); err != nil {
+			return fmt.Errorf("cannot drop %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // warmDB acquires idle database connections. We need to acquire ahead of time
