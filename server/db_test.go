@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,7 +13,6 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
@@ -163,76 +158,6 @@ func testEndpoint() (string, error) {
 		}
 	}
 	return "", errors.New("the " + testStack + " stack has no Endpoint output")
-}
-
-func TestFoos(t *testing.T) {
-	t.Parallel()
-	pool := testDB(t)
-	server := httptest.NewServer(newMux(nil, pool, newLogger(io.Discard)))
-	defer server.Close()
-
-	res, err := http.Post(server.URL+"/foos", "application/json",
-		strings.NewReader(`{"bar":"interchange"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusCreated {
-		t.Fatalf("post status = %d", res.StatusCode)
-	}
-
-	var created fooOut
-	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM foos WHERE id = $1", [16]byte(created.Id))
-	})
-	if created.Bar != "interchange" {
-		t.Errorf("post bar = %q", created.Bar)
-	}
-	if created.Id == uuid.Nil {
-		t.Error("post returned an empty id")
-	}
-
-	got, err := http.Get(server.URL + "/foos")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer got.Body.Close()
-	if got.StatusCode != http.StatusOK {
-		t.Fatalf("get status = %d", got.StatusCode)
-	}
-
-	var foos []fooOut
-	if err := json.NewDecoder(got.Body).Decode(&foos); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range foos {
-		if f.Id == created.Id {
-			if f.Bar != created.Bar {
-				t.Errorf("get bar = %q, want %q", f.Bar, created.Bar)
-			}
-			return
-		}
-	}
-	t.Errorf("get did not return %s", created.Id)
-}
-
-func TestPostFooRejectsBadJSON(t *testing.T) {
-	t.Parallel()
-	pool := testDB(t)
-	server := httptest.NewServer(newMux(nil, pool, newLogger(io.Discard)))
-	defer server.Close()
-
-	res, err := http.Post(server.URL+"/foos", "application/json", strings.NewReader("nope"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("post status = %d, want 400", res.StatusCode)
-	}
 }
 
 func TestMigrateRunsTwice(t *testing.T) {

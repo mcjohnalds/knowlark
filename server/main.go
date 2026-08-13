@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,15 +13,12 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const maxChars = 20000
-
-const maxBodyBytes = 1 << 20
 
 const passScore = 85
 
@@ -698,21 +694,6 @@ func marshal(v any) string {
 	return string(b)
 }
 
-type fooOut struct {
-	Id  uuid.UUID `json:"id"`
-	Bar string    `json:"bar"`
-}
-
-func toFooOut(f dsql.Foo) fooOut {
-	return fooOut{f.Id, f.Bar}
-}
-
-func failDB(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
-	log.ErrorContext(r.Context(), "error", "err", err.Error())
-	writeJSON(w, http.StatusInternalServerError,
-		map[string]string{"error": "the database is unavailable"})
-}
-
 func mcpHandler(s *store, log *slog.Logger) http.Handler {
 	server := newServer(s, log)
 	return mcp.NewStreamableHTTPHandler(
@@ -732,38 +713,6 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
 	}
 	mux.Handle("/mcp", handler)
-
-	mux.HandleFunc("GET /foos", func(w http.ResponseWriter, r *http.Request) {
-		foos, err := dsql.ListFoos(r.Context(), pool)
-		if err != nil {
-			failDB(w, r, log, err)
-			return
-		}
-		out := []fooOut{}
-		for _, f := range foos {
-			out = append(out, toFooOut(f))
-		}
-		writeJSON(w, http.StatusOK, out)
-	})
-
-	mux.HandleFunc("POST /foos", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Bar string `json:"bar"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&in); err != nil {
-			log.ErrorContext(r.Context(), "error", "err", err.Error())
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "the body must be JSON holding a bar string"})
-			return
-		}
-
-		f, err := dsql.InsertFoo(r.Context(), pool, in.Bar)
-		if err != nil {
-			failDB(w, r, log, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, toFooOut(f))
-	})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {

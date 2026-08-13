@@ -10,7 +10,6 @@ import (
 
 	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
 	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -60,15 +59,6 @@ type migration struct {
 }
 
 var migrations = []migration{{
-	version: "20260812-foos",
-	statements: []string{`
-		CREATE TABLE IF NOT EXISTS foos (
-			id  uuid NOT NULL,
-			bar text NOT NULL,
-			PRIMARY KEY (id)
-		)
-	`},
-}, {
 	version: "20260812-auth",
 	statements: []string{`
 		CREATE TABLE IF NOT EXISTS authorization_codes (
@@ -131,6 +121,9 @@ var migrations = []migration{{
 		CREATE INDEX ASYNC IF NOT EXISTS attempts_concept_id_idx
 			ON attempts (concept_id)
 	`},
+}, {
+	version:    "20260813-drop-foos",
+	statements: []string{`DROP TABLE IF EXISTS foos`},
 }}
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
@@ -263,58 +256,4 @@ func listAppliedVersions(
 		applied[version] = true
 	}
 	return applied, rows.Err()
-}
-
-type Foo struct {
-	Id  uuid.UUID
-	Bar string
-}
-
-func ListFoos(ctx context.Context, pool *pgxpool.Pool) ([]Foo, error) {
-	var foos []Foo
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		foos, err = listFoos(ctx, tx)
-		return err
-	})
-	return foos, err
-}
-
-func listFoos(ctx context.Context, tx pgx.Tx) ([]Foo, error) {
-	rows, err := tx.Query(ctx, "SELECT id, bar FROM foos")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	foos := []Foo{}
-	for rows.Next() {
-		var id [16]byte
-		var f Foo
-		if err := rows.Scan(&id, &f.Bar); err != nil {
-			return nil, err
-		}
-		f.Id = id
-		foos = append(foos, f)
-	}
-	return foos, rows.Err()
-}
-
-func InsertFoo(
-	ctx context.Context, pool *pgxpool.Pool, bar string,
-) (Foo, error) {
-	var foo Foo
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		foo, err = insertFoo(ctx, tx, bar)
-		return err
-	})
-	return foo, err
-}
-
-func insertFoo(ctx context.Context, tx pgx.Tx, bar string) (Foo, error) {
-	f := Foo{Id: uuid.New(), Bar: bar}
-	_, err := tx.Exec(ctx,
-		"INSERT INTO foos (id, bar) VALUES ($1, $2)", [16]byte(f.Id), f.Bar)
-	return f, err
 }
