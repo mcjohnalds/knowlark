@@ -16,17 +16,18 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
-	"github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
-	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
+	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
 
 const (
 	testRegion  = "us-west-2"
 	testStack   = "cram-db-test"
 	testTimeout = 10 * time.Second
+	testSetup   = 5 * time.Minute
 	testConns   = 16
 )
 
@@ -50,7 +51,7 @@ func openTestDB() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 
 	poolConfig, err := pgxpool.ParseConfig("")
@@ -58,7 +59,8 @@ func openTestDB() (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	poolConfig.MaxConns = testConns
-	pool, err := dsql.NewPool(ctx, dsql.Config{Host: endpoint}, poolConfig)
+	pool, err := connector.NewPool(
+		ctx, connector.Config{Host: endpoint}, poolConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +68,7 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
-	if err := migrate(ctx, pool, newLogger(io.Discard)); err != nil {
+	if err := dsql.Migrate(ctx, pool, newLogger(io.Discard)); err != nil {
 		pool.Close()
 		return nil, err
 	}
@@ -97,14 +99,23 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 
-	retry := occretry.DefaultConfig()
 	for _, name := range names {
-		drop := "DROP TABLE " + pgx.Identifier{name}.Sanitize()
-		if err := occretry.ExecWithRetry(ctx, pool, retry, drop); err != nil {
+		if err := dropTable(ctx, pool, name); err != nil {
 			return fmt.Errorf("cannot drop %s: %w", name, err)
 		}
 	}
 	return nil
+}
+
+func dropTable(ctx context.Context, pool *pgxpool.Pool, name string) error {
+	drop := "DROP TABLE " + pgx.Identifier{name}.Sanitize()
+	var err error
+	for range 3 {
+		if _, err = pool.Exec(ctx, drop); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // warmDB acquires idle database connections. We need to acquire ahead of time
@@ -170,17 +181,17 @@ func TestFoos(t *testing.T) {
 		t.Fatalf("post status = %d", res.StatusCode)
 	}
 
-	var created foo
+	var created fooOut
 	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM foos WHERE id = $1", [16]byte(created.ID))
+		pool.Exec(context.Background(), "DELETE FROM foos WHERE id = $1", [16]byte(created.Id))
 	})
 	if created.Bar != "interchange" {
 		t.Errorf("post bar = %q", created.Bar)
 	}
-	if created.ID == uuid.Nil {
+	if created.Id == uuid.Nil {
 		t.Error("post returned an empty id")
 	}
 
@@ -193,19 +204,19 @@ func TestFoos(t *testing.T) {
 		t.Fatalf("get status = %d", got.StatusCode)
 	}
 
-	var foos []foo
+	var foos []fooOut
 	if err := json.NewDecoder(got.Body).Decode(&foos); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range foos {
-		if f.ID == created.ID {
+		if f.Id == created.Id {
 			if f.Bar != created.Bar {
 				t.Errorf("get bar = %q, want %q", f.Bar, created.Bar)
 			}
 			return
 		}
 	}
-	t.Errorf("get did not return %s", created.ID)
+	t.Errorf("get did not return %s", created.Id)
 }
 
 func TestPostFooRejectsBadJSON(t *testing.T) {
@@ -226,9 +237,9 @@ func TestPostFooRejectsBadJSON(t *testing.T) {
 
 func TestMigrateRunsTwice(t *testing.T) {
 	pool := testDB(t)
-	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
-	if err := migrate(ctx, pool, newLogger(io.Discard)); err != nil {
+	if err := dsql.Migrate(ctx, pool, newLogger(io.Discard)); err != nil {
 		t.Fatal(err)
 	}
 }

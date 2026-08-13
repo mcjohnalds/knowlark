@@ -25,10 +25,8 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
-	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -284,13 +282,13 @@ func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientDoc struct {
-	ClientID     string   `json:"client_id"`
+	ClientId     string   `json:"client_id"`
 	ClientName   string   `json:"client_name"`
 	RedirectURIs []string `json:"redirect_uris"`
 }
 
 func (a *authServer) client(ctx context.Context, id string) (*clientDoc, error) {
-	if err := checkClientID(id); err != nil {
+	if err := checkClientId(id); err != nil {
 		return nil, err
 	}
 	if doc, ok := a.cachedDoc(id); ok {
@@ -326,7 +324,7 @@ func (a *authServer) cachedDoc(id string) (*clientDoc, bool) {
 	return c.doc, true
 }
 
-func checkClientID(id string) error {
+func checkClientId(id string) error {
 	u, err := url.Parse(id)
 	if err != nil {
 		return errors.New("client_id is not a URL")
@@ -375,7 +373,7 @@ func (a *authServer) fetchDoc(ctx context.Context, id string) (*clientDoc, time.
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, 0, errors.New("the client_id document is not JSON")
 	}
-	if doc.ClientID != id {
+	if doc.ClientId != id {
 		return nil, 0, errors.New("the client_id document names another client_id")
 	}
 	if len(doc.RedirectURIs) == 0 {
@@ -485,17 +483,17 @@ func matchRedirect(registered []string, want string) bool {
 func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	clientID := q.Get("client_id")
-	client, err := a.client(r.Context(), clientID)
+	clientId := q.Get("client_id")
+	client, err := a.client(r.Context(), clientId)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "Cram could not read this client's Client ID Metadata Document. "+
+		a.failPage(w, r, http.StatusBadRequest, "Cram could not read this client's Client Id Metadata Document. "+
 			"The client_id must be an https URL that serves the client's metadata.", err)
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirect(client.RedirectURIs, redirect) {
 		a.failPage(w, r, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.",
-			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientID))
+			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientId))
 		return
 	}
 
@@ -522,17 +520,17 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		a.toCognito(w, r, "/authorize?"+r.URL.RawQuery)
 		return
 	}
-	allowed, err := a.clientAllowed(r.Context(), user, clientID)
+	allowed, err := a.clientAllowed(r.Context(), user, clientId)
 	if err != nil {
 		a.failDBPage(w, r, err)
 		return
 	}
 	if !allowed {
-		a.consentPage(w, r, user, client.ClientName, clientID, redirect, "/authorize?"+r.URL.RawQuery)
+		a.consentPage(w, r, user, client.ClientName, clientId, redirect, "/authorize?"+r.URL.RawQuery)
 		return
 	}
 
-	code, err := a.newCode(r.Context(), user, clientID, redirect, q.Get("code_challenge"))
+	code, err := a.newCode(r.Context(), user, clientId, redirect, q.Get("code_challenge"))
 	if err != nil {
 		a.failDBPage(w, r, err)
 		return
@@ -549,30 +547,17 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) newCode(ctx context.Context, user, client, redirect, challenge string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-
 	code := token()
-	args := pgx.NamedArgs{
-		"code_hash":      codeHash(code),
-		"grant_id":       uuid.NewString(),
-		"user_id":        user,
-		"client_id":      client,
-		"redirect_uri":   redirect,
-		"code_challenge": challenge,
-		"expires_at":     time.Now().Add(codeLife),
-	}
-	err := occretry.ExecWithRetry(ctx, a.pool, occretry.DefaultConfig(), `
-		INSERT INTO authorization_codes (
-			code_hash, grant_id, user_id, client_id,
-			redirect_uri, code_challenge, used, expires_at
-		) VALUES (
-			@code_hash, @grant_id, @user_id, @client_id,
-			@redirect_uri, @code_challenge, false, @expires_at
-		)
-	`, args)
+	err := dsql.InsertAuthorizationCode(ctx, a.pool, dsql.AuthorizationCode{
+		Hash:      codeHash(code),
+		UserId:    user,
+		ClientId:  client,
+		Redirect:  redirect,
+		Challenge: challenge,
+		ExpiresAt: time.Now().Add(codeLife),
+	})
 	if err != nil {
-		return "", fmt.Errorf("cannot store the authorization code: %w", err)
+		return "", err
 	}
 	return code, nil
 }
@@ -694,12 +679,12 @@ func (a *authServer) cognitoUser(ctx context.Context, code, verifier string) (st
 		return "", fmt.Errorf("cognito token endpoint said %d: %s", res.StatusCode, body)
 	}
 	var out struct {
-		IDToken string `json:"id_token"`
+		IdToken string `json:"id_token"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return "", err
 	}
-	parts := strings.Split(out.IDToken, ".")
+	parts := strings.Split(out.IdToken, ".")
 	if len(parts) != 3 {
 		return "", errors.New("cognito returned a malformed id token")
 	}
@@ -753,7 +738,7 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 <dt>It will not be able to</dt>
 <dd>See your email address, or reach anything else in your account.</dd>
 <dt>It identifies itself as</dt>
-<dd><code>{{.ClientID}}</code></dd>
+<dd><code>{{.ClientId}}</code></dd>
 <dt>After you approve, you go to</dt>
 <dd><code>{{.Redirect}}</code></dd>
 </dl>
@@ -776,7 +761,7 @@ func (a *authServer) consentPage(w http.ResponseWriter, r *http.Request, user, n
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := consentTmpl.Execute(w, struct{ Client, ClientID, Redirect, Request string }{name, client, redirect, req}); err != nil {
+	if err := consentTmpl.Execute(w, struct{ Client, ClientId, Redirect, Request string }{name, client, redirect, req}); err != nil {
 		a.fail(r.Context(), err)
 	}
 }
@@ -804,36 +789,11 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) allowClient(ctx context.Context, user, client string) error {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-
-	err := occretry.ExecWithRetry(ctx, a.pool, occretry.DefaultConfig(), `
-		INSERT INTO authorized_clients (user_id, client_id)
-		VALUES ($1, $2)
-		ON CONFLICT (user_id, client_id) DO NOTHING
-	`, user, client)
-	if err != nil {
-		return fmt.Errorf("cannot record the authorized client: %w", err)
-	}
-	return nil
+	return dsql.AllowClient(ctx, a.pool, user, client)
 }
 
 func (a *authServer) clientAllowed(ctx context.Context, user, client string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-
-	var one int
-	err := a.pool.QueryRow(ctx, `
-		SELECT 1 FROM authorized_clients
-		WHERE user_id = $1 AND client_id = $2
-	`, user, client).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("cannot read the authorized client: %w", err)
-	}
-	return true, nil
+	return dsql.IsClientAllowed(ctx, a.pool, user, client)
 }
 
 func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
@@ -854,158 +814,72 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), txTimeout)
-	defer cancel()
-
-	hash := codeHash(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-	verifier := base64.RawURLEncoding.EncodeToString(sum[:])
-	clientID := r.FormValue("client_id")
-	redirect := r.FormValue("redirect_uri")
-
-	var user, grant, denied string
-	err := occretry.WithRetry(ctx, a.pool, occretry.DefaultConfig(), func(tx pgx.Tx) error {
-		user, grant, denied = "", "", ""
-
-		var row struct {
-			grant     string
-			user      string
-			client    string
-			redirect  string
-			challenge string
-			used      bool
-		}
-		err := tx.QueryRow(ctx, `
-			SELECT grant_id, user_id, client_id, redirect_uri, code_challenge, used
-			FROM authorization_codes
-			WHERE code_hash = $1 AND expires_at > now()
-		`, hash).Scan(&row.grant, &row.user, &row.client, &row.redirect, &row.challenge, &row.used)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denied = "Unknown or expired authorization code."
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if row.used {
-			if _, err := tx.Exec(ctx, "DELETE FROM refresh_grants WHERE id = $1", row.grant); err != nil {
-				return err
-			}
-			denied = "This authorization code was already used."
-			return nil
-		}
-		if row.client != clientID || row.redirect != redirect {
-			denied = "This code was issued to another client."
-			return nil
-		}
-		if row.challenge != verifier {
-			denied = "The code_verifier does not match the code_challenge."
-			return nil
-		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE authorization_codes SET used = true
-			WHERE code_hash = $1 AND used = false
-		`, hash)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			denied = "This authorization code was already used."
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
-			VALUES (@id, @user_id, @client_id, 0)
-		`, pgx.NamedArgs{
-			"id":        row.grant,
-			"user_id":   row.user,
-			"client_id": row.client,
-		}); err != nil {
-			return err
-		}
-		user, grant = row.user, row.grant
-		return nil
-	})
+	grant, denial, err := dsql.RedeemAuthorizationCode(r.Context(),
+		a.pool, codeHash(r.FormValue("code")), r.FormValue("client_id"),
+		r.FormValue("redirect_uri"),
+		base64.RawURLEncoding.EncodeToString(sum[:]))
 	if err != nil {
 		a.failDB(w, r, err)
 		return
 	}
-	if denied != "" {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", denied)
+	switch denial.Reason {
+	case "":
+	case dsql.NoCode:
+		a.failGrant(w, r, "Unknown or expired authorization code.")
+		return
+	case dsql.UsedCode:
+		a.failGrant(w, r, "This authorization code was already used.")
+		return
+	case dsql.WrongClient:
+		a.failGrant(w, r, "This code was issued to another client.")
+		return
+	case dsql.WrongVerifier:
+		a.failGrant(w, r,
+			"The code_verifier does not match the code_challenge.")
+		return
+	default:
+		a.failGrant(w, r, "The authorization code was refused.")
 		return
 	}
-	a.issue(w, user, grant, 0)
+	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
 }
 
 func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), txTimeout)
-	defer cancel()
-
 	t, err := a.unsign(r.FormValue("refresh_token"), "refresh")
 	if err != nil {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", "Unknown refresh token.")
+		a.failGrant(w, r, "Unknown refresh token.")
 		return
 	}
-	clientID := r.FormValue("client_id")
-
-	var user, denied string
-	var rotation int
-	err = occretry.WithRetry(ctx, a.pool, occretry.DefaultConfig(), func(tx pgx.Tx) error {
-		user, denied, rotation = "", "", 0
-
-		var row struct {
-			user     string
-			client   string
-			rotation int
-		}
-		err := tx.QueryRow(ctx, `
-			SELECT user_id, client_id, rotation
-			FROM refresh_grants
-			WHERE id = $1
-		`, t.Grant).Scan(&row.user, &row.client, &row.rotation)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denied = "Unknown or revoked refresh token. Authorize again."
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if row.rotation != t.Rotation {
-			if _, err := tx.Exec(ctx, "DELETE FROM refresh_grants WHERE id = $1", t.Grant); err != nil {
-				return err
-			}
-			denied = "This refresh token was already used. Authorize again."
-			return nil
-		}
-		if clientID != "" && clientID != row.client {
-			denied = "This refresh token was issued to another client."
-			return nil
-		}
-		var next int
-		err = tx.QueryRow(ctx, `
-			UPDATE refresh_grants SET rotation = rotation + 1
-			WHERE id = $1 AND rotation = $2
-			RETURNING rotation
-		`, t.Grant, t.Rotation).Scan(&next)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denied = "Unknown or revoked refresh token. Authorize again."
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		user, rotation = row.user, next
-		return nil
-	})
+	grant, denial, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
+		t.Grant, r.FormValue("client_id"), t.Rotation)
 	if err != nil {
 		a.failDB(w, r, err)
 		return
 	}
-	if denied != "" {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", denied)
+	switch denial.Reason {
+	case "":
+	case dsql.NoGrant:
+		a.failGrant(w, r, "Unknown or revoked refresh token. Authorize again.")
+		return
+	case dsql.UsedGrant:
+		a.failGrant(w, r,
+			"This refresh token was already used. Authorize again.")
+		return
+	case dsql.WrongClient:
+		a.failGrant(w, r, "This refresh token was issued to another client.")
+		return
+	default:
+		a.failGrant(w, r, "The refresh token was refused.")
 		return
 	}
-	a.issue(w, user, t.Grant, rotation)
+	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
+}
+
+func (a *authServer) failGrant(
+	w http.ResponseWriter, r *http.Request, desc string,
+) {
+	a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", desc)
 }
 
 func (a *authServer) issue(w http.ResponseWriter, user, grant string, rotation int) {

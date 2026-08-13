@@ -16,12 +16,26 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const maxChars = 20000
 
 const maxBodyBytes = 1 << 20
+
+const passScore = 85
+
+const localUser = "local"
+
+var intervals = []time.Duration{
+	10 * time.Minute,
+	24 * time.Hour,
+	3 * 24 * time.Hour,
+	7 * 24 * time.Hour,
+	21 * 24 * time.Hour,
+	60 * 24 * time.Hour,
+}
 
 const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
 	"Pick one or two topics. Call `cram_quiz_get_topic` for topics not in your context window. " +
@@ -65,27 +79,96 @@ func errorResult(format string, a ...any) *mcp.CallToolResult {
 	}
 }
 
+type store struct {
+	pool         *pgxpool.Pool
+	fallbackUser string
+}
+
+func newStore(pool *pgxpool.Pool, fallbackUser string) *store {
+	return &store{pool: pool, fallbackUser: fallbackUser}
+}
+
+func (s *store) caller(req *mcp.CallToolRequest) string {
+	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
+		return s.fallbackUser
+	}
+	if req.Extra.TokenInfo.UserID == "" {
+		return s.fallbackUser
+	}
+	return req.Extra.TokenInfo.UserID
+}
+
+func countPassStreak(attempts []dsql.Attempt) int {
+	n := 0
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].Score < passScore {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+func calcDueAt(attempts []dsql.Attempt) time.Time {
+	if len(attempts) == 0 {
+		return time.Time{}
+	}
+	i := min(countPassStreak(attempts), len(intervals)-1)
+	return attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
+}
+
+func checkStatus(attempts []dsql.Attempt, now time.Time) string {
+	dueAt := calcDueAt(attempts)
+	if dueAt.IsZero() || !now.Before(dueAt) {
+		return "due"
+	}
+	if countPassStreak(attempts) > 0 {
+		return "mastered"
+	}
+	return "scheduled"
+}
+
+func countDueAndMastered(
+	concepts []dsql.Concept, attempts map[string][]dsql.Attempt,
+	now time.Time,
+) (due, mastered int) {
+	for _, c := range concepts {
+		switch checkStatus(attempts[c.Id], now) {
+		case "due":
+			due++
+		case "mastered":
+			mastered++
+		}
+	}
+	return due, mastered
+}
+
 type quizHelpIn struct{}
 
-func (s *store) quizHelp(context.Context, *mcp.CallToolRequest, quizHelpIn) (*mcp.CallToolResult, any, error) {
+func (s *store) quizHelp(
+	context.Context, *mcp.CallToolRequest, quizHelpIn,
+) (*mcp.CallToolResult, any, error) {
 	return textResult(helpText), nil, nil
 }
 
 type quizGetTopicIn struct {
-	ID     string `json:"id"`
+	Id     string `json:"id"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"Cursor to get next page."`
 }
 
-func (s *store) quizGetTopic(_ context.Context, req *mcp.CallToolRequest, in quizGetTopicIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t := s.caller(req).topic(in.ID)
-	if t == nil {
-		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
+func (s *store) quizGetTopic(
+	ctx context.Context, req *mcp.CallToolRequest, in quizGetTopicIn,
+) (*mcp.CallToolResult, any, error) {
+	contents, denial, err := dsql.GetTopicContents(
+		ctx, s.pool, s.caller(req), in.Id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
+	}
+	if denial.Reason != "" {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
 	}
 
-	blocks, ids := topicBlocks(t, time.Now())
+	blocks, ids := buildBlocks(contents, time.Now())
 	pages := packPages(blocks)
 	page := 0
 	if in.Cursor != "" {
@@ -99,40 +182,50 @@ func (s *store) quizGetTopic(_ context.Context, req *mcp.CallToolRequest, in qui
 	texts := pages[page]
 	footer := fmt.Sprintf("Page %d of %d.", page+1, len(pages))
 	if page+1 < len(pages) {
-		last := ids[endOf(pages, page)-1]
-		footer += fmt.Sprintf(" Call `cram_quiz_get_topic` with cursor `%s` for next page.", last)
+		last := findLastId(pages, ids, page)
+		footer += fmt.Sprintf(
+			" Call `cram_quiz_get_topic` with cursor `%s` for next page.", last)
 	}
 	return textResult(append(texts, footer)...), nil, nil
 }
 
 type topicOut struct {
-	ID      string `json:"id"`
+	Id      string `json:"id"`
 	Content string `json:"content"`
 }
 
-type conceptOut struct {
-	ID       string    `json:"id"`
-	Content  string    `json:"content"`
-	Status   string    `json:"status"`
-	Attempts []attempt `json:"attempts"`
+type attemptOut struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	Score    int    `json:"score"`
 }
 
-func topicBlocks(t *topic, now time.Time) (blocks, ids []string) {
+type conceptOut struct {
+	Id       string       `json:"id"`
+	Content  string       `json:"content"`
+	Status   string       `json:"status"`
+	Attempts []attemptOut `json:"attempts"`
+}
+
+func buildBlocks(
+	contents dsql.TopicContents, now time.Time,
+) (blocks, ids []string) {
+	topic := contents.Topic
 	blocks = append(blocks, marshal(struct {
 		Topic topicOut `json:"topic"`
-	}{topicOut{t.id, t.content}}))
+	}{topicOut{topic.Slug, topic.Content}}))
 	ids = append(ids, "")
 
-	for _, id := range t.order {
-		c := t.concepts[id]
-		attempts := c.attempts
-		if attempts == nil {
-			attempts = []attempt{}
+	for _, c := range contents.Concepts {
+		attempts := contents.Attempts[c.Id]
+		out := []attemptOut{}
+		for _, a := range attempts {
+			out = append(out, attemptOut{a.Question, a.Answer, a.Score})
 		}
 		blocks = append(blocks, marshal(struct {
 			Concept conceptOut `json:"concept"`
-		}{conceptOut{c.id, c.content, c.status(now), attempts}}))
-		ids = append(ids, c.id)
+		}{conceptOut{c.Slug, c.Content, checkStatus(attempts, now), out}}))
+		ids = append(ids, c.Slug)
 	}
 	return blocks, ids
 }
@@ -153,17 +246,17 @@ func packPages(blocks []string) [][]string {
 	return append(pages, page)
 }
 
-func endOf(pages [][]string, page int) int {
+func findLastId(pages [][]string, ids []string, page int) string {
 	n := 0
 	for i := 0; i <= page; i++ {
 		n += len(pages[i])
 	}
-	return n
+	return ids[n-1]
 }
 
 func pageAfter(pages [][]string, ids []string, cursor string) (int, bool) {
 	for page := 0; page+1 < len(pages); page++ {
-		if ids[endOf(pages, page)-1] == cursor {
+		if findLastId(pages, ids, page) == cursor {
 			return page + 1, true
 		}
 	}
@@ -171,104 +264,119 @@ func pageAfter(pages [][]string, ids []string, cursor string) (int, bool) {
 }
 
 type recordAttemptIn struct {
-	TopicID        string `json:"topic_id"`
-	ConceptID      string `json:"concept_id"`
+	TopicId        string `json:"topic_id"`
+	ConceptId      string `json:"concept_id"`
 	ConceptContent string `json:"concept_content,omitempty" jsonschema:"One line naming the idea the user has to master. Required when the concept is new."`
 	Question       string `json:"question" jsonschema:"What you asked."`
 	Answer         string `json:"answer" jsonschema:"What the user said."`
 	Score          int    `json:"score"`
 }
 
-func (s *store) recordAttempt(_ context.Context, req *mcp.CallToolRequest, in recordAttemptIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t := s.caller(req).topic(in.TopicID)
-	if t == nil {
-		return errorResult("Unknown topic `%s`. Call `cram_topic_upsert` first.", in.TopicID), nil, nil
-	}
-	if in.ConceptID == "" {
+func (s *store) recordAttempt(
+	ctx context.Context, req *mcp.CallToolRequest, in recordAttemptIn,
+) (*mcp.CallToolResult, any, error) {
+	if in.ConceptId == "" {
 		return errorResult("`concept_id` must not be empty."), nil, nil
 	}
 
 	now := time.Now()
-	c := t.concepts[in.ConceptID]
-	if c == nil {
-		if in.ConceptContent == "" {
-			return errorResult("Concept `%s` is new, so `concept_content` is required.", in.ConceptID), nil, nil
-		}
-		c = &concept{id: in.ConceptID}
-		t.concepts[in.ConceptID] = c
-		t.order = append(t.order, in.ConceptID)
+	recorded, denial, err := dsql.RecordAttempt(ctx, s.pool,
+		dsql.NewAttempt{
+			UserId:         s.caller(req),
+			TopicSlug:      in.TopicId,
+			ConceptSlug:    in.ConceptId,
+			ConceptContent: in.ConceptContent,
+			Question:       in.Question,
+			Answer:         in.Answer,
+			Score:          in.Score,
+		}, now)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot record the attempt: %w", err)
 	}
-	if in.ConceptContent != "" {
-		c.content = in.ConceptContent
-	}
-	a := attempt{Question: in.Question, Answer: in.Answer, Score: in.Score}
-	retry := false
-	for _, p := range c.attempts {
-		if p.Question == a.Question && p.Answer == a.Answer && p.Score == a.Score &&
-			now.Sub(p.at) < retryWindow {
-			retry = true
-			break
-		}
-	}
-	if !retry {
-		c.record(a, now)
+	switch denial.Reason {
+	case "":
+	case dsql.NoTopic:
+		return errorResult(
+			"Unknown topic `%s`. Call `cram_topic_upsert` first.",
+			in.TopicId), nil, nil
+	case dsql.NoConceptContent:
+		return errorResult(
+			"Concept `%s` is new, so `concept_content` is required.",
+			in.ConceptId), nil, nil
+	case dsql.ConceptLimit:
+		return errorResult("Topic `%s` already holds %d concepts. Call "+
+			"`cram_topic_split` to split it into smaller topics.",
+			in.TopicId, dsql.MaxConcepts), nil, nil
+	default:
+		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
 	}
 
+	concepts := recorded.Contents.Concepts
+	attempts := recorded.Contents.Attempts
 	var texts []string
-	if c.status(now) == "mastered" {
-		texts = append(texts, fmt.Sprintf("Recorded. Concept `%s` is now mastered. Congratulate the user.", c.id))
+	if checkStatus(attempts[recorded.ConceptId], now) == "mastered" {
+		texts = append(texts, fmt.Sprintf(
+			"Recorded. Concept `%s` is now mastered. Congratulate the user.",
+			in.ConceptId))
 	} else {
-		texts = append(texts, fmt.Sprintf("Recorded. Concept `%s` is now scheduled.", c.id))
+		texts = append(texts, fmt.Sprintf(
+			"Recorded. Concept `%s` is now scheduled.", in.ConceptId))
 	}
-	switch due, mastered := t.counts(now); {
+	switch due, mastered := countDueAndMastered(concepts, attempts, now); {
 	case due > 0:
-	case mastered == len(t.concepts):
-		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts remaining and the user has mastered "+
-			"every concept. Can you imagine any new concepts for the topic that the user should learn? If not, "+
-			"congratulate the user and call `cram_topic_delete`.", t.id))
+	case mastered == len(concepts):
+		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts "+
+			"remaining and the user has mastered every concept. Can you "+
+			"imagine any new concepts for the topic that the user should "+
+			"learn? If not, congratulate the user and call "+
+			"`cram_topic_delete`.", in.TopicId))
 	default:
-		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts right now. Invent a new concept from "+
-			"the topic's content, or move to another topic.", t.id))
+		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts "+
+			"right now. Invent a new concept from the topic's content, or "+
+			"move to another topic.", in.TopicId))
 	}
 	texts = append(texts, disputeText)
 	return textResult(texts...), nil, nil
 }
 
 type updateLastAttemptIn struct {
-	TopicID   string `json:"topic_id"`
-	ConceptID string `json:"concept_id"`
+	TopicId   string `json:"topic_id"`
+	ConceptId string `json:"concept_id"`
 	Score     int    `json:"score"`
 }
 
-func (s *store) updateLastAttempt(_ context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t := s.caller(req).topic(in.TopicID)
-	if t == nil {
-		return errorResult("Unknown topic `%s`.", in.TopicID), nil, nil
+func (s *store) updateLastAttempt(
+	ctx context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn,
+) (*mcp.CallToolResult, any, error) {
+	denial, err := dsql.UpdateLastAttemptScore(
+		ctx, s.pool, s.caller(req), in.TopicId, in.ConceptId, in.Score)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
 	}
-	c := t.concepts[in.ConceptID]
-	if c == nil {
-		return errorResult("Unknown concept `%s`.", in.ConceptID), nil, nil
+	switch denial.Reason {
+	case "":
+	case dsql.NoTopic:
+		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+	case dsql.NoConcept:
+		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
+	case dsql.NoAttempt:
+		return errorResult(
+			"Concept `%s` has no attempts.", in.ConceptId), nil, nil
+	default:
+		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
 	}
-	if len(c.attempts) == 0 {
-		return errorResult("Concept `%s` has no attempts.", in.ConceptID), nil, nil
-	}
-	c.rescore(in.Score, time.Now())
 	return textResult("Updated."), nil, nil
 }
 
 type topicListIn struct{}
 
-func (s *store) topicList(_ context.Context, req *mcp.CallToolRequest, _ topicListIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	ids := s.caller(req).order
+func (s *store) topicList(
+	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
+) (*mcp.CallToolResult, any, error) {
+	ids, err := dsql.ListTopicSlugs(ctx, s.pool, s.caller(req))
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot list the topics: %w", err)
+	}
 	if ids == nil {
 		ids = []string{}
 	}
@@ -278,44 +386,51 @@ func (s *store) topicList(_ context.Context, req *mcp.CallToolRequest, _ topicLi
 }
 
 type topicGetIn struct {
-	ID string `json:"id"`
+	Id string `json:"id"`
 }
 
-func (s *store) topicGet(_ context.Context, req *mcp.CallToolRequest, in topicGetIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	t := s.caller(req).topic(in.ID)
-	if t == nil {
-		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
+func (s *store) topicGet(
+	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
+) (*mcp.CallToolResult, any, error) {
+	content, denial, err := dsql.GetTopicContent(
+		ctx, s.pool, s.caller(req), in.Id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
 	}
-	return textResult(marshal(topicOut{t.id, t.content})), nil, nil
+	if denial.Reason != "" {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+	}
+	return textResult(marshal(topicOut{in.Id, content})), nil, nil
 }
 
 type topicUpsertIn struct {
-	ID      string `json:"id"`
+	Id      string `json:"id"`
 	Content string `json:"content"`
 }
 
-func (s *store) topicUpsert(_ context.Context, req *mcp.CallToolRequest, in topicUpsertIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if in.ID == "" {
+func (s *store) topicUpsert(
+	ctx context.Context, req *mcp.CallToolRequest, in topicUpsertIn,
+) (*mcp.CallToolResult, any, error) {
+	if in.Id == "" {
 		return errorResult("`id` must not be empty."), nil, nil
 	}
 	if len(in.Content) > maxChars {
-		return errorResult("Content too large. Call `cram_topic_split` to split `%s` into smaller topics "+
-			"then upsert again.", in.ID), nil, nil
+		return errorResult("Content too large. Call `cram_topic_split` to "+
+			"split `%s` into smaller topics then upsert again.",
+			in.Id), nil, nil
 	}
-	s.caller(req).upsert(in.ID, in.Content)
-	return textResult(fmt.Sprintf("Saved %s.", in.ID)), nil, nil
+
+	err := dsql.UpsertTopic(ctx, s.pool, s.caller(req), in.Id, in.Content)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot save the topic: %w", err)
+	}
+	return textResult(fmt.Sprintf("Saved %s.", in.Id)), nil, nil
 }
 
 type newTopic struct {
 	Topic      string   `json:"topic"`
 	Content    string   `json:"content"`
-	ConceptIDs []string `json:"concept_ids" jsonschema:"Concepts moving to this topic."`
+	ConceptIds []string `json:"concept_ids" jsonschema:"Concepts moving to this topic."`
 }
 
 type topicSplitIn struct {
@@ -323,20 +438,15 @@ type topicSplitIn struct {
 	NewTopics []newTopic `json:"new_topics"`
 }
 
-func (s *store) topicSplit(_ context.Context, req *mcp.CallToolRequest, in topicSplitIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	u := s.caller(req)
-	src := u.topic(in.Source)
-	if src == nil {
-		return errorResult("Unknown topic `%s`.", in.Source), nil, nil
-	}
+func (s *store) topicSplit(
+	ctx context.Context, req *mcp.CallToolRequest, in topicSplitIn,
+) (*mcp.CallToolResult, any, error) {
 	if len(in.NewTopics) < 2 {
 		return errorResult("A split needs at least two new topics."), nil, nil
 	}
-
 	seenTopic := map[string]bool{}
+	seenConcept := map[string]bool{}
+	var into []dsql.NewTopic
 	for _, nt := range in.NewTopics {
 		if nt.Topic == "" {
 			return errorResult("`topic` must not be empty."), nil, nil
@@ -345,60 +455,70 @@ func (s *store) topicSplit(_ context.Context, req *mcp.CallToolRequest, in topic
 			return errorResult("Topic `%s` listed twice.", nt.Topic), nil, nil
 		}
 		seenTopic[nt.Topic] = true
-		if nt.Topic != in.Source && u.topic(nt.Topic) != nil {
-			return errorResult("Topic `%s` already exists.", nt.Topic), nil, nil
-		}
 		if len(nt.Content) > maxChars {
-			return errorResult("Content of `%s` too large. Split `%s` into more topics.", nt.Topic, in.Source), nil, nil
+			return errorResult(
+				"Content of `%s` too large. Split `%s` into more topics.",
+				nt.Topic, in.Source), nil, nil
 		}
+		for _, slug := range nt.ConceptIds {
+			if seenConcept[slug] {
+				return errorResult(
+					"Concept `%s` assigned to more than one topic.",
+					slug), nil, nil
+			}
+			seenConcept[slug] = true
+		}
+		into = append(into, dsql.NewTopic{
+			Slug:         nt.Topic,
+			Content:      nt.Content,
+			ConceptSlugs: nt.ConceptIds,
+		})
 	}
 
-	moved := map[string]bool{}
-	for _, nt := range in.NewTopics {
-		for _, id := range nt.ConceptIDs {
-			if src.concepts[id] == nil {
-				return errorResult("Topic `%s` has no concept `%s`.", in.Source, id), nil, nil
-			}
-			if moved[id] {
-				return errorResult("Concept `%s` assigned to more than one topic.", id), nil, nil
-			}
-			moved[id] = true
-		}
+	denial, err := dsql.SplitTopic(ctx, s.pool, s.caller(req), in.Source, into)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot split the topic: %w", err)
 	}
-	for _, id := range src.order {
-		if !moved[id] {
-			return errorResult("Concept `%s` is not assigned to any new topic.", id), nil, nil
-		}
+	switch denial.Reason {
+	case "":
+	case dsql.NoTopic:
+		return errorResult("Unknown topic `%s`.", in.Source), nil, nil
+	case dsql.TopicTaken:
+		return errorResult(
+			"Topic `%s` already exists.", denial.Slug), nil, nil
+	case dsql.ConceptNotInTopic:
+		return errorResult("Topic `%s` has no concept `%s`.",
+			in.Source, denial.Slug), nil, nil
+	case dsql.ConceptUnassigned:
+		return errorResult("Concept `%s` is not assigned to any new topic.",
+			denial.Slug), nil, nil
+	default:
+		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
 	}
 
-	u.delete(in.Source)
 	var names []string
 	for _, nt := range in.NewTopics {
-		u.upsert(nt.Topic, nt.Content)
-		t := u.topic(nt.Topic)
-		for _, id := range nt.ConceptIDs {
-			t.concepts[id] = src.concepts[id]
-			t.order = append(t.order, id)
-		}
 		names = append(names, "`"+nt.Topic+"`")
 	}
-	return textResult(fmt.Sprintf("Split topic `%s` into %s.", in.Source, strings.Join(names, ", "))), nil, nil
+	return textResult(fmt.Sprintf("Split topic `%s` into %s.",
+		in.Source, strings.Join(names, ", "))), nil, nil
 }
 
 type topicDeleteIn struct {
-	ID string `json:"id"`
+	Id string `json:"id"`
 }
 
-func (s *store) topicDelete(_ context.Context, req *mcp.CallToolRequest, in topicDeleteIn) (*mcp.CallToolResult, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	u := s.caller(req)
-	if u.topic(in.ID) == nil {
-		return errorResult("Unknown topic `%s`.", in.ID), nil, nil
+func (s *store) topicDelete(
+	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
+) (*mcp.CallToolResult, any, error) {
+	denial, err := dsql.DeleteTopic(ctx, s.pool, s.caller(req), in.Id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot delete the topic: %w", err)
 	}
-	u.delete(in.ID)
-	return textResult(fmt.Sprintf("Deleted %s.", in.ID)), nil, nil
+	if denial.Reason != "" {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+	}
+	return textResult(fmt.Sprintf("Deleted %s.", in.Id)), nil, nil
 }
 
 func newServer(s *store, log *slog.Logger) *mcp.Server {
@@ -507,7 +627,7 @@ func logMiddleware(log *slog.Logger) mcp.Middleware {
 			}
 			log.InfoContext(ctx, "tool call start", "tool", p.Name)
 			res, err := next(ctx, method, req)
-			if text := errText(res, err); text != "" {
+			if text := describeError(res, err); text != "" {
 				log.ErrorContext(ctx, "error", "err", text)
 			}
 			log.InfoContext(ctx, "tool call end")
@@ -516,7 +636,7 @@ func logMiddleware(log *slog.Logger) mcp.Middleware {
 	}
 }
 
-func errText(res mcp.Result, err error) string {
+func describeError(res mcp.Result, err error) string {
 	if err != nil {
 		return err.Error()
 	}
@@ -578,9 +698,13 @@ func marshal(v any) string {
 	return string(b)
 }
 
-type foo struct {
-	ID  uuid.UUID `json:"id"`
+type fooOut struct {
+	Id  uuid.UUID `json:"id"`
 	Bar string    `json:"bar"`
+}
+
+func toFooOut(f dsql.Foo) fooOut {
+	return fooOut{f.Id, f.Bar}
 }
 
 func failDB(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
@@ -599,7 +723,7 @@ func mcpHandler(s *store, log *slog.Logger) http.Handler {
 
 func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
-	s := newStore()
+	s := newStore(pool, localUser)
 
 	handler := cors(mcpHandler(s, log))
 	if cfg != nil {
@@ -610,32 +734,16 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 	mux.Handle("/mcp", handler)
 
 	mux.HandleFunc("GET /foos", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-		defer cancel()
-
-		rows, err := pool.Query(ctx, "SELECT id, bar FROM foos")
+		foos, err := dsql.ListFoos(r.Context(), pool)
 		if err != nil {
 			failDB(w, r, log, err)
 			return
 		}
-		defer rows.Close()
-
-		foos := []foo{}
-		for rows.Next() {
-			var id [16]byte
-			var f foo
-			if err := rows.Scan(&id, &f.Bar); err != nil {
-				failDB(w, r, log, err)
-				return
-			}
-			f.ID = id
-			foos = append(foos, f)
+		out := []fooOut{}
+		for _, f := range foos {
+			out = append(out, toFooOut(f))
 		}
-		if err := rows.Err(); err != nil {
-			failDB(w, r, log, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, foos)
+		writeJSON(w, http.StatusOK, out)
 	})
 
 	mux.HandleFunc("POST /foos", func(w http.ResponseWriter, r *http.Request) {
@@ -649,16 +757,12 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-		defer cancel()
-
-		f := foo{ID: uuid.New(), Bar: in.Bar}
-		if _, err := pool.Exec(ctx, "INSERT INTO foos (id, bar) VALUES ($1, $2)",
-			[16]byte(f.ID), f.Bar); err != nil {
+		f, err := dsql.InsertFoo(r.Context(), pool, in.Bar)
+		if err != nil {
 			failDB(w, r, log, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, f)
+		writeJSON(w, http.StatusCreated, toFooOut(f))
 	})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -670,7 +774,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "private, no-store")
 		fmt.Fprintf(w, "Cram MCP lets you cram knowledge into your human brain as fast as possible.\n\n"+
-			"MCP endpoint: %s/mcp\n", baseOf(cfg, r))
+			"MCP endpoint: %s/mcp\n", resolveBase(cfg, r))
 	})
 	return logRequests(log, mux)
 }
@@ -688,7 +792,7 @@ func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-Id")
 		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -698,7 +802,7 @@ func cors(next http.Handler) http.Handler {
 	})
 }
 
-func baseOf(cfg *config, r *http.Request) string {
+func resolveBase(cfg *config, r *http.Request) string {
 	if cfg != nil {
 		return cfg.baseURL
 	}
@@ -720,15 +824,13 @@ func main() {
 			log.Error("usage: server [migrate]")
 			os.Exit(1)
 		}
-		ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
-		defer cancel()
-		pool, err := openDB(ctx, endpoint)
+		pool, err := dsql.Open(ctx, endpoint)
 		if err != nil {
 			log.Error(err.Error())
 			os.Exit(1)
 		}
 		defer pool.Close()
-		if err := migrate(ctx, pool, log); err != nil {
+		if err := dsql.Migrate(ctx, pool, log); err != nil {
 			log.Error(err.Error())
 			os.Exit(1)
 		}
@@ -745,7 +847,7 @@ func main() {
 		log.Info("no BASE_URL, running without auth on one shared knowledge base")
 	}
 
-	pool, err := openDB(ctx, endpoint)
+	pool, err := dsql.Open(ctx, endpoint)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

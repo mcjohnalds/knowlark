@@ -96,7 +96,7 @@ func TestRequestLogs(t *testing.T) {
 	}
 }
 
-func TestRequestIDIsTheWholeLambdaRequestID(t *testing.T) {
+func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	const id = "7b284adb-e9f4-11e8-9739-2dfe598c3fcd"
 	sink := &logSink{}
 	log := newLogger(sink)

@@ -8,15 +8,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func newTestStore(t *testing.T) *store {
+	t.Helper()
+	return newStore(testDB(t), uuid.NewString())
+}
 
 func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	ss, err := newServer(newStore(), newLogger(io.Discard)).Connect(ctx, st, nil)
+	ss, err := newServer(newTestStore(t), newLogger(io.Discard)).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +62,7 @@ func texts(t *testing.T, res *mcp.CallToolResult) []string {
 }
 
 func TestQuizSession(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 
 	call(t, cs, "cram_topic_upsert", map[string]any{
@@ -113,6 +122,7 @@ func TestQuizSession(t *testing.T) {
 }
 
 func TestRecordAttemptErrors(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 
 	res := call(t, cs, "cram_quiz_record_attempt", map[string]any{
@@ -140,6 +150,7 @@ func TestRecordAttemptErrors(t *testing.T) {
 }
 
 func TestUpdateLastAttempt(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
 
@@ -167,6 +178,7 @@ func TestUpdateLastAttempt(t *testing.T) {
 }
 
 func TestTopicSplit(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{"id": "src", "content": "c"})
 	for _, id := range []string{"a", "b"} {
@@ -205,7 +217,30 @@ func TestTopicSplit(t *testing.T) {
 	}
 }
 
+func TestTopicDelete(t *testing.T) {
+	t.Parallel()
+	cs := connect(t)
+	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_quiz_record_attempt", map[string]any{
+		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"question": "q", "answer": "a", "score": 90,
+	})
+
+	if got := texts(t, call(t, cs, "cram_topic_delete", map[string]any{"id": "t"}))[0]; got != "Deleted t." {
+		t.Errorf("delete = %q", got)
+	}
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":[]}` {
+		t.Errorf("topic list = %s", got)
+	}
+
+	res := call(t, cs, "cram_topic_delete", map[string]any{"id": "t"})
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown topic") {
+		t.Errorf("want unknown topic error, got %q", texts(t, res))
+	}
+}
+
 func TestUpsertTooLarge(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	res := call(t, cs, "cram_topic_upsert", map[string]any{
 		"id":      "big",
@@ -219,6 +254,7 @@ func TestUpsertTooLarge(t *testing.T) {
 var footerCursor = regexp.MustCompile("cursor `([^`]+)`")
 
 func TestArgumentsTooLarge(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
 
@@ -231,6 +267,7 @@ func TestArgumentsTooLarge(t *testing.T) {
 }
 
 func TestLargeResultIsTruncated(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{
 		"id": "t", "content": strings.Repeat("x", maxChars),
@@ -246,6 +283,7 @@ func TestLargeResultIsTruncated(t *testing.T) {
 }
 
 func TestGetTopicPagination(t *testing.T) {
+	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
 	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
@@ -303,6 +341,7 @@ func TestGetTopicPagination(t *testing.T) {
 }
 
 func TestQuizPrompt(t *testing.T) {
+	t.Parallel()
 	res, err := connect(t).GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "cram-quiz"})
 	if err != nil {
 		t.Fatal(err)
@@ -310,6 +349,14 @@ func TestQuizPrompt(t *testing.T) {
 	got := res.Messages[0].Content.(*mcp.TextContent).Text
 	if got != "Quiz me. Call `cram_quiz_help` if you haven't already." {
 		t.Errorf("prompt = %q", got)
+	}
+}
+
+func upsert(t *testing.T, s *store, id, content string) {
+	t.Helper()
+	if _, _, err := s.topicUpsert(context.Background(), nil,
+		topicUpsertIn{Id: id, Content: content}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -322,62 +369,173 @@ func record(t *testing.T, s *store, in recordAttemptIn) []string {
 	return texts(t, res)
 }
 
+func getTopicContents(
+	t *testing.T, s *store, topicSlug string,
+) dsql.TopicContents {
+	t.Helper()
+	contents, denial, err := dsql.GetTopicContents(context.Background(),
+		s.pool, s.fallbackUser, topicSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denial.Reason != "" {
+		t.Fatalf("topic %s: %s", topicSlug, denial.Reason)
+	}
+	return contents
+}
+
+func listAttempts(
+	t *testing.T, s *store, topicSlug, conceptSlug string,
+) []dsql.Attempt {
+	t.Helper()
+	contents := getTopicContents(t, s, topicSlug)
+	for _, c := range contents.Concepts {
+		if c.Slug == conceptSlug {
+			return contents.Attempts[c.Id]
+		}
+	}
+	t.Fatalf("topic %s has no concept %s", topicSlug, conceptSlug)
+	return nil
+}
+
+func moveAttemptBackInTime(
+	t *testing.T, s *store, a dsql.Attempt, d time.Duration,
+) {
+	t.Helper()
+	_, err := s.pool.Exec(context.Background(),
+		"UPDATE attempts SET created_at = $1 WHERE id = $2",
+		a.CreatedAt.Add(-d), a.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRecordAttemptRetry(t *testing.T) {
-	s := newStore()
-	s.caller(nil).upsert("t", "c")
+	t.Parallel()
+	s := newTestStore(t)
+	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
-		TopicID: "t", ConceptID: "c", ConceptContent: "x",
+		TopicId: "t", ConceptId: "c", ConceptContent: "x",
 		Question: "q", Answer: "a", Score: 90,
 	}
 
 	first := record(t, s, in)
-	c := s.caller(nil).topic("t").concepts["c"]
-	streak, dueAt := c.streak, c.dueAt
+	before := listAttempts(t, s, "t", "c")
 
 	second := record(t, s, in)
+	after := listAttempts(t, s, "t", "c")
 	if !slices.Equal(first, second) {
 		t.Errorf("retry = %q, want %q", second, first)
 	}
-	if len(c.attempts) != 1 {
-		t.Errorf("retry stored %d attempts, want 1", len(c.attempts))
+	if len(after) != 1 {
+		t.Errorf("retry stored %d attempts, want 1", len(after))
 	}
-	if c.streak != streak {
-		t.Errorf("retry set streak to %d, want %d", c.streak, streak)
+	if countPassStreak(after) != countPassStreak(before) {
+		t.Errorf("retry set the streak to %d, want %d",
+			countPassStreak(after), countPassStreak(before))
 	}
-	if !c.dueAt.Equal(dueAt) {
-		t.Errorf("retry set dueAt to %v, want %v", c.dueAt, dueAt)
+	if !calcDueAt(after).Equal(calcDueAt(before)) {
+		t.Errorf("retry set the due date to %v, want %v",
+			calcDueAt(after), calcDueAt(before))
 	}
 
 	in.Score = 40
 	record(t, s, in)
-	if len(c.attempts) != 2 {
-		t.Errorf("a new score stored %d attempts, want 2", len(c.attempts))
+	if got := listAttempts(t, s, "t", "c"); len(got) != 2 {
+		t.Errorf("a new score stored %d attempts, want 2", len(got))
+	}
+}
+
+func TestOldAttemptsFallOff(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	upsert(t, s, "t", "c")
+
+	for i := range dsql.MaxAttempts + 1 {
+		record(t, s, recordAttemptIn{
+			TopicId: "t", ConceptId: "c", ConceptContent: "x",
+			Question: fmt.Sprintf("q%d", i), Answer: "a", Score: 90,
+		})
+	}
+
+	got := listAttempts(t, s, "t", "c")
+	if len(got) != dsql.MaxAttempts {
+		t.Fatalf("kept %d attempts, want %d", len(got), dsql.MaxAttempts)
+	}
+	if got[0].Question != "q1" {
+		t.Errorf("oldest attempt = %q, want q1", got[0].Question)
+	}
+}
+
+func insertConcepts(t *testing.T, s *store, topicId string, n int) {
+	t.Helper()
+	var sql strings.Builder
+	sql.WriteString("INSERT INTO concepts (id, topic_id, slug, content) VALUES ")
+	args := []any{}
+	for i := range n {
+		if i > 0 {
+			sql.WriteString(", ")
+		}
+		fmt.Fprintf(&sql, "($%d, $%d, $%d, 'x')",
+			len(args)+1, len(args)+2, len(args)+3)
+		args = append(args, uuid.NewString(), topicId,
+			fmt.Sprintf("c%03d", i))
+	}
+	_, err := s.pool.Exec(context.Background(), sql.String(), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConceptLimit(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	upsert(t, s, "t", "c")
+
+	insertConcepts(t, s, getTopicContents(t, s, "t").Topic.Id,
+		dsql.MaxConcepts)
+
+	got := record(t, s, recordAttemptIn{
+		TopicId: "t", ConceptId: "over", ConceptContent: "x",
+		Question: "q", Answer: "a", Score: 90,
+	})
+	if !strings.Contains(got[0], "already holds 100 concepts") {
+		t.Errorf("record = %q, want the concept limit", got[0])
+	}
+
+	got = record(t, s, recordAttemptIn{
+		TopicId: "t", ConceptId: "c001", Question: "q", Answer: "a", Score: 90,
+	})
+	if !strings.HasPrefix(got[0], "Recorded.") {
+		t.Errorf("record on a known concept = %q", got[0])
 	}
 }
 
 func TestRetryWindow(t *testing.T) {
-	s := newStore()
-	s.caller(nil).upsert("t", "c")
+	t.Parallel()
+	s := newTestStore(t)
+	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
-		TopicID: "t", ConceptID: "c", ConceptContent: "x",
+		TopicId: "t", ConceptId: "c", ConceptContent: "x",
 		Question: "q", Answer: "a", Score: 90,
 	}
 
 	record(t, s, in)
 	record(t, s, recordAttemptIn{
-		TopicID: "t", ConceptID: "c",
+		TopicId: "t", ConceptId: "c",
 		Question: "q2", Answer: "a2", Score: 50,
 	})
-	c := s.caller(nil).topic("t").concepts["c"]
 
 	record(t, s, in)
-	if len(c.attempts) != 2 {
-		t.Errorf("an older match stored %d attempts, want 2", len(c.attempts))
+	got := listAttempts(t, s, "t", "c")
+	if len(got) != 2 {
+		t.Fatalf("an older match stored %d attempts, want 2", len(got))
 	}
 
-	c.attempts[0].at = c.attempts[0].at.Add(-retryWindow)
+	moveAttemptBackInTime(t, s, got[0], dsql.RetryWindow)
 	record(t, s, in)
-	if len(c.attempts) != 3 {
-		t.Errorf("a match outside the window stored %d attempts, want 3", len(c.attempts))
+	if got := listAttempts(t, s, "t", "c"); len(got) != 3 {
+		t.Errorf("a match outside the window stored %d attempts, want 3",
+			len(got))
 	}
 }
