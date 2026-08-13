@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -136,13 +137,13 @@ type quizGetTopicIn struct {
 func quizGetTopic(
 	ctx context.Context, req *mcp.CallToolRequest, in quizGetTopicIn,
 ) (*mcp.CallToolResult, any, error) {
-	contents, denial, err := dsql.GetTopicContents(
+	contents, err := dsql.GetTopicContents(
 		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+	if errors.Is(err, dsql.ErrTopicNotFound) {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
-	}
-	if denial.Reason != "" {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
 	}
 
 	blocks, ids := buildBlocks(contents, time.Now())
@@ -257,7 +258,7 @@ func recordAttempt(
 	}
 
 	now := time.Now()
-	recorded, denial, err := dsql.RecordAttempt(ctx, db,
+	recorded, err := dsql.RecordAttempt(ctx, db,
 		dsql.NewAttempt{
 			UserId:         req.Extra.TokenInfo.UserID,
 			TopicSlug:      in.TopicId,
@@ -267,25 +268,22 @@ func recordAttempt(
 			Answer:         in.Answer,
 			Score:          in.Score,
 		}, now)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot record the attempt: %w", err)
-	}
-	switch denial.Reason {
-	case "":
-	case dsql.NoTopic:
+	switch {
+	case err == nil:
+	case errors.Is(err, dsql.ErrTopicNotFound):
 		return errorResult(
 			"Unknown topic `%s`. Call `cram_topic_upsert` first.",
 			in.TopicId), nil, nil
-	case dsql.NoConceptContent:
+	case errors.Is(err, dsql.ErrConceptContentEmpty):
 		return errorResult(
 			"Concept `%s` is new, so `concept_content` is required.",
 			in.ConceptId), nil, nil
-	case dsql.ConceptLimit:
+	case errors.Is(err, dsql.ErrTooManyConcepts):
 		return errorResult("Topic `%s` already holds %d concepts. Call "+
 			"`cram_topic_split` to split it into smaller topics.",
 			in.TopicId, dsql.MaxConcepts), nil, nil
 	default:
-		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
+		return nil, nil, fmt.Errorf("cannot record the attempt: %w", err)
 	}
 
 	concepts := recorded.Contents.Concepts
@@ -325,22 +323,17 @@ type updateLastAttemptIn struct {
 func updateLastAttempt(
 	ctx context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
-	denial, err := dsql.UpdateLastAttemptScore(
+	err := dsql.UpdateLastAttemptScore(
 		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId, in.ConceptId, in.Score)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
-	}
-	switch denial.Reason {
-	case "":
-	case dsql.NoTopic:
+	switch {
+	case err == nil:
+	case errors.Is(err, dsql.ErrTopicNotFound):
 		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
-	case dsql.NoConcept:
-		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
-	case dsql.NoAttempt:
+	case errors.Is(err, dsql.ErrAttemptNotFound):
 		return errorResult(
-			"Concept `%s` has no attempts.", in.ConceptId), nil, nil
+			"Concept `%s` has no attempt to update.", in.ConceptId), nil, nil
 	default:
-		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
+		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
 	}
 	return textResult("Updated."), nil, nil
 }
@@ -369,13 +362,13 @@ type topicGetIn struct {
 func topicGet(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
-	content, denial, err := dsql.GetTopicContent(
+	content, err := dsql.GetTopicContent(
 		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+	if errors.Is(err, dsql.ErrTopicNotFound) {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
-	}
-	if denial.Reason != "" {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
 	}
 	return textResult(marshal(topicOut{in.Id, content})), nil, nil
 }
@@ -452,25 +445,16 @@ func topicSplit(
 		})
 	}
 
-	denial, err := dsql.SplitTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Source, into)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot split the topic: %w", err)
-	}
-	switch denial.Reason {
-	case "":
-	case dsql.NoTopic:
+	err := dsql.SplitTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Source, into)
+	switch {
+	case err == nil:
+	case errors.Is(err, dsql.ErrTopicNotFound):
 		return errorResult("Unknown topic `%s`.", in.Source), nil, nil
-	case dsql.TopicTaken:
+	case errors.Is(err, dsql.ErrInvalidSplit):
 		return errorResult(
-			"Topic `%s` already exists.", denial.Slug), nil, nil
-	case dsql.ConceptNotInTopic:
-		return errorResult("Topic `%s` has no concept `%s`.",
-			in.Source, denial.Slug), nil, nil
-	case dsql.ConceptUnassigned:
-		return errorResult("Concept `%s` is not assigned to any new topic.",
-			denial.Slug), nil, nil
+			"Cannot split topic `%s`: %s.", in.Source, err), nil, nil
 	default:
-		return nil, nil, fmt.Errorf("unhandled refusal: %s", denial.Reason)
+		return nil, nil, fmt.Errorf("cannot split the topic: %w", err)
 	}
 
 	var names []string
@@ -488,12 +472,12 @@ type topicDeleteIn struct {
 func topicDelete(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	denial, err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+	err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+	if errors.Is(err, dsql.ErrTopicNotFound) {
+		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot delete the topic: %w", err)
-	}
-	if denial.Reason != "" {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
 	}
 	return textResult(fmt.Sprintf("Deleted %s.", in.Id)), nil, nil
 }

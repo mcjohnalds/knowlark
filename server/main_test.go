@@ -185,8 +185,8 @@ func TestUpdateLastAttempt(t *testing.T) {
 	res := call(t, cs, "cram_quiz_update_last_attempt", map[string]any{
 		"topic_id": "t", "concept_id": "c", "score": 70,
 	})
-	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown concept") {
-		t.Errorf("want unknown concept error, got %q", texts(t, res))
+	if !res.IsError || !strings.Contains(texts(t, res)[0], "no attempt") {
+		t.Errorf("want no attempt error, got %q", texts(t, res))
 	}
 
 	call(t, cs, "cram_quiz_record_attempt", map[string]any{
@@ -401,13 +401,10 @@ func getTopicContents(
 	t *testing.T, s *testUser, topicSlug string,
 ) dsql.TopicContents {
 	t.Helper()
-	contents, denial, err := dsql.GetTopicContents(context.Background(),
+	contents, err := dsql.GetTopicContents(context.Background(),
 		db, s.userId, topicSlug)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if denial.Reason != "" {
-		t.Fatalf("topic %s: %s", topicSlug, denial.Reason)
+		t.Fatalf("topic %s: %s", topicSlug, err)
 	}
 	return contents
 }

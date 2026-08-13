@@ -816,31 +816,16 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 
 func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-	grant, denial, err := dsql.RedeemAuthorizationCode(r.Context(),
+	grant, err := dsql.RedeemAuthorizationCode(r.Context(),
 		a.pool, codeHash(r.FormValue("code")), r.FormValue("client_id"),
 		r.FormValue("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(sum[:]))
-	if err != nil {
-		a.failDB(w, r, err)
+	if errors.Is(err, dsql.ErrInvalidGrant) {
+		a.failGrant(w, r, "Invalid authorization code. Authorize again.")
 		return
 	}
-	switch denial.Reason {
-	case "":
-	case dsql.NoCode:
-		a.failGrant(w, r, "Unknown or expired authorization code.")
-		return
-	case dsql.UsedCode:
-		a.failGrant(w, r, "This authorization code was already used.")
-		return
-	case dsql.WrongClient:
-		a.failGrant(w, r, "This code was issued to another client.")
-		return
-	case dsql.WrongVerifier:
-		a.failGrant(w, r,
-			"The code_verifier does not match the code_challenge.")
-		return
-	default:
-		a.failGrant(w, r, "The authorization code was refused.")
+	if err != nil {
+		a.failDB(w, r, err)
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
@@ -852,26 +837,14 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 		a.failGrant(w, r, "Unknown refresh token.")
 		return
 	}
-	grant, denial, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
+	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		t.Grant, r.FormValue("client_id"), t.Rotation)
-	if err != nil {
-		a.failDB(w, r, err)
+	if errors.Is(err, dsql.ErrInvalidGrant) {
+		a.failGrant(w, r, "Invalid refresh token. Authorize again.")
 		return
 	}
-	switch denial.Reason {
-	case "":
-	case dsql.NoGrant:
-		a.failGrant(w, r, "Unknown or revoked refresh token. Authorize again.")
-		return
-	case dsql.UsedGrant:
-		a.failGrant(w, r,
-			"This refresh token was already used. Authorize again.")
-		return
-	case dsql.WrongClient:
-		a.failGrant(w, r, "This refresh token was issued to another client.")
-		return
-	default:
-		a.failGrant(w, r, "The refresh token was refused.")
+	if err != nil {
+		a.failDB(w, r, err)
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
