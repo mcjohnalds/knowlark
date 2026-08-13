@@ -8,41 +8,12 @@ import (
 	"strings"
 	"time"
 
-	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
 	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	openTimeout    = time.Second
-	txTimeout      = 10 * time.Second
-	migrateTimeout = 5 * time.Minute
-)
-
-type Reason string
-
-const (
-	NoTopic           Reason = "no topic"
-	NoConcept         Reason = "no concept"
-	NoAttempt         Reason = "no attempt"
-	TopicTaken        Reason = "topic taken"
-	NoConceptContent  Reason = "no concept content"
-	ConceptLimit      Reason = "concept limit"
-	ConceptNotInTopic Reason = "concept not in topic"
-	ConceptUnassigned Reason = "concept unassigned"
-	NoCode            Reason = "no code"
-	UsedCode          Reason = "used code"
-	WrongClient       Reason = "wrong client"
-	WrongVerifier     Reason = "wrong verifier"
-	NoGrant           Reason = "no grant"
-	UsedGrant         Reason = "used grant"
-)
-
-type Denial struct {
-	Reason Reason
-	Slug   string
-}
+const migrateTimeout = 5 * time.Minute
 
 const versionTable = `
 	CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -170,37 +141,6 @@ var migrations = []migration{{
 			ON attempts (concept_id)
 	`},
 }}
-
-func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
-	ctx, cancel := context.WithTimeout(ctx, openTimeout)
-	defer cancel()
-
-	pool, err := connector.NewPool(ctx, connector.Config{Host: host})
-	if err != nil {
-		return nil, fmt.Errorf("cannot open the database: %w", err)
-	}
-	return pool, nil
-}
-
-func withTx(
-	ctx context.Context, pool *pgxpool.Pool,
-	run func(context.Context, pgx.Tx) error,
-) error {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
-	return occretry.WithRetry(ctx, pool, occretry.DefaultConfig(),
-		func(tx pgx.Tx) error {
-			return run(ctx, tx)
-		})
-}
-
-func execWithRetry(
-	ctx context.Context, pool *pgxpool.Pool, sql string, args ...any,
-) error {
-	return occretry.ExecWithRetry(
-		ctx, pool, occretry.DefaultConfig(), sql, args...)
-}
 
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
