@@ -68,10 +68,19 @@ type RecordedAttempt struct {
 func ListTopicSlugs(
 	ctx context.Context, pool *pgxpool.Pool, userId string,
 ) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
+	var slugs []string
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		slugs, err = listTopicSlugs(ctx, tx, userId)
+		return err
+	})
+	return slugs, err
+}
 
-	rows, err := pool.Query(ctx,
+func listTopicSlugs(
+	ctx context.Context, tx pgx.Tx, userId string,
+) ([]string, error) {
+	rows, err := tx.Query(ctx,
 		"SELECT slug FROM topics WHERE user_id = $1 ORDER BY slug", userId)
 	if err != nil {
 		return nil, err
@@ -82,11 +91,21 @@ func ListTopicSlugs(
 func GetTopicContent(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
 ) (string, Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-
 	var content string
-	err := pool.QueryRow(ctx,
+	var denial Denial
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		content, denial, err = getTopicContent(ctx, tx, userId, topicSlug)
+		return err
+	})
+	return content, denial, err
+}
+
+func getTopicContent(
+	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
+) (string, Denial, error) {
+	var content string
+	err := tx.QueryRow(ctx,
 		"SELECT content FROM topics WHERE user_id = $1 AND slug = $2",
 		userId, topicSlug).Scan(&content)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -98,157 +117,160 @@ func GetTopicContent(
 func GetTopicContents(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
 ) (TopicContents, Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
 	var contents TopicContents
 	var denial Denial
-	err := withRetry(ctx, pool, func(tx pgx.Tx) error {
-		contents, denial = TopicContents{}, Denial{}
-
-		topic, err := getTopic(ctx, tx, userId, topicSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoTopic, topicSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		contents.Topic = topic
-		contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
-		if err != nil {
-			return err
-		}
-		contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		contents, denial, err = getTopicContents(ctx, tx, userId, topicSlug)
 		return err
 	})
 	return contents, denial, err
 }
 
+func getTopicContents(
+	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
+) (TopicContents, Denial, error) {
+	var contents TopicContents
+
+	topic, err := getTopic(ctx, tx, userId, topicSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return contents, Denial{NoTopic, topicSlug}, nil
+	}
+	if err != nil {
+		return contents, Denial{}, err
+	}
+	contents.Topic = topic
+	contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
+	if err != nil {
+		return contents, Denial{}, err
+	}
+	contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
+	return contents, Denial{}, err
+}
+
 func UpsertTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug, content string,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-
-	return execWithRetry(ctx, pool, `
-		INSERT INTO topics (id, user_id, slug, content)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id, slug) DO UPDATE SET content = EXCLUDED.content
-	`, uuid.NewString(), userId, topicSlug, content)
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := upsertTopic(ctx, tx, userId, topicSlug, content)
+		return err
+	})
 }
 
 func DeleteTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
 ) (Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
 	var denial Denial
-	err := withRetry(ctx, pool, func(tx pgx.Tx) error {
-		denial = Denial{}
-
-		topicId, err := getTopicId(ctx, tx, userId, topicSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoTopic, topicSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return deleteTopic(ctx, tx, topicId)
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		denial, err = deleteTopic(ctx, tx, userId, topicSlug)
+		return err
 	})
 	return denial, err
+}
+
+func deleteTopic(
+	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
+) (Denial, error) {
+	topicId, err := getTopicId(ctx, tx, userId, topicSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Denial{NoTopic, topicSlug}, nil
+	}
+	if err != nil {
+		return Denial{}, err
+	}
+	return Denial{}, deleteTopicById(ctx, tx, topicId)
 }
 
 func RecordAttempt(
 	ctx context.Context, pool *pgxpool.Pool, in NewAttempt, now time.Time,
 ) (RecordedAttempt, Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
 	var recorded RecordedAttempt
 	var denial Denial
-	err := withRetry(ctx, pool, func(tx pgx.Tx) error {
-		recorded, denial = RecordedAttempt{}, Denial{}
-
-		var contents TopicContents
-		topic, err := getTopic(ctx, tx, in.UserId, in.TopicSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoTopic, in.TopicSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		contents.Topic = topic
-		contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
-		if err != nil {
-			return err
-		}
-		contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
-		if err != nil {
-			return err
-		}
-
-		at := slices.IndexFunc(contents.Concepts, func(c Concept) bool {
-			return c.Slug == in.ConceptSlug
-		})
-		if at < 0 {
-			if in.ConceptContent == "" {
-				denial = Denial{NoConceptContent, in.ConceptSlug}
-				return nil
-			}
-			if len(contents.Concepts) >= MaxConcepts {
-				denial = Denial{ConceptLimit, in.TopicSlug}
-				return nil
-			}
-			c, err := insertConcept(ctx, tx, topic.Id, Concept{
-				Slug:    in.ConceptSlug,
-				Content: in.ConceptContent,
-			})
-			if err != nil {
-				return err
-			}
-			at = len(contents.Concepts)
-			contents.Concepts = append(contents.Concepts, c)
-		}
-		conceptId := contents.Concepts[at].Id
-
-		if in.ConceptContent != "" &&
-			in.ConceptContent != contents.Concepts[at].Content {
-			err := updateConceptContent(ctx, tx, conceptId, in.ConceptContent)
-			if err != nil {
-				return err
-			}
-			contents.Concepts[at].Content = in.ConceptContent
-		}
-
-		a := Attempt{
-			ConceptId: conceptId,
-			CreatedAt: now,
-			Question:  in.Question,
-			Answer:    in.Answer,
-			Score:     in.Score,
-		}
-		if !hasRecentDuplicate(contents.Attempts[conceptId], a, now) {
-			a, err = insertAttempt(ctx, tx, a)
-			if err != nil {
-				return err
-			}
-			kept := append(contents.Attempts[conceptId], a)
-			for len(kept) > MaxAttempts {
-				if err := deleteAttempt(ctx, tx, kept[0].Id); err != nil {
-					return err
-				}
-				kept = kept[1:]
-			}
-			contents.Attempts[conceptId] = kept
-		}
-		recorded = RecordedAttempt{Contents: contents, ConceptId: conceptId}
-		return nil
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		recorded, denial, err = recordAttempt(ctx, tx, in, now)
+		return err
 	})
 	return recorded, denial, err
+}
+
+func recordAttempt(
+	ctx context.Context, tx pgx.Tx, in NewAttempt, now time.Time,
+) (RecordedAttempt, Denial, error) {
+	var contents TopicContents
+	topic, err := getTopic(ctx, tx, in.UserId, in.TopicSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RecordedAttempt{}, Denial{NoTopic, in.TopicSlug}, nil
+	}
+	if err != nil {
+		return RecordedAttempt{}, Denial{}, err
+	}
+	contents.Topic = topic
+	contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
+	if err != nil {
+		return RecordedAttempt{}, Denial{}, err
+	}
+	contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
+	if err != nil {
+		return RecordedAttempt{}, Denial{}, err
+	}
+
+	at := slices.IndexFunc(contents.Concepts, func(c Concept) bool {
+		return c.Slug == in.ConceptSlug
+	})
+	if at < 0 {
+		if in.ConceptContent == "" {
+			return RecordedAttempt{},
+				Denial{NoConceptContent, in.ConceptSlug}, nil
+		}
+		if len(contents.Concepts) >= MaxConcepts {
+			return RecordedAttempt{}, Denial{ConceptLimit, in.TopicSlug}, nil
+		}
+		c, err := insertConcept(ctx, tx, topic.Id, Concept{
+			Slug:    in.ConceptSlug,
+			Content: in.ConceptContent,
+		})
+		if err != nil {
+			return RecordedAttempt{}, Denial{}, err
+		}
+		at = len(contents.Concepts)
+		contents.Concepts = append(contents.Concepts, c)
+	}
+	conceptId := contents.Concepts[at].Id
+
+	if in.ConceptContent != "" &&
+		in.ConceptContent != contents.Concepts[at].Content {
+		err := updateConceptContent(ctx, tx, conceptId, in.ConceptContent)
+		if err != nil {
+			return RecordedAttempt{}, Denial{}, err
+		}
+		contents.Concepts[at].Content = in.ConceptContent
+	}
+
+	a := Attempt{
+		ConceptId: conceptId,
+		CreatedAt: now,
+		Question:  in.Question,
+		Answer:    in.Answer,
+		Score:     in.Score,
+	}
+	if !hasRecentDuplicate(contents.Attempts[conceptId], a, now) {
+		a, err = insertAttempt(ctx, tx, a)
+		if err != nil {
+			return RecordedAttempt{}, Denial{}, err
+		}
+		kept := append(contents.Attempts[conceptId], a)
+		for len(kept) > MaxAttempts {
+			if err := deleteAttempt(ctx, tx, kept[0].Id); err != nil {
+				return RecordedAttempt{}, Denial{}, err
+			}
+			kept = kept[1:]
+		}
+		contents.Attempts[conceptId] = kept
+	}
+	recorded := RecordedAttempt{Contents: contents, ConceptId: conceptId}
+	return recorded, Denial{}, nil
 }
 
 func hasRecentDuplicate(attempts []Attempt, a Attempt, now time.Time) bool {
@@ -265,86 +287,90 @@ func UpdateLastAttemptScore(
 	ctx context.Context, pool *pgxpool.Pool,
 	userId, topicSlug, conceptSlug string, score int,
 ) (Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
 	var denial Denial
-	err := withRetry(ctx, pool, func(tx pgx.Tx) error {
-		denial = Denial{}
-
-		topicId, err := getTopicId(ctx, tx, userId, topicSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoTopic, topicSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		conceptId, err := getConceptId(ctx, tx, topicId, conceptSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoConcept, conceptSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		attemptId, err := getLastAttemptId(ctx, tx, conceptId)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoAttempt, conceptSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx,
-			"UPDATE attempts SET score = $1 WHERE id = $2", score, attemptId)
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		denial, err = updateLastAttemptScore(
+			ctx, tx, userId, topicSlug, conceptSlug, score)
 		return err
 	})
 	return denial, err
+}
+
+func updateLastAttemptScore(
+	ctx context.Context, tx pgx.Tx,
+	userId, topicSlug, conceptSlug string, score int,
+) (Denial, error) {
+	topicId, err := getTopicId(ctx, tx, userId, topicSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Denial{NoTopic, topicSlug}, nil
+	}
+	if err != nil {
+		return Denial{}, err
+	}
+
+	conceptId, err := getConceptId(ctx, tx, topicId, conceptSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Denial{NoConcept, conceptSlug}, nil
+	}
+	if err != nil {
+		return Denial{}, err
+	}
+
+	attemptId, err := getLastAttemptId(ctx, tx, conceptId)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Denial{NoAttempt, conceptSlug}, nil
+	}
+	if err != nil {
+		return Denial{}, err
+	}
+	_, err = tx.Exec(ctx,
+		"UPDATE attempts SET score = $1 WHERE id = $2", score, attemptId)
+	return Denial{}, err
 }
 
 func SplitTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, sourceSlug string,
 	into []NewTopic,
 ) (Denial, error) {
-	ctx, cancel := context.WithTimeout(ctx, txTimeout)
-	defer cancel()
-
 	var denial Denial
-	err := withRetry(ctx, pool, func(tx pgx.Tx) error {
-		denial = Denial{}
-
-		sourceId, err := getTopicId(ctx, tx, userId, sourceSlug)
-		if errors.Is(err, pgx.ErrNoRows) {
-			denial = Denial{NoTopic, sourceSlug}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		denial, err = checkNewSlugs(ctx, tx, userId, sourceSlug, into)
-		if err != nil || denial.Reason != "" {
-			return err
-		}
-
-		concepts, err := listConcepts(ctx, tx, sourceId)
-		if err != nil {
-			return err
-		}
-		if denial = checkConceptMoves(concepts, into); denial.Reason != "" {
-			return nil
-		}
-
-		kept, err := moveConcepts(ctx, tx, userId, sourceId, into, concepts)
-		if err != nil || kept {
-			return err
-		}
-		return deleteTopic(ctx, tx, sourceId)
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		denial, err = splitTopic(ctx, tx, userId, sourceSlug, into)
+		return err
 	})
 	return denial, err
+}
+
+func splitTopic(
+	ctx context.Context, tx pgx.Tx, userId, sourceSlug string, into []NewTopic,
+) (Denial, error) {
+	sourceId, err := getTopicId(ctx, tx, userId, sourceSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Denial{NoTopic, sourceSlug}, nil
+	}
+	if err != nil {
+		return Denial{}, err
+	}
+
+	denial, err := checkNewSlugs(ctx, tx, userId, sourceSlug, into)
+	if err != nil || denial.Reason != "" {
+		return denial, err
+	}
+
+	concepts, err := listConcepts(ctx, tx, sourceId)
+	if err != nil {
+		return Denial{}, err
+	}
+	if denial := checkConceptMoves(concepts, into); denial.Reason != "" {
+		return denial, nil
+	}
+
+	kept, err := moveConcepts(ctx, tx, userId, sourceId, into, concepts)
+	if err != nil || kept {
+		return Denial{}, err
+	}
+	return Denial{}, deleteTopicById(ctx, tx, sourceId)
 }
 
 func checkNewSlugs(
@@ -456,7 +482,7 @@ func upsertTopic(
 	return id, err
 }
 
-func deleteTopic(ctx context.Context, tx pgx.Tx, topicId string) error {
+func deleteTopicById(ctx context.Context, tx pgx.Tx, topicId string) error {
 	_, err := tx.Exec(ctx, `
 		DELETE FROM attempts
 		WHERE concept_id IN (SELECT id FROM concepts WHERE topic_id = $1)

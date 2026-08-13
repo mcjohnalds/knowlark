@@ -17,7 +17,6 @@ import (
 
 const (
 	openTimeout    = time.Second
-	queryTimeout   = 5 * time.Second
 	txTimeout      = 10 * time.Second
 	migrateTimeout = 5 * time.Minute
 )
@@ -145,10 +144,17 @@ func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func withRetry(
-	ctx context.Context, pool *pgxpool.Pool, run func(pgx.Tx) error,
+func withTx(
+	ctx context.Context, pool *pgxpool.Pool,
+	run func(context.Context, pgx.Tx) error,
 ) error {
-	return occretry.WithRetry(ctx, pool, occretry.DefaultConfig(), run)
+	ctx, cancel := context.WithTimeout(ctx, txTimeout)
+	defer cancel()
+
+	return occretry.WithRetry(ctx, pool, occretry.DefaultConfig(),
+		func(tx pgx.Tx) error {
+			return run(ctx, tx)
+		})
 }
 
 func execWithRetry(
@@ -265,10 +271,17 @@ type Foo struct {
 }
 
 func ListFoos(ctx context.Context, pool *pgxpool.Pool) ([]Foo, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
+	var foos []Foo
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		foos, err = listFoos(ctx, tx)
+		return err
+	})
+	return foos, err
+}
 
-	rows, err := pool.Query(ctx, "SELECT id, bar FROM foos")
+func listFoos(ctx context.Context, tx pgx.Tx) ([]Foo, error) {
+	rows, err := tx.Query(ctx, "SELECT id, bar FROM foos")
 	if err != nil {
 		return nil, err
 	}
@@ -290,11 +303,18 @@ func ListFoos(ctx context.Context, pool *pgxpool.Pool) ([]Foo, error) {
 func InsertFoo(
 	ctx context.Context, pool *pgxpool.Pool, bar string,
 ) (Foo, error) {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
+	var foo Foo
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		foo, err = insertFoo(ctx, tx, bar)
+		return err
+	})
+	return foo, err
+}
 
+func insertFoo(ctx context.Context, tx pgx.Tx, bar string) (Foo, error) {
 	f := Foo{Id: uuid.New(), Bar: bar}
-	err := execWithRetry(ctx, pool,
+	_, err := tx.Exec(ctx,
 		"INSERT INTO foos (id, bar) VALUES ($1, $2)", [16]byte(f.Id), f.Bar)
 	return f, err
 }
