@@ -11,6 +11,8 @@ const passScore = 85
 
 const maxAttempts = 5
 
+const retryWindow = time.Minute
+
 const localUser = "local"
 
 var intervals = []time.Duration{
@@ -26,6 +28,7 @@ type attempt struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
 	Score    int    `json:"score"`
+	at       time.Time
 }
 
 type concept struct {
@@ -57,6 +60,7 @@ func (c *concept) schedule(score int, now time.Time) {
 }
 
 func (c *concept) record(a attempt, now time.Time) {
+	a.at = now
 	c.attempts = append(c.attempts, a)
 	if len(c.attempts) > maxAttempts {
 		c.attempts = c.attempts[len(c.attempts)-maxAttempts:]

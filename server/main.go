@@ -204,7 +204,18 @@ func (s *store) recordAttempt(_ context.Context, req *mcp.CallToolRequest, in re
 	if in.ConceptContent != "" {
 		c.content = in.ConceptContent
 	}
-	c.record(attempt{Question: in.Question, Answer: in.Answer, Score: in.Score}, now)
+	a := attempt{Question: in.Question, Answer: in.Answer, Score: in.Score}
+	retry := false
+	for _, p := range c.attempts {
+		if p.Question == a.Question && p.Answer == a.Answer && p.Score == a.Score &&
+			now.Sub(p.at) < retryWindow {
+			retry = true
+			break
+		}
+	}
+	if !retry {
+		c.record(a, now)
+	}
 
 	var texts []string
 	if c.status(now) == "mastered" {

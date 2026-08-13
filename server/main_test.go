@@ -312,3 +312,72 @@ func TestQuizPrompt(t *testing.T) {
 		t.Errorf("prompt = %q", got)
 	}
 }
+
+func record(t *testing.T, s *store, in recordAttemptIn) []string {
+	t.Helper()
+	res, _, err := s.recordAttempt(context.Background(), nil, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return texts(t, res)
+}
+
+func TestRecordAttemptRetry(t *testing.T) {
+	s := newStore()
+	s.caller(nil).upsert("t", "c")
+	in := recordAttemptIn{
+		TopicID: "t", ConceptID: "c", ConceptContent: "x",
+		Question: "q", Answer: "a", Score: 90,
+	}
+
+	first := record(t, s, in)
+	c := s.caller(nil).topic("t").concepts["c"]
+	streak, dueAt := c.streak, c.dueAt
+
+	second := record(t, s, in)
+	if !slices.Equal(first, second) {
+		t.Errorf("retry = %q, want %q", second, first)
+	}
+	if len(c.attempts) != 1 {
+		t.Errorf("retry stored %d attempts, want 1", len(c.attempts))
+	}
+	if c.streak != streak {
+		t.Errorf("retry set streak to %d, want %d", c.streak, streak)
+	}
+	if !c.dueAt.Equal(dueAt) {
+		t.Errorf("retry set dueAt to %v, want %v", c.dueAt, dueAt)
+	}
+
+	in.Score = 40
+	record(t, s, in)
+	if len(c.attempts) != 2 {
+		t.Errorf("a new score stored %d attempts, want 2", len(c.attempts))
+	}
+}
+
+func TestRetryWindow(t *testing.T) {
+	s := newStore()
+	s.caller(nil).upsert("t", "c")
+	in := recordAttemptIn{
+		TopicID: "t", ConceptID: "c", ConceptContent: "x",
+		Question: "q", Answer: "a", Score: 90,
+	}
+
+	record(t, s, in)
+	record(t, s, recordAttemptIn{
+		TopicID: "t", ConceptID: "c",
+		Question: "q2", Answer: "a2", Score: 50,
+	})
+	c := s.caller(nil).topic("t").concepts["c"]
+
+	record(t, s, in)
+	if len(c.attempts) != 2 {
+		t.Errorf("an older match stored %d attempts, want 2", len(c.attempts))
+	}
+
+	c.attempts[0].at = c.attempts[0].at.Add(-retryWindow)
+	record(t, s, in)
+	if len(c.attempts) != 3 {
+		t.Errorf("a match outside the window stored %d attempts, want 3", len(c.attempts))
+	}
+}
