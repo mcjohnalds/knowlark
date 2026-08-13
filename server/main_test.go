@@ -12,19 +12,47 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func newTestStore(t *testing.T) *store {
+type testUser struct {
+	userId string
+	req    *mcp.CallToolRequest
+}
+
+func newTestUser(t *testing.T) *testUser {
 	t.Helper()
-	return newStore(testDB(t), uuid.NewString())
+	testDB(t)
+	userId := uuid.NewString()
+	return &testUser{userId: userId, req: callerReq(userId)}
+}
+
+func callerReq(userId string) *mcp.CallToolRequest {
+	return &mcp.CallToolRequest{
+		Extra: &mcp.RequestExtra{TokenInfo: &sdkauth.TokenInfo{UserID: userId}},
+	}
+}
+
+func asUser(userId string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if r, ok := req.(*mcp.CallToolRequest); ok {
+				r.Extra = callerReq(userId).Extra
+			}
+			return next(ctx, method, req)
+		}
+	}
 }
 
 func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	ss, err := newServer(newTestStore(t), newLogger(io.Discard)).Connect(ctx, st, nil)
+	s := newTestUser(t)
+	server := newServer(newLogger(io.Discard))
+	server.AddReceivingMiddleware(asUser(s.userId))
+	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,17 +380,17 @@ func TestQuizPrompt(t *testing.T) {
 	}
 }
 
-func upsert(t *testing.T, s *store, id, content string) {
+func upsert(t *testing.T, s *testUser, id, content string) {
 	t.Helper()
-	if _, _, err := s.topicUpsert(context.Background(), nil,
+	if _, _, err := topicUpsert(context.Background(), s.req,
 		topicUpsertIn{Id: id, Content: content}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func record(t *testing.T, s *store, in recordAttemptIn) []string {
+func record(t *testing.T, s *testUser, in recordAttemptIn) []string {
 	t.Helper()
-	res, _, err := s.recordAttempt(context.Background(), nil, in)
+	res, _, err := recordAttempt(context.Background(), s.req, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +398,11 @@ func record(t *testing.T, s *store, in recordAttemptIn) []string {
 }
 
 func getTopicContents(
-	t *testing.T, s *store, topicSlug string,
+	t *testing.T, s *testUser, topicSlug string,
 ) dsql.TopicContents {
 	t.Helper()
 	contents, denial, err := dsql.GetTopicContents(context.Background(),
-		s.pool, s.fallbackUser, topicSlug)
+		db, s.userId, topicSlug)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +413,7 @@ func getTopicContents(
 }
 
 func listAttempts(
-	t *testing.T, s *store, topicSlug, conceptSlug string,
+	t *testing.T, s *testUser, topicSlug, conceptSlug string,
 ) []dsql.Attempt {
 	t.Helper()
 	contents := getTopicContents(t, s, topicSlug)
@@ -399,10 +427,10 @@ func listAttempts(
 }
 
 func moveAttemptBackInTime(
-	t *testing.T, s *store, a dsql.Attempt, d time.Duration,
+	t *testing.T, s *testUser, a dsql.Attempt, d time.Duration,
 ) {
 	t.Helper()
-	_, err := s.pool.Exec(context.Background(),
+	_, err := db.Exec(context.Background(),
 		"UPDATE attempts SET created_at = $1 WHERE id = $2",
 		a.CreatedAt.Add(-d), a.Id)
 	if err != nil {
@@ -412,7 +440,7 @@ func moveAttemptBackInTime(
 
 func TestRecordAttemptRetry(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t)
+	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
 		TopicId: "t", ConceptId: "c", ConceptContent: "x",
@@ -448,7 +476,7 @@ func TestRecordAttemptRetry(t *testing.T) {
 
 func TestOldAttemptsFallOff(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t)
+	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 
 	for i := range dsql.MaxAttempts + 1 {
@@ -467,7 +495,7 @@ func TestOldAttemptsFallOff(t *testing.T) {
 	}
 }
 
-func insertConcepts(t *testing.T, s *store, topicId string, n int) {
+func insertConcepts(t *testing.T, s *testUser, topicId string, n int) {
 	t.Helper()
 	var sql strings.Builder
 	sql.WriteString("INSERT INTO concepts (id, topic_id, slug, content) VALUES ")
@@ -481,7 +509,7 @@ func insertConcepts(t *testing.T, s *store, topicId string, n int) {
 		args = append(args, uuid.NewString(), topicId,
 			fmt.Sprintf("c%03d", i))
 	}
-	_, err := s.pool.Exec(context.Background(), sql.String(), args...)
+	_, err := db.Exec(context.Background(), sql.String(), args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +517,7 @@ func insertConcepts(t *testing.T, s *store, topicId string, n int) {
 
 func TestConceptLimit(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t)
+	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 
 	insertConcepts(t, s, getTopicContents(t, s, "t").Topic.Id,
@@ -513,7 +541,7 @@ func TestConceptLimit(t *testing.T) {
 
 func TestRetryWindow(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t)
+	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
 		TopicId: "t", ConceptId: "c", ConceptContent: "x",

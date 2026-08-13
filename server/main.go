@@ -22,7 +22,7 @@ const maxChars = 20000
 
 const passScore = 85
 
-const localUser = "00000000-0000-0000-0000-000000000000"
+var db *pgxpool.Pool
 
 var intervals = []time.Duration{
 	10 * time.Minute,
@@ -75,25 +75,6 @@ func errorResult(format string, a ...any) *mcp.CallToolResult {
 	}
 }
 
-type store struct {
-	pool         *pgxpool.Pool
-	fallbackUser string
-}
-
-func newStore(pool *pgxpool.Pool, fallbackUser string) *store {
-	return &store{pool: pool, fallbackUser: fallbackUser}
-}
-
-func (s *store) caller(req *mcp.CallToolRequest) string {
-	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
-		return s.fallbackUser
-	}
-	if req.Extra.TokenInfo.UserID == "" {
-		return s.fallbackUser
-	}
-	return req.Extra.TokenInfo.UserID
-}
-
 func countPassStreak(attempts []dsql.Attempt) int {
 	n := 0
 	for i := len(attempts) - 1; i >= 0; i-- {
@@ -141,7 +122,7 @@ func countDueAndMastered(
 
 type quizHelpIn struct{}
 
-func (s *store) quizHelp(
+func quizHelp(
 	context.Context, *mcp.CallToolRequest, quizHelpIn,
 ) (*mcp.CallToolResult, any, error) {
 	return textResult(helpText), nil, nil
@@ -152,11 +133,11 @@ type quizGetTopicIn struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"Cursor to get next page."`
 }
 
-func (s *store) quizGetTopic(
+func quizGetTopic(
 	ctx context.Context, req *mcp.CallToolRequest, in quizGetTopicIn,
 ) (*mcp.CallToolResult, any, error) {
 	contents, denial, err := dsql.GetTopicContents(
-		ctx, s.pool, s.caller(req), in.Id)
+		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
 	}
@@ -268,7 +249,7 @@ type recordAttemptIn struct {
 	Score          int    `json:"score"`
 }
 
-func (s *store) recordAttempt(
+func recordAttempt(
 	ctx context.Context, req *mcp.CallToolRequest, in recordAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
 	if in.ConceptId == "" {
@@ -276,9 +257,9 @@ func (s *store) recordAttempt(
 	}
 
 	now := time.Now()
-	recorded, denial, err := dsql.RecordAttempt(ctx, s.pool,
+	recorded, denial, err := dsql.RecordAttempt(ctx, db,
 		dsql.NewAttempt{
-			UserId:         s.caller(req),
+			UserId:         req.Extra.TokenInfo.UserID,
 			TopicSlug:      in.TopicId,
 			ConceptSlug:    in.ConceptId,
 			ConceptContent: in.ConceptContent,
@@ -341,11 +322,11 @@ type updateLastAttemptIn struct {
 	Score     int    `json:"score"`
 }
 
-func (s *store) updateLastAttempt(
+func updateLastAttempt(
 	ctx context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
 	denial, err := dsql.UpdateLastAttemptScore(
-		ctx, s.pool, s.caller(req), in.TopicId, in.ConceptId, in.Score)
+		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId, in.ConceptId, in.Score)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
 	}
@@ -366,10 +347,10 @@ func (s *store) updateLastAttempt(
 
 type topicListIn struct{}
 
-func (s *store) topicList(
+func topicList(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
-	ids, err := dsql.ListTopicSlugs(ctx, s.pool, s.caller(req))
+	ids, err := dsql.ListTopicSlugs(ctx, db, req.Extra.TokenInfo.UserID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot list the topics: %w", err)
 	}
@@ -385,11 +366,11 @@ type topicGetIn struct {
 	Id string `json:"id"`
 }
 
-func (s *store) topicGet(
+func topicGet(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	content, denial, err := dsql.GetTopicContent(
-		ctx, s.pool, s.caller(req), in.Id)
+		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
 	}
@@ -404,7 +385,7 @@ type topicUpsertIn struct {
 	Content string `json:"content"`
 }
 
-func (s *store) topicUpsert(
+func topicUpsert(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpsertIn,
 ) (*mcp.CallToolResult, any, error) {
 	if in.Id == "" {
@@ -416,7 +397,7 @@ func (s *store) topicUpsert(
 			in.Id), nil, nil
 	}
 
-	err := dsql.UpsertTopic(ctx, s.pool, s.caller(req), in.Id, in.Content)
+	err := dsql.UpsertTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot save the topic: %w", err)
 	}
@@ -434,7 +415,7 @@ type topicSplitIn struct {
 	NewTopics []newTopic `json:"new_topics"`
 }
 
-func (s *store) topicSplit(
+func topicSplit(
 	ctx context.Context, req *mcp.CallToolRequest, in topicSplitIn,
 ) (*mcp.CallToolResult, any, error) {
 	if len(in.NewTopics) < 2 {
@@ -471,7 +452,7 @@ func (s *store) topicSplit(
 		})
 	}
 
-	denial, err := dsql.SplitTopic(ctx, s.pool, s.caller(req), in.Source, into)
+	denial, err := dsql.SplitTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Source, into)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot split the topic: %w", err)
 	}
@@ -504,10 +485,10 @@ type topicDeleteIn struct {
 	Id string `json:"id"`
 }
 
-func (s *store) topicDelete(
+func topicDelete(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	denial, err := dsql.DeleteTopic(ctx, s.pool, s.caller(req), in.Id)
+	denial, err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot delete the topic: %w", err)
 	}
@@ -517,7 +498,7 @@ func (s *store) topicDelete(
 	return textResult(fmt.Sprintf("Deleted %s.", in.Id)), nil, nil
 }
 
-func newServer(s *store, log *slog.Logger) *mcp.Server {
+func newServer(log *slog.Logger) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
 		Title:   "Cram MCP",
@@ -542,52 +523,52 @@ func newServer(s *store, log *slog.Logger) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_quiz_help",
 		Description: "Get instructions for quizzing the user. Call when you need to know how to quiz the user.",
-	}, s.quizHelp)
+	}, quizHelp)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "cram_quiz_get_topic",
 		Description: "Get a topic's content, its concepts, and the user's attempts. Quiz `due` concepts only. " +
 			"`scheduled` means the concept comes back later, `mastered` means the user knows it well.",
-	}, s.quizGetTopic)
+	}, quizGetTopic)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_quiz_record_attempt",
 		Description: "Record the user's attempt at answering a quiz question. Creates the concept if `concept_id` is new.",
 		InputSchema: scoreSchema[recordAttemptIn](),
-	}, s.recordAttempt)
+	}, recordAttempt)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_quiz_update_last_attempt",
 		Description: "Change the score of the most recent attempt.",
 		InputSchema: scoreSchema[updateLastAttemptIn](),
-	}, s.updateLastAttempt)
+	}, updateLastAttempt)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_list",
 		Description: "List every topic id.",
-	}, s.topicList)
+	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_get",
 		Description: "Get a topic.",
-	}, s.topicGet)
+	}, topicGet)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_upsert",
 		Description: "Create or replace a topic's content.",
-	}, s.topicUpsert)
+	}, topicUpsert)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "cram_topic_split",
 		Description: "Replace one topic with two or more smaller topics. Assign every concept of the source " +
 			"topic to exactly one new topic.",
 		InputSchema: splitSchema(),
-	}, s.topicSplit)
+	}, topicSplit)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_delete",
 		Description: "Delete a topic and its concepts.",
-	}, s.topicDelete)
+	}, topicDelete)
 
 	return server
 }
@@ -694,8 +675,8 @@ func marshal(v any) string {
 	return string(b)
 }
 
-func mcpHandler(s *store, log *slog.Logger) http.Handler {
-	server := newServer(s, log)
+func mcpHandler(log *slog.Logger) http.Handler {
+	server := newServer(log)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -704,15 +685,10 @@ func mcpHandler(s *store, log *slog.Logger) http.Handler {
 
 func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
-	s := newStore(pool, localUser)
 
-	handler := cors(mcpHandler(s, log))
-	if cfg != nil {
-		a := newAuthServer(cfg, pool, log)
-		a.routes(mux)
-		handler = cors(forwardedAuth(a.requireToken(mcpHandler(s, log))))
-	}
-	mux.Handle("/mcp", handler)
+	a := newAuthServer(cfg, pool, log)
+	a.routes(mux)
+	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -723,7 +699,7 @@ func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "private, no-store")
 		fmt.Fprintf(w, "Cram MCP lets you cram knowledge into your human brain as fast as possible.\n\n"+
-			"MCP endpoint: %s/mcp\n", resolveBase(cfg, r))
+			"MCP endpoint: %s/mcp\n", cfg.baseURL)
 	})
 	return logRequests(log, mux)
 }
@@ -749,13 +725,6 @@ func cors(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func resolveBase(cfg *config, r *http.Request) string {
-	if cfg != nil {
-		return cfg.baseURL
-	}
-	return "http://" + r.Host
 }
 
 func main() {
@@ -792,18 +761,14 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	if cfg == nil {
-		log.Info("no BASE_URL, running without auth on one shared knowledge base")
-	}
-
-	pool, err := dsql.Open(ctx, endpoint)
+	db, err = dsql.Open(ctx, endpoint)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	defer pool.Close()
+	defer db.Close()
 
-	handler := newMux(cfg, pool, log)
+	handler := newMux(cfg, db, log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)

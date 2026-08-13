@@ -802,28 +802,6 @@ func TestMetadata(t *testing.T) {
 	}
 }
 
-func TestLocalRunNeedsNoToken(t *testing.T) {
-	server := httptest.NewServer(newMux(nil, testDB(t), newLogger(io.Discard)))
-	defer server.Close()
-
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).
-		Connect(context.Background(), &mcp.StreamableClientTransport{
-			Endpoint:             server.URL + "/mcp",
-			DisableStandaloneSSE: true,
-		}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.Content[0].(*mcp.TextContent).Text; got != `{"topics":[]}` {
-		t.Errorf("topic list = %s", got)
-	}
-}
-
 func TestMatchRedirect(t *testing.T) {
 	registered := []string{"https://app.example/cb", "http://127.0.0.1:8080/callback"}
 	for _, tc := range []struct {

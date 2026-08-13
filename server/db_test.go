@@ -34,7 +34,10 @@ var (
 
 func testDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	testDBOnce.Do(func() { testDBPool, testDBErr = openTestDB() })
+	testDBOnce.Do(func() {
+		testDBPool, testDBErr = openTestDB()
+		db = testDBPool
+	})
 	if testDBErr != nil {
 		t.Fatalf("no test cluster: %v", testDBErr)
 	}

@@ -62,19 +62,15 @@ type config struct {
 }
 
 func configFromEnv(ctx context.Context) (*config, error) {
-	base := strings.TrimSuffix(os.Getenv("BASE_URL"), "/")
-	if base == "" {
-		return nil, nil
-	}
 	cfg := &config{
-		baseURL:       base,
+		baseURL:       strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
 	}
 	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
-	if cfg.cognitoDomain == "" || cfg.cognitoClient == "" || blob == "" {
+	if cfg.baseURL == "" || cfg.cognitoDomain == "" || cfg.cognitoClient == "" || blob == "" {
 		return nil, errors.New(
-			"BASE_URL is set, so COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_CIPHERTEXT must be too")
+			"BASE_URL, COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_CIPHERTEXT must be set")
 	}
 	key, err := fetchSigningKey(ctx, blob)
 	if err != nil {
