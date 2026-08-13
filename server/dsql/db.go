@@ -124,6 +124,51 @@ var migrations = []migration{{
 }, {
 	version:    "20260813-drop-foos",
 	statements: []string{`DROP TABLE IF EXISTS foos`},
+}, {
+	version: "20260814-users",
+	statements: []string{`
+		CREATE TABLE IF NOT EXISTS users (
+			id          uuid        NOT NULL,
+			cognito_sub text        NOT NULL,
+			created_at  timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (cognito_sub)
+		)
+	`,
+		`DROP TABLE IF EXISTS attempts`,
+		`DROP TABLE IF EXISTS concepts`,
+		`DROP TABLE IF EXISTS topics`, `
+		CREATE TABLE IF NOT EXISTS topics (
+			id      uuid NOT NULL,
+			user_id uuid NOT NULL,
+			slug    text NOT NULL,
+			content text NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (user_id, slug)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS concepts (
+			id       uuid NOT NULL,
+			topic_id uuid NOT NULL,
+			slug     text NOT NULL,
+			content  text NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (topic_id, slug)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS attempts (
+			id         uuid        NOT NULL,
+			concept_id uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			question   text        NOT NULL,
+			answer     text        NOT NULL,
+			score      integer     NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE INDEX ASYNC IF NOT EXISTS attempts_concept_id_idx
+			ON attempts (concept_id)
+	`},
 }}
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {

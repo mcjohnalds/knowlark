@@ -22,7 +22,7 @@ const maxChars = 20000
 
 const passScore = 85
 
-const localUser = "local"
+const localUser = "00000000-0000-0000-0000-000000000000"
 
 var intervals = []time.Duration{
 	10 * time.Minute,

@@ -27,6 +27,38 @@ type Grant struct {
 	Rotation int
 }
 
+func EnsureUser(
+	ctx context.Context, pool *pgxpool.Pool, cognitoSub string,
+) (string, error) {
+	var userId string
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		userId, err = ensureUser(ctx, tx, cognitoSub)
+		return err
+	})
+	return userId, err
+}
+
+func ensureUser(
+	ctx context.Context, tx pgx.Tx, cognitoSub string,
+) (string, error) {
+	var userId string
+	err := tx.QueryRow(ctx,
+		"SELECT id FROM users WHERE cognito_sub = $1", cognitoSub).Scan(&userId)
+	if err == nil {
+		return userId, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	userId = uuid.NewString()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO users (id, cognito_sub, created_at)
+		VALUES ($1, $2, now())
+	`, userId, cognitoSub)
+	return userId, err
+}
+
 func InsertAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool, in AuthorizationCode,
 ) error {

@@ -125,7 +125,7 @@ func (h *docHost) fetches(clientId string) int {
 type site struct {
 	t              *testing.T
 	url            string
-	user           string
+	sub            string
 	cfg            *config
 	pool           *pgxpool.Pool
 	browser        *http.Client
@@ -138,8 +138,8 @@ type site struct {
 func newSite(t *testing.T) *site {
 	t.Helper()
 	pool := testDB(t)
-	user := uuid.NewString()
-	cognito := fakeCognito(t, user)
+	sub := uuid.NewString()
+	cognito := fakeCognito(t, sub)
 
 	var s site
 	var mux http.Handler
@@ -149,7 +149,7 @@ func newSite(t *testing.T) *site {
 	t.Cleanup(server.Close)
 	s.t = t
 	s.url = server.URL
-	s.user = user
+	s.sub = sub
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
@@ -189,10 +189,26 @@ func newSite(t *testing.T) *site {
 func (s *site) wipe() {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients"} {
-		if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", s.user); err != nil {
-			s.t.Errorf("cannot clean %s: %v", table, err)
+
+	ids := []string{s.sub}
+	var userId string
+	err := s.pool.QueryRow(ctx,
+		"SELECT id FROM users WHERE cognito_sub = $1", s.sub).Scan(&userId)
+	if err == nil {
+		ids = append(ids, userId)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		s.t.Errorf("cannot read the user: %v", err)
+	}
+
+	for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients", "topics"} {
+		for _, id := range ids {
+			if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", id); err != nil {
+				s.t.Errorf("cannot clean %s: %v", table, err)
+			}
 		}
+	}
+	if _, err := s.pool.Exec(ctx, "DELETE FROM users WHERE cognito_sub = $1", s.sub); err != nil {
+		s.t.Errorf("cannot clean users: %v", err)
 	}
 }
 
@@ -397,6 +413,44 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	}
 }
 
+func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	_, access, _ := s.signIn()
+
+	a := newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
+	c, err := a.unsign(access, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Sub == s.sub {
+		t.Error("the access token carries the cognito sub")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	var userId string
+	err = s.pool.QueryRow(ctx,
+		"SELECT id FROM users WHERE cognito_sub = $1", s.sub).Scan(&userId)
+	if err != nil {
+		t.Fatalf("sign in stored no user: %v", err)
+	}
+	if c.Sub != userId {
+		t.Errorf("token subject = %q, want the user id %q", c.Sub, userId)
+	}
+
+	body(t, s.get("/login"))
+	var users int
+	err = s.pool.QueryRow(ctx,
+		"SELECT count(*) FROM users WHERE cognito_sub = $1", s.sub).Scan(&users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if users != 1 {
+		t.Errorf("a second sign in left %d user rows, want 1", users)
+	}
+}
+
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, newLogger(io.Discard))
@@ -542,7 +596,7 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 	`, pgx.NamedArgs{
 		"code_hash":      codeHash(code),
 		"grant_id":       uuid.NewString(),
-		"user_id":        s.user,
+		"user_id":        s.sub,
 		"client_id":      clientId,
 		"redirect_uri":   redirectURI,
 		"code_challenge": challenge,

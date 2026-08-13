@@ -634,9 +634,14 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 
-	user, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
+	sub, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
 	if err != nil {
 		a.failPage(w, r, http.StatusBadGateway, "Could not complete sign in. Try again.", err)
+		return
+	}
+	user, err := dsql.EnsureUser(r.Context(), a.pool, sub)
+	if err != nil {
+		a.failDBPage(w, r, err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
