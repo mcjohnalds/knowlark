@@ -487,20 +487,7 @@ func RecordAttempt(
 func recordAttempt(
 	ctx context.Context, tx pgx.Tx, in NewAttempt, now time.Time,
 ) (RecordedAttempt, error) {
-	var contents TopicContents
-	topic, err := getTopic(ctx, tx, in.UserId, in.TopicSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return RecordedAttempt{}, ErrTopicNotFound
-	}
-	if err != nil {
-		return RecordedAttempt{}, err
-	}
-	contents.Topic = topic
-	contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
-	if err != nil {
-		return RecordedAttempt{}, err
-	}
-	contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
+	contents, err := getTopicContents(ctx, tx, in.UserId, in.TopicSlug)
 	if err != nil {
 		return RecordedAttempt{}, err
 	}
@@ -515,7 +502,7 @@ func recordAttempt(
 		if len(contents.Concepts) >= MaxConcepts {
 			return RecordedAttempt{}, ErrTooManyConcepts
 		}
-		c, err := insertConcept(ctx, tx, topic.Id, Concept{
+		c, err := insertConcept(ctx, tx, contents.Topic.Id, Concept{
 			Slug:    in.ConceptSlug,
 			Content: in.ConceptContent,
 		})
