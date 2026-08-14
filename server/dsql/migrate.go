@@ -16,21 +16,22 @@ import (
 const migrateTimeout = 5 * time.Minute
 
 const versionTable = `
-	CREATE TABLE IF NOT EXISTS schema_migrations (
-		version text NOT NULL,
-		PRIMARY KEY (version)
+	CREATE TABLE IF NOT EXISTS schema_version (
+		id      integer NOT NULL,
+		version integer NOT NULL,
+		PRIMARY KEY (id)
 	)
 `
 
 const indexPrefix = "CREATE INDEX ASYNC IF NOT EXISTS "
 
 type migration struct {
-	version    string
+	version    int
 	statements []string
 }
 
 var migrations = []migration{{
-	version: "20260812-auth",
+	version: 1,
 	statements: []string{`
 		CREATE TABLE IF NOT EXISTS authorization_codes (
 			code_hash      text        NOT NULL,
@@ -59,7 +60,7 @@ var migrations = []migration{{
 		)
 	`},
 }, {
-	version: "20260813-quiz",
+	version: 2,
 	statements: []string{`
 		CREATE TABLE IF NOT EXISTS topics (
 			id      uuid NOT NULL,
@@ -93,10 +94,10 @@ var migrations = []migration{{
 			ON attempts (concept_id)
 	`},
 }, {
-	version:    "20260813-drop-foos",
+	version:    3,
 	statements: []string{`DROP TABLE IF EXISTS foos`},
 }, {
-	version: "20260814-users",
+	version: 4,
 	statements: []string{`
 		CREATE TABLE IF NOT EXISTS users (
 			id          uuid        NOT NULL,
@@ -141,7 +142,7 @@ var migrations = []migration{{
 			ON attempts (concept_id)
 	`},
 }, {
-	version: "20260814-synthetic-ids",
+	version: 5,
 	statements: []string{
 		`DROP TABLE IF EXISTS authorization_codes`,
 		`DROP TABLE IF EXISTS authorized_clients`, `
@@ -174,15 +175,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	defer cancel()
 
 	if err := execWithRetry(ctx, pool, versionTable); err != nil {
-		return fmt.Errorf("cannot create schema_migrations: %w", err)
+		return fmt.Errorf("cannot create schema_version: %w", err)
 	}
-	applied, err := listAppliedVersions(ctx, pool)
+	current, err := readVersion(ctx, pool)
 	if err != nil {
 		return err
 	}
 
 	for _, m := range migrations {
-		if applied[m.version] {
+		if m.version <= current {
 			continue
 		}
 		log.InfoContext(ctx, "applying a migration", "version", m.version)
@@ -194,16 +195,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 				err = execWithRetry(ctx, pool, stmt)
 			}
 			if err != nil {
-				return fmt.Errorf("migration %s failed: %w", m.version, err)
+				return fmt.Errorf("migration %d failed: %w", m.version, err)
 			}
 		}
 		err := execWithRetry(ctx, pool, `
-			INSERT INTO schema_migrations (version) VALUES ($1)
-			ON CONFLICT DO NOTHING
+			INSERT INTO schema_version (id, version) VALUES (1, $1)
+			ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version
 		`, m.version)
 		if err != nil {
 			return fmt.Errorf(
-				"cannot record migration %s: %w", m.version, err)
+				"cannot record migration %d: %w", m.version, err)
 		}
 	}
 	return nil
@@ -250,22 +251,15 @@ func buildIndex(
 	return fmt.Errorf("the build of %s failed", name)
 }
 
-func listAppliedVersions(
-	ctx context.Context, pool *pgxpool.Pool,
-) (map[string]bool, error) {
-	rows, err := pool.Query(ctx, "SELECT version FROM schema_migrations")
+func readVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+	var version int
+	err := pool.QueryRow(
+		ctx, "SELECT version FROM schema_version WHERE id = 1").Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot read schema_migrations: %w", err)
+		return 0, fmt.Errorf("cannot read schema_version: %w", err)
 	}
-	defer rows.Close()
-
-	applied := map[string]bool{}
-	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			return nil, err
-		}
-		applied[version] = true
-	}
-	return applied, rows.Err()
+	return version, nil
 }
