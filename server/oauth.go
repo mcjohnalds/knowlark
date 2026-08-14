@@ -119,7 +119,9 @@ type authServer struct {
 	docs map[string]*cachedDoc
 }
 
-func newAuthServer(cfg *config, pool *pgxpool.Pool, log *slog.Logger) *authServer {
+func newAuthServer(
+	cfg *config, pool *pgxpool.Pool, log *slog.Logger,
+) *authServer {
 	key := cfg.signingKey
 	if len(key) == 0 {
 		key = random(32)
@@ -211,7 +213,9 @@ func (a *authServer) mac(body string) []byte {
 	return h.Sum(nil)
 }
 
-func (a *authServer) verifyToken(ctx context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
+func (a *authServer) verifyToken(
+	ctx context.Context, token string, _ *http.Request,
+) (*sdkauth.TokenInfo, error) {
 	c, err := a.unsign(token, "access")
 	if err == nil && c.Aud != a.resource() {
 		err = fmt.Errorf("token audience is %q", c.Aud)
@@ -242,7 +246,9 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 	})
 }
 
-func (a *authServer) failToken(w http.ResponseWriter, r *http.Request, cause error) {
+func (a *authServer) failToken(
+	w http.ResponseWriter, r *http.Request, cause error,
+) {
 	a.fail(r.Context(), cause)
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q, scope=%q",
 		a.url("/.well-known/oauth-protected-resource"), scopeCram))
@@ -283,7 +289,9 @@ type clientDoc struct {
 	RedirectURIs []string `json:"redirect_uris"`
 }
 
-func (a *authServer) client(ctx context.Context, id string) (*clientDoc, error) {
+func (a *authServer) client(
+	ctx context.Context, id string,
+) (*clientDoc, error) {
 	if err := checkClientId(id); err != nil {
 		return nil, err
 	}
@@ -340,7 +348,9 @@ func checkClientId(id string) error {
 	return nil
 }
 
-func (a *authServer) fetchDoc(ctx context.Context, id string) (*clientDoc, time.Duration, error) {
+func (a *authServer) fetchDoc(
+	ctx context.Context, id string,
+) (*clientDoc, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, docTimeout)
 	defer cancel()
 
@@ -542,7 +552,9 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to.String(), http.StatusFound)
 }
 
-func (a *authServer) newCode(ctx context.Context, user, client, redirect, challenge string) (string, error) {
+func (a *authServer) newCode(
+	ctx context.Context, user, client, redirect, challenge string,
+) (string, error) {
 	code := token()
 	err := dsql.InsertAuthorizationCode(ctx, a.pool, dsql.AuthorizationCode{
 		Hash:      codeHash(code),
@@ -580,7 +592,9 @@ func (a *authServer) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, a.cfg.cognitoDomain+"/logout?"+v.Encode(), http.StatusFound)
 }
 
-func (a *authServer) toCognito(w http.ResponseWriter, r *http.Request, ret string) {
+func (a *authServer) toCognito(
+	w http.ResponseWriter, r *http.Request, ret string,
+) {
 	nonce := token()
 	verifier := token()
 	sum := sha256.Sum256([]byte(verifier))
@@ -653,7 +667,9 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, state.Return, http.StatusFound)
 }
 
-func (a *authServer) cognitoUser(ctx context.Context, code, verifier string) (string, error) {
+func (a *authServer) cognitoUser(
+	ctx context.Context, code, verifier string,
+) (string, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {a.cfg.cognitoClient},
@@ -752,7 +768,10 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 </body>
 </html>`))
 
-func (a *authServer) consentPage(w http.ResponseWriter, r *http.Request, user, name, client, redirect, ret string) {
+func (a *authServer) consentPage(
+	w http.ResponseWriter, r *http.Request,
+	user, name, client, redirect, ret string,
+) {
 	req := a.sign(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(redirectLife).Unix(),
@@ -789,11 +808,15 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, req.Return, http.StatusFound)
 }
 
-func (a *authServer) allowClient(ctx context.Context, user, client string) error {
+func (a *authServer) allowClient(
+	ctx context.Context, user, client string,
+) error {
 	return dsql.AllowClient(ctx, a.pool, user, client)
 }
 
-func (a *authServer) clientAllowed(ctx context.Context, user, client string) (bool, error) {
+func (a *authServer) clientAllowed(
+	ctx context.Context, user, client string,
+) (bool, error) {
 	return dsql.IsClientAllowed(ctx, a.pool, user, client)
 }
 
@@ -856,7 +879,9 @@ func (a *authServer) failGrant(
 	a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", desc)
 }
 
-func (a *authServer) issue(w http.ResponseWriter, user, grant string, rotation int) {
+func (a *authServer) issue(
+	w http.ResponseWriter, user, grant string, rotation int,
+) {
 	access := a.sign(&claims{
 		Typ:   "access",
 		Iss:   a.cfg.baseURL,
@@ -919,7 +944,9 @@ func page(w http.ResponseWriter, status int, msg string) {
 		`<p>%s</p></body></html>`, template.HTMLEscapeString(msg))
 }
 
-func (a *authServer) failPage(w http.ResponseWriter, r *http.Request, status int, msg string, cause error) {
+func (a *authServer) failPage(
+	w http.ResponseWriter, r *http.Request, status int, msg string, cause error,
+) {
 	if cause == nil {
 		cause = errors.New(msg)
 	}
@@ -927,17 +954,23 @@ func (a *authServer) failPage(w http.ResponseWriter, r *http.Request, status int
 	page(w, status, msg)
 }
 
-func (a *authServer) failDB(w http.ResponseWriter, r *http.Request, cause error) {
+func (a *authServer) failDB(
+	w http.ResponseWriter, r *http.Request, cause error,
+) {
 	a.fail(r.Context(), cause)
 	writeJSON(w, http.StatusServiceUnavailable,
 		map[string]string{"error": "server_error", "error_description": unavailable})
 }
 
-func (a *authServer) failDBPage(w http.ResponseWriter, r *http.Request, cause error) {
+func (a *authServer) failDBPage(
+	w http.ResponseWriter, r *http.Request, cause error,
+) {
 	a.failPage(w, r, http.StatusServiceUnavailable, unavailable, cause)
 }
 
-func (a *authServer) failOAuth(w http.ResponseWriter, r *http.Request, status int, code, desc string) {
+func (a *authServer) failOAuth(
+	w http.ResponseWriter, r *http.Request, status int, code, desc string,
+) {
 	a.fail(r.Context(), errors.New(code+": "+desc))
 	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
@@ -946,7 +979,9 @@ func (a *authServer) fail(ctx context.Context, cause error) {
 	a.log.ErrorContext(ctx, "error", "err", cause.Error())
 }
 
-func (a *authServer) failRedirect(w http.ResponseWriter, r *http.Request, redirect, state, code, desc string) {
+func (a *authServer) failRedirect(
+	w http.ResponseWriter, r *http.Request, redirect, state, code, desc string,
+) {
 	a.fail(r.Context(), errors.New(code+": "+desc))
 	to, err := url.Parse(redirect)
 	if err != nil {

@@ -218,8 +218,7 @@ func RedeemAuthorizationCode(
 }
 
 func redeemAuthorizationCode(
-	ctx context.Context, tx pgx.Tx,
-	hash, clientId, redirect, verifier string,
+	ctx context.Context, tx pgx.Tx, hash, clientId, redirect, verifier string,
 ) (Grant, error) {
 	var code AuthorizationCode
 	var id string
@@ -275,7 +274,9 @@ func redeemAuthorizationCode(
 	return grant, nil
 }
 
-func revokeGrant(ctx context.Context, pool *pgxpool.Pool, grantId string) error {
+func revokeGrant(
+	ctx context.Context, pool *pgxpool.Pool, grantId string,
+) error {
 	return execWithRetry(
 		ctx, pool, "DELETE FROM refresh_grants WHERE id = $1", grantId)
 }
@@ -694,8 +695,8 @@ func checkConceptMoves(concepts []Concept, into []NewTopic) error {
 }
 
 func moveConcepts(
-	ctx context.Context, tx pgx.Tx, userId, sourceId string,
-	into []NewTopic, concepts []Concept,
+	ctx context.Context, tx pgx.Tx, userId, sourceId string, into []NewTopic,
+	concepts []Concept,
 ) (bool, error) {
 	ids := map[string]string{}
 	for _, c := range concepts {
@@ -879,9 +880,7 @@ func getLastAttemptId(
 	return id, err
 }
 
-func insertAttempt(
-	ctx context.Context, tx pgx.Tx, a Attempt,
-) (Attempt, error) {
+func insertAttempt(ctx context.Context, tx pgx.Tx, a Attempt) (Attempt, error) {
 	a.Id = uuid.NewString()
 	_, err := tx.Exec(ctx, `
 		INSERT INTO attempts

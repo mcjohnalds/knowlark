@@ -107,8 +107,7 @@ func checkStatus(attempts []dsql.Attempt, now time.Time) string {
 }
 
 func countDueAndMastered(
-	concepts []dsql.Concept, attempts map[string][]dsql.Attempt,
-	now time.Time,
+	concepts []dsql.Concept, attempts map[string][]dsql.Attempt, now time.Time,
 ) (due, mastered int) {
 	for _, c := range concepts {
 		switch checkStatus(attempts[c.Id], now) {
