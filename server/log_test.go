@@ -122,7 +122,7 @@ func TestToolCallLogs(t *testing.T) {
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_upsert",
-		Arguments: map[string]any{"id": "t", "content": "c"},
+		Arguments: map[string]any{"slug": "t", "content": "c"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestToolErrorLogs(t *testing.T) {
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_get",
-		Arguments: map[string]any{"id": "missing"},
+		Arguments: map[string]any{"slug": "missing"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestSchemaRejectionLogs(t *testing.T) {
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "cram_attempt_record",
-		Arguments: map[string]any{"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		Arguments: map[string]any{"topic_slug": "t", "concept_slug": "c", "concept_content": "x",
 			"question": "q", "answer": "a", "score": 101},
 	}); err != nil {
 		t.Fatal(err)

@@ -377,7 +377,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	_, access, _ := s.signIn()
 	res, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_upsert",
-		Arguments: map[string]any{"id": "mine", "content": "c"},
+		Arguments: map[string]any{"slug": "mine", "content": "c"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := res.Content[0].(*mcp.TextContent).Text; got != `{"topics":[]}` {
+	if got := res.Content[0].(*mcp.TextContent).Text; got != `{"topic_slugs":[]}` {
 		t.Errorf("second user sees %s", got)
 	}
 }

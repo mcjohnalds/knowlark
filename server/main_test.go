@@ -96,17 +96,17 @@ func TestQuizSession(t *testing.T) {
 	cs := connect(t)
 
 	call(t, cs, "cram_topic_upsert", map[string]any{
-		"id":      "interchange-fees",
+		"slug":    "interchange-fees",
 		"content": "# Interchange fees\n\nIssuers charge...",
 	})
 
-	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":["interchange-fees"]}` {
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topic_slugs":["interchange-fees"]}` {
 		t.Errorf("topic list = %s", got)
 	}
 
-	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "interchange-fees"}))
+	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"slug": "interchange-fees"}))
 	want := []string{
-		`{"topic":{"id":"interchange-fees","content":"# Interchange fees\n\nIssuers charge..."}}`,
+		`{"topic":{"slug":"interchange-fees","content":"# Interchange fees\n\nIssuers charge..."}}`,
 		"Page 1 of 1.",
 	}
 	if !slices.Equal(got, want) {
@@ -114,8 +114,8 @@ func TestQuizSession(t *testing.T) {
 	}
 
 	got = texts(t, call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id":        "interchange-fees",
-		"concept_id":      "cross-border-surcharge",
+		"topic_slug":      "interchange-fees",
+		"concept_slug":    "cross-border-surcharge",
 		"concept_content": "Cross border adds a surcharge",
 		"question":        "Why does a cross border sale cost the merchant more?",
 		"answer":          "Because of currency conversion I think",
@@ -129,11 +129,11 @@ func TestQuizSession(t *testing.T) {
 	}
 
 	got = texts(t, call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id":   "interchange-fees",
-		"concept_id": "cross-border-surcharge",
-		"question":   "Which party sets the cross border surcharge?",
-		"answer":     "The card network",
-		"score":      90,
+		"topic_slug":   "interchange-fees",
+		"concept_slug": "cross-border-surcharge",
+		"question":     "Which party sets the cross border surcharge?",
+		"answer":       "The card network",
+		"score":        90,
 	}))
 	if got[0] != "Recorded. Concept `cross-border-surcharge` is now mastered. Congratulate the user." {
 		t.Errorf("record attempt = %q", got[0])
@@ -142,7 +142,7 @@ func TestQuizSession(t *testing.T) {
 		t.Errorf("want no due concepts message, got %q", got[1])
 	}
 
-	got = texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "interchange-fees"}))
+	got = texts(t, call(t, cs, "cram_topic_get", map[string]any{"slug": "interchange-fees"}))
 	if !strings.Contains(got[1], `"status":"mastered"`) {
 		t.Errorf("want mastered concept, got %q", got[1])
 	}
@@ -156,22 +156,22 @@ func TestRecordAttemptErrors(t *testing.T) {
 	cs := connect(t)
 
 	res := call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id": "nope", "concept_id": "c", "question": "q", "answer": "a", "score": 50,
+		"topic_slug": "nope", "concept_slug": "c", "question": "q", "answer": "a", "score": 50,
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown topic") {
 		t.Errorf("want unknown topic error, got %q", texts(t, res))
 	}
 
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "t", "content": "c"})
 	res = call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id": "t", "concept_id": "new", "question": "q", "answer": "a", "score": 50,
+		"topic_slug": "t", "concept_slug": "new", "question": "q", "answer": "a", "score": 50,
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "`concept_content` is required") {
 		t.Errorf("want missing content error, got %q", texts(t, res))
 	}
 
 	res = call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"topic_slug": "t", "concept_slug": "c", "concept_content": "x",
 		"question": "q", "answer": "a", "score": 101,
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "greater than 100") {
@@ -182,26 +182,26 @@ func TestRecordAttemptErrors(t *testing.T) {
 func TestAttemptRescore(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "t", "content": "c"})
 
 	res := call(t, cs, "cram_attempt_rescore", map[string]any{
-		"topic_id": "t", "concept_id": "c", "score": 70,
+		"topic_slug": "t", "concept_slug": "c", "score": 70,
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "no attempt") {
 		t.Errorf("want no attempt error, got %q", texts(t, res))
 	}
 
 	call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"topic_slug": "t", "concept_slug": "c", "concept_content": "x",
 		"question": "q", "answer": "a", "score": 90,
 	})
 	if got := texts(t, call(t, cs, "cram_attempt_rescore", map[string]any{
-		"topic_id": "t", "concept_id": "c", "score": 30,
+		"topic_slug": "t", "concept_slug": "c", "score": 30,
 	}))[0]; got != "Updated." {
 		t.Errorf("update = %q", got)
 	}
 
-	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "t"}))
+	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"slug": "t"}))
 	if !strings.Contains(got[1], `"status":"scheduled"`) || !strings.Contains(got[1], `"score":30`) {
 		t.Errorf("want rescored concept, got %q", got[1])
 	}
@@ -210,19 +210,19 @@ func TestAttemptRescore(t *testing.T) {
 func TestTopicSplit(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "src", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "src", "content": "c"})
 	for _, id := range []string{"a", "b"} {
 		call(t, cs, "cram_attempt_record", map[string]any{
-			"topic_id": "src", "concept_id": id, "concept_content": id,
+			"topic_slug": "src", "concept_slug": id, "concept_content": id,
 			"question": "q", "answer": "a", "score": 50,
 		})
 	}
 
 	res := call(t, cs, "cram_topic_split", map[string]any{
-		"source": "src",
+		"source_slug": "src",
 		"new_topics": []any{
-			map[string]any{"topic": "one", "content": "1", "concept_ids": []any{"a"}},
-			map[string]any{"topic": "two", "content": "2", "concept_ids": []any{}},
+			map[string]any{"slug": "one", "content": "1", "concept_slugs": []any{"a"}},
+			map[string]any{"slug": "two", "content": "2", "concept_slugs": []any{}},
 		},
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "not assigned") {
@@ -230,19 +230,19 @@ func TestTopicSplit(t *testing.T) {
 	}
 
 	got := texts(t, call(t, cs, "cram_topic_split", map[string]any{
-		"source": "src",
+		"source_slug": "src",
 		"new_topics": []any{
-			map[string]any{"topic": "one", "content": "1", "concept_ids": []any{"a"}},
-			map[string]any{"topic": "two", "content": "2", "concept_ids": []any{"b"}},
+			map[string]any{"slug": "one", "content": "1", "concept_slugs": []any{"a"}},
+			map[string]any{"slug": "two", "content": "2", "concept_slugs": []any{"b"}},
 		},
 	}))[0]
 	if got != "Split topic `src` into `one`, `two`." {
 		t.Errorf("split = %q", got)
 	}
-	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":["one","two"]}` {
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topic_slugs":["one","two"]}` {
 		t.Errorf("topic list = %s", got)
 	}
-	if got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "two"}))[1]; !strings.Contains(got, `"id":"b"`) {
+	if got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"slug": "two"}))[1]; !strings.Contains(got, `"slug":"b"`) {
 		t.Errorf("want concept b in topic two, got %q", got)
 	}
 }
@@ -250,20 +250,20 @@ func TestTopicSplit(t *testing.T) {
 func TestTopicDelete(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "t", "content": "c"})
 	call(t, cs, "cram_attempt_record", map[string]any{
-		"topic_id": "t", "concept_id": "c", "concept_content": "x",
+		"topic_slug": "t", "concept_slug": "c", "concept_content": "x",
 		"question": "q", "answer": "a", "score": 90,
 	})
 
-	if got := texts(t, call(t, cs, "cram_topic_delete", map[string]any{"id": "t"}))[0]; got != "Deleted t." {
+	if got := texts(t, call(t, cs, "cram_topic_delete", map[string]any{"slug": "t"}))[0]; got != "Deleted t." {
 		t.Errorf("delete = %q", got)
 	}
-	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topics":[]}` {
+	if got := texts(t, call(t, cs, "cram_topic_list", nil))[0]; got != `{"topic_slugs":[]}` {
 		t.Errorf("topic list = %s", got)
 	}
 
-	res := call(t, cs, "cram_topic_delete", map[string]any{"id": "t"})
+	res := call(t, cs, "cram_topic_delete", map[string]any{"slug": "t"})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown topic") {
 		t.Errorf("want unknown topic error, got %q", texts(t, res))
 	}
@@ -273,7 +273,7 @@ func TestUpsertTooLarge(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
 	res := call(t, cs, "cram_topic_upsert", map[string]any{
-		"id":      "big",
+		"slug":    "big",
 		"content": strings.Repeat("x", maxChars+1),
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "Call `cram_topic_split`") {
@@ -286,10 +286,10 @@ var footerCursor = regexp.MustCompile("cursor `([^`]+)`")
 func TestArgumentsTooLarge(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "t", "content": "c"})
 
 	res := call(t, cs, "cram_topic_get", map[string]any{
-		"id": "t", "cursor": strings.Repeat("x", maxChars),
+		"slug": "t", "cursor": strings.Repeat("x", maxChars),
 	})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "Tool call too large") {
 		t.Errorf("want a size error, got %q", texts(t, res))
@@ -300,10 +300,10 @@ func TestLargeResultIsTruncated(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
 	call(t, cs, "cram_topic_upsert", map[string]any{
-		"id": "t", "content": strings.Repeat("x", maxChars),
+		"slug": "t", "content": strings.Repeat("x", maxChars),
 	})
 
-	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"id": "t"}))[0]
+	got := texts(t, call(t, cs, "cram_topic_get", map[string]any{"slug": "t"}))[0]
 	if len(got) > maxChars {
 		t.Errorf("result is %d characters, want at most %d", len(got), maxChars)
 	}
@@ -315,11 +315,11 @@ func TestLargeResultIsTruncated(t *testing.T) {
 func TestGetTopicPagination(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	call(t, cs, "cram_topic_upsert", map[string]any{"id": "t", "content": "c"})
+	call(t, cs, "cram_topic_upsert", map[string]any{"slug": "t", "content": "c"})
 	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
 	for _, id := range ids {
 		call(t, cs, "cram_attempt_record", map[string]any{
-			"topic_id": "t", "concept_id": id, "concept_content": strings.Repeat("x", 5000),
+			"topic_slug": "t", "concept_slug": id, "concept_content": strings.Repeat("x", 5000),
 			"question": "q", "answer": "a", "score": 50,
 		})
 	}
@@ -332,7 +332,7 @@ func TestGetTopicPagination(t *testing.T) {
 		if pages > len(ids) {
 			t.Fatal("pagination never ran out of pages")
 		}
-		args := map[string]any{"id": "t"}
+		args := map[string]any{"slug": "t"}
 		if cursor != "" {
 			args["cursor"] = cursor
 		}
@@ -364,7 +364,7 @@ func TestGetTopicPagination(t *testing.T) {
 		}
 	}
 
-	res := call(t, cs, "cram_topic_get", map[string]any{"id": "t", "cursor": "nope"})
+	res := call(t, cs, "cram_topic_get", map[string]any{"slug": "t", "cursor": "nope"})
 	if !res.IsError || !strings.Contains(texts(t, res)[0], "Unknown cursor") {
 		t.Errorf("want unknown cursor error, got %q", texts(t, res))
 	}
@@ -382,10 +382,10 @@ func TestQuizPrompt(t *testing.T) {
 	}
 }
 
-func upsert(t *testing.T, s *testUser, id, content string) {
+func upsert(t *testing.T, s *testUser, slug, content string) {
 	t.Helper()
 	if _, _, err := topicUpsert(context.Background(), s.req,
-		topicUpsertIn{Id: id, Content: content}); err != nil {
+		topicUpsertIn{Slug: slug, Content: content}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -442,7 +442,7 @@ func TestRecordAttemptRetry(t *testing.T) {
 	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
-		TopicId: "t", ConceptId: "c", ConceptContent: "x",
+		TopicSlug: "t", ConceptSlug: "c", ConceptContent: "x",
 		Question: "q", Answer: "a", Score: 90,
 	}
 
@@ -480,7 +480,7 @@ func TestOldAttemptsFallOff(t *testing.T) {
 
 	for i := range dsql.MaxAttempts + 1 {
 		record(t, s, recordAttemptIn{
-			TopicId: "t", ConceptId: "c", ConceptContent: "x",
+			TopicSlug: "t", ConceptSlug: "c", ConceptContent: "x",
 			Question: fmt.Sprintf("q%d", i), Answer: "a", Score: 90,
 		})
 	}
@@ -523,7 +523,7 @@ func TestConceptLimit(t *testing.T) {
 		dsql.MaxConcepts)
 
 	got := record(t, s, recordAttemptIn{
-		TopicId: "t", ConceptId: "over", ConceptContent: "x",
+		TopicSlug: "t", ConceptSlug: "over", ConceptContent: "x",
 		Question: "q", Answer: "a", Score: 90,
 	})
 	if !strings.Contains(got[0], "already holds 100 concepts") {
@@ -531,7 +531,7 @@ func TestConceptLimit(t *testing.T) {
 	}
 
 	got = record(t, s, recordAttemptIn{
-		TopicId: "t", ConceptId: "c001", Question: "q", Answer: "a", Score: 90,
+		TopicSlug: "t", ConceptSlug: "c001", Question: "q", Answer: "a", Score: 90,
 	})
 	if !strings.HasPrefix(got[0], "Recorded.") {
 		t.Errorf("record on a known concept = %q", got[0])
@@ -543,13 +543,13 @@ func TestRetryWindow(t *testing.T) {
 	s := newTestUser(t)
 	upsert(t, s, "t", "c")
 	in := recordAttemptIn{
-		TopicId: "t", ConceptId: "c", ConceptContent: "x",
+		TopicSlug: "t", ConceptSlug: "c", ConceptContent: "x",
 		Question: "q", Answer: "a", Score: 90,
 	}
 
 	record(t, s, in)
 	record(t, s, recordAttemptIn{
-		TopicId: "t", ConceptId: "c",
+		TopicSlug: "t", ConceptSlug: "c",
 		Question: "q2", Answer: "a2", Score: 50,
 	})
 

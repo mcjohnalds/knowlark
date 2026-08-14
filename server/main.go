@@ -68,7 +68,7 @@ Key concepts:
 - Question: A quiz question you ask based on a concept.
 - Attempt: The user's attempt at answering a quiz question.
 - Content: Body text, markdown.
-- Id: Resource identifier. Use a slug like ~payments-deposits~ or
+- Slug: Resource identifier. Use a slug like ~payments-deposits~ or
   ~cavv-shifts-liability~.
 
 # Questions
@@ -158,7 +158,7 @@ func help(
 }
 
 type topicGetIn struct {
-	Id     string `json:"id"`
+	Slug   string `json:"slug"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"Cursor to get next page."`
 }
 
@@ -166,19 +166,19 @@ func topicGet(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	contents, err := dsql.GetTopicContents(
-		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+		ctx, db, req.Extra.TokenInfo.UserID, in.Slug)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+		return errorResult("Unknown topic `%s`.", in.Slug), nil, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
 	}
 
-	blocks, ids := buildBlocks(contents, time.Now())
+	blocks, slugs := buildBlocks(contents, time.Now())
 	pages := packPages(blocks)
 	page := 0
 	if in.Cursor != "" {
-		p, ok := pageAfter(pages, ids, in.Cursor)
+		p, ok := pageAfter(pages, slugs, in.Cursor)
 		if !ok {
 			return errorResult("Unknown cursor `%s`.", in.Cursor), nil, nil
 		}
@@ -188,7 +188,7 @@ func topicGet(
 	texts := pages[page]
 	footer := fmt.Sprintf("Page %d of %d.", page+1, len(pages))
 	if page+1 < len(pages) {
-		last := findLastId(pages, ids, page)
+		last := findLastSlug(pages, slugs, page)
 		footer += fmt.Sprintf(
 			" Call `cram_topic_get` with cursor `%s` for next page.", last)
 	}
@@ -196,7 +196,7 @@ func topicGet(
 }
 
 type topicOut struct {
-	Id      string `json:"id"`
+	Slug    string `json:"slug"`
 	Content string `json:"content"`
 }
 
@@ -207,7 +207,7 @@ type attemptOut struct {
 }
 
 type conceptOut struct {
-	Id       string       `json:"id"`
+	Slug     string       `json:"slug"`
 	Content  string       `json:"content"`
 	Status   string       `json:"status"`
 	Attempts []attemptOut `json:"attempts"`
@@ -215,12 +215,12 @@ type conceptOut struct {
 
 func buildBlocks(
 	contents dsql.TopicContents, now time.Time,
-) (blocks, ids []string) {
+) (blocks, slugs []string) {
 	topic := contents.Topic
 	blocks = append(blocks, marshal(struct {
 		Topic topicOut `json:"topic"`
 	}{topicOut{topic.Slug, topic.Content}}))
-	ids = append(ids, "")
+	slugs = append(slugs, "")
 
 	for _, c := range contents.Concepts {
 		attempts := contents.Attempts[c.Id]
@@ -231,9 +231,9 @@ func buildBlocks(
 		blocks = append(blocks, marshal(struct {
 			Concept conceptOut `json:"concept"`
 		}{conceptOut{c.Slug, c.Content, checkStatus(attempts, now), out}}))
-		ids = append(ids, c.Slug)
+		slugs = append(slugs, c.Slug)
 	}
-	return blocks, ids
+	return blocks, slugs
 }
 
 func packPages(blocks []string) [][]string {
@@ -252,17 +252,17 @@ func packPages(blocks []string) [][]string {
 	return append(pages, page)
 }
 
-func findLastId(pages [][]string, ids []string, page int) string {
+func findLastSlug(pages [][]string, slugs []string, page int) string {
 	n := 0
 	for i := 0; i <= page; i++ {
 		n += len(pages[i])
 	}
-	return ids[n-1]
+	return slugs[n-1]
 }
 
-func pageAfter(pages [][]string, ids []string, cursor string) (int, bool) {
+func pageAfter(pages [][]string, slugs []string, cursor string) (int, bool) {
 	for page := 0; page+1 < len(pages); page++ {
-		if findLastId(pages, ids, page) == cursor {
+		if findLastSlug(pages, slugs, page) == cursor {
 			return page + 1, true
 		}
 	}
@@ -270,8 +270,8 @@ func pageAfter(pages [][]string, ids []string, cursor string) (int, bool) {
 }
 
 type recordAttemptIn struct {
-	TopicId        string `json:"topic_id"`
-	ConceptId      string `json:"concept_id"`
+	TopicSlug      string `json:"topic_slug"`
+	ConceptSlug    string `json:"concept_slug"`
 	ConceptContent string `json:"concept_content,omitempty" jsonschema:"One line naming the idea the user has to master. Required when the concept is new."`
 	Question       string `json:"question" jsonschema:"What you asked."`
 	Answer         string `json:"answer" jsonschema:"What the user said."`
@@ -281,16 +281,16 @@ type recordAttemptIn struct {
 func recordAttempt(
 	ctx context.Context, req *mcp.CallToolRequest, in recordAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
-	if in.ConceptId == "" {
-		return errorResult("`concept_id` must not be empty."), nil, nil
+	if in.ConceptSlug == "" {
+		return errorResult("`concept_slug` must not be empty."), nil, nil
 	}
 
 	now := time.Now()
 	recorded, err := dsql.RecordAttempt(ctx, db,
 		dsql.NewAttempt{
 			UserId:         req.Extra.TokenInfo.UserID,
-			TopicSlug:      in.TopicId,
-			ConceptSlug:    in.ConceptId,
+			TopicSlug:      in.TopicSlug,
+			ConceptSlug:    in.ConceptSlug,
 			ConceptContent: in.ConceptContent,
 			Question:       in.Question,
 			Answer:         in.Answer,
@@ -301,15 +301,15 @@ func recordAttempt(
 	case errors.Is(err, dsql.ErrTopicNotFound):
 		return errorResult(
 			"Unknown topic `%s`. Call `cram_topic_upsert` first.",
-			in.TopicId), nil, nil
+			in.TopicSlug), nil, nil
 	case errors.Is(err, dsql.ErrConceptContentEmpty):
 		return errorResult(
 			"Concept `%s` is new, so `concept_content` is required.",
-			in.ConceptId), nil, nil
+			in.ConceptSlug), nil, nil
 	case errors.Is(err, dsql.ErrTooManyConcepts):
 		return errorResult("Topic `%s` already holds %d concepts. Call "+
 			"`cram_topic_split` to split it into smaller topics.",
-			in.TopicId, dsql.MaxConcepts), nil, nil
+			in.TopicSlug, dsql.MaxConcepts), nil, nil
 	default:
 		return nil, nil, fmt.Errorf("cannot record the attempt: %w", err)
 	}
@@ -320,10 +320,10 @@ func recordAttempt(
 	if checkStatus(attempts[recorded.ConceptId], now) == "mastered" {
 		texts = append(texts, fmt.Sprintf(
 			"Recorded. Concept `%s` is now mastered. Congratulate the user.",
-			in.ConceptId))
+			in.ConceptSlug))
 	} else {
 		texts = append(texts, fmt.Sprintf(
-			"Recorded. Concept `%s` is now scheduled.", in.ConceptId))
+			"Recorded. Concept `%s` is now scheduled.", in.ConceptSlug))
 	}
 	switch due, mastered := countDueAndMastered(concepts, attempts, now); {
 	case due > 0:
@@ -332,34 +332,34 @@ func recordAttempt(
 			"remaining and the user has mastered every concept. Can you "+
 			"imagine any new concepts for the topic that the user should "+
 			"learn? If not, congratulate the user and call "+
-			"`cram_topic_delete`.", in.TopicId))
+			"`cram_topic_delete`.", in.TopicSlug))
 	default:
 		texts = append(texts, fmt.Sprintf("Topic `%s` has no due concepts "+
 			"right now. Invent a new concept from the topic's content, or "+
-			"move to another topic.", in.TopicId))
+			"move to another topic.", in.TopicSlug))
 	}
 	texts = append(texts, disputeText)
 	return textResult(texts...), nil, nil
 }
 
 type rescoreAttemptIn struct {
-	TopicId   string `json:"topic_id"`
-	ConceptId string `json:"concept_id"`
-	Score     int    `json:"score"`
+	TopicSlug   string `json:"topic_slug"`
+	ConceptSlug string `json:"concept_slug"`
+	Score       int    `json:"score"`
 }
 
 func rescoreAttempt(
 	ctx context.Context, req *mcp.CallToolRequest, in rescoreAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.RescoreLastAttempt(
-		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId, in.ConceptId, in.Score)
+	err := dsql.RescoreLastAttempt(ctx, db, req.Extra.TokenInfo.UserID,
+		in.TopicSlug, in.ConceptSlug, in.Score)
 	switch {
 	case err == nil:
 	case errors.Is(err, dsql.ErrTopicNotFound):
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("Unknown topic `%s`.", in.TopicSlug), nil, nil
 	case errors.Is(err, dsql.ErrAttemptNotFound):
 		return errorResult(
-			"Concept `%s` has no attempt to update.", in.ConceptId), nil, nil
+			"Concept `%s` has no attempt to update.", in.ConceptSlug), nil, nil
 	default:
 		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
 	}
@@ -371,51 +371,52 @@ type topicListIn struct{}
 func topicList(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
-	ids, err := dsql.ListTopicSlugs(ctx, db, req.Extra.TokenInfo.UserID)
+	slugs, err := dsql.ListTopicSlugs(ctx, db, req.Extra.TokenInfo.UserID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot list the topics: %w", err)
 	}
-	if ids == nil {
-		ids = []string{}
+	if slugs == nil {
+		slugs = []string{}
 	}
 	return textResult(marshal(struct {
-		Topics []string `json:"topics"`
-	}{ids})), nil, nil
+		TopicSlugs []string `json:"topic_slugs"`
+	}{slugs})), nil, nil
 }
 
 type topicUpsertIn struct {
-	Id      string `json:"id"`
+	Slug    string `json:"slug"`
 	Content string `json:"content"`
 }
 
 func topicUpsert(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpsertIn,
 ) (*mcp.CallToolResult, any, error) {
-	if in.Id == "" {
-		return errorResult("`id` must not be empty."), nil, nil
+	if in.Slug == "" {
+		return errorResult("`slug` must not be empty."), nil, nil
 	}
 	if len(in.Content) > maxChars {
 		return errorResult("Content too large. Call `cram_topic_split` to "+
 			"split `%s` into smaller topics then upsert again.",
-			in.Id), nil, nil
+			in.Slug), nil, nil
 	}
 
-	err := dsql.UpsertTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id, in.Content)
+	err := dsql.UpsertTopic(
+		ctx, db, req.Extra.TokenInfo.UserID, in.Slug, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot save the topic: %w", err)
 	}
-	return textResult(fmt.Sprintf("Saved %s.", in.Id)), nil, nil
+	return textResult(fmt.Sprintf("Saved %s.", in.Slug)), nil, nil
 }
 
 type newTopic struct {
-	Topic      string   `json:"topic"`
-	Content    string   `json:"content"`
-	ConceptIds []string `json:"concept_ids" jsonschema:"Concepts moving to this topic."`
+	Slug         string   `json:"slug"`
+	Content      string   `json:"content"`
+	ConceptSlugs []string `json:"concept_slugs" jsonschema:"Concepts moving to this topic."`
 }
 
 type topicSplitIn struct {
-	Source    string     `json:"source"`
-	NewTopics []newTopic `json:"new_topics"`
+	SourceSlug string     `json:"source_slug"`
+	NewTopics  []newTopic `json:"new_topics"`
 }
 
 func topicSplit(
@@ -428,19 +429,19 @@ func topicSplit(
 	seenConcept := map[string]bool{}
 	var into []dsql.NewTopic
 	for _, nt := range in.NewTopics {
-		if nt.Topic == "" {
-			return errorResult("`topic` must not be empty."), nil, nil
+		if nt.Slug == "" {
+			return errorResult("`slug` must not be empty."), nil, nil
 		}
-		if seenTopic[nt.Topic] {
-			return errorResult("Topic `%s` listed twice.", nt.Topic), nil, nil
+		if seenTopic[nt.Slug] {
+			return errorResult("Topic `%s` listed twice.", nt.Slug), nil, nil
 		}
-		seenTopic[nt.Topic] = true
+		seenTopic[nt.Slug] = true
 		if len(nt.Content) > maxChars {
 			return errorResult(
 				"Content of `%s` too large. Split `%s` into more topics.",
-				nt.Topic, in.Source), nil, nil
+				nt.Slug, in.SourceSlug), nil, nil
 		}
-		for _, slug := range nt.ConceptIds {
+		for _, slug := range nt.ConceptSlugs {
 			if seenConcept[slug] {
 				return errorResult(
 					"Concept `%s` assigned to more than one topic.",
@@ -449,47 +450,48 @@ func topicSplit(
 			seenConcept[slug] = true
 		}
 		into = append(into, dsql.NewTopic{
-			Slug:         nt.Topic,
+			Slug:         nt.Slug,
 			Content:      nt.Content,
-			ConceptSlugs: nt.ConceptIds,
+			ConceptSlugs: nt.ConceptSlugs,
 		})
 	}
 
-	err := dsql.SplitTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Source, into)
+	err := dsql.SplitTopic(
+		ctx, db, req.Extra.TokenInfo.UserID, in.SourceSlug, into)
 	switch {
 	case err == nil:
 	case errors.Is(err, dsql.ErrTopicNotFound):
-		return errorResult("Unknown topic `%s`.", in.Source), nil, nil
+		return errorResult("Unknown topic `%s`.", in.SourceSlug), nil, nil
 	case errors.Is(err, dsql.ErrInvalidSplit):
 		return errorResult(
-			"Cannot split topic `%s`: %s.", in.Source, err), nil, nil
+			"Cannot split topic `%s`: %s.", in.SourceSlug, err), nil, nil
 	default:
 		return nil, nil, fmt.Errorf("cannot split the topic: %w", err)
 	}
 
 	var names []string
 	for _, nt := range in.NewTopics {
-		names = append(names, "`"+nt.Topic+"`")
+		names = append(names, "`"+nt.Slug+"`")
 	}
 	return textResult(fmt.Sprintf("Split topic `%s` into %s.",
-		in.Source, strings.Join(names, ", "))), nil, nil
+		in.SourceSlug, strings.Join(names, ", "))), nil, nil
 }
 
 type topicDeleteIn struct {
-	Id string `json:"id"`
+	Slug string `json:"slug"`
 }
 
 func topicDelete(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Id)
+	err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.Slug)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
+		return errorResult("Unknown topic `%s`.", in.Slug), nil, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot delete the topic: %w", err)
 	}
-	return textResult(fmt.Sprintf("Deleted %s.", in.Id)), nil, nil
+	return textResult(fmt.Sprintf("Deleted %s.", in.Slug)), nil, nil
 }
 
 func newServer(log *slog.Logger) *mcp.Server {
@@ -521,7 +523,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_list",
-		Description: "List every topic id.",
+		Description: "List every topic slug.",
 	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -550,7 +552,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "cram_attempt_record",
 		Description: "Record the user's attempt at answering a quiz question. Creates the concept if " +
-			"`concept_id` is new.",
+			"`concept_slug` is new.",
 		InputSchema: scoreSchema[recordAttemptIn](),
 	}, recordAttempt)
 

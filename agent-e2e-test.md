@@ -111,12 +111,12 @@ i() {
 }
 i --method tools/list
 i --method tools/call --tool-name cram_topic_upsert \
-  --tool-args-json '{"id":"test","content":"Paris is the capital of France."}'
+  --tool-args-json '{"slug":"test","content":"Paris is the capital of France."}'
 i --method tools/call --tool-name cram_topic_list
 i --method tools/call --tool-name cram_attempt_record --tool-args-json \
-  '{"topic_id":"test","concept_id":"capital-of-france","concept_content":"Paris is the capital of France.","question":"What is the capital of France?","answer":"Paris","score":100}'
-i --method tools/call --tool-name cram_topic_get --tool-args-json '{"id":"test"}'
-i --method tools/call --tool-name cram_topic_delete --tool-args-json '{"id":"test"}'
+  '{"topic_slug":"test","concept_slug":"capital-of-france","concept_content":"Paris is the capital of France.","question":"What is the capital of France?","answer":"Paris","score":100}'
+i --method tools/call --tool-name cram_topic_get --tool-args-json '{"slug":"test"}'
+i --method tools/call --tool-name cram_topic_delete --tool-args-json '{"slug":"test"}'
 ```
 
 Expect 9 tools. Expect the concept to reach status `mastered` at a score of 100.
