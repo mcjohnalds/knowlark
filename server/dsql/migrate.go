@@ -9,10 +9,75 @@ import (
 
 	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const migrateTimeout = 5 * time.Minute
+const (
+	migrateTimeout = 5 * time.Minute
+	ddlAttempts    = 5
+)
+
+// ExecDDL runs every statement in one round trip. This is faster than
+// executing DDL statements over multiple trips.
+func ExecDDL(ctx context.Context, pool *pgxpool.Pool, stmts []string) error {
+	var err error
+	for range ddlAttempts {
+		if err = execDDL(ctx, pool, stmts); err == nil {
+			return nil
+		}
+		if !occretry.IsOCCError(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func execDDL(ctx context.Context, pool *pgxpool.Pool, stmts []string) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	p := conn.Conn().PgConn().StartPipeline(ctx)
+	for _, sql := range stmts {
+		p.SendQueryParams(sql, nil, nil, nil, nil)
+		p.SendPipelineSync()
+	}
+	if err := p.Flush(); err != nil {
+		p.Close()
+		return err
+	}
+
+	var failure error
+	for {
+		result, err := p.GetResults()
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) {
+				p.Close()
+				return err
+			}
+			if failure == nil {
+				failure = err
+			}
+			continue
+		}
+		if result == nil {
+			break
+		}
+		if reader, ok := result.(*pgconn.ResultReader); ok {
+			if _, err := reader.Close(); err != nil && failure == nil {
+				failure = err
+			}
+		}
+	}
+	if err := p.Close(); err != nil {
+		return err
+	}
+	return failure
+}
 
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
@@ -58,7 +123,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 func runMigration1(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	err := execWithRetry(ctx, pool, `
+	return ExecDDL(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS authorization_codes (
 			code_hash      text        NOT NULL,
 			grant_id       uuid        NOT NULL,
@@ -70,11 +135,7 @@ func runMigration1(
 			expires_at     timestamptz NOT NULL,
 			PRIMARY KEY (code_hash)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS refresh_grants (
 			id        uuid    NOT NULL,
 			user_id   uuid    NOT NULL,
@@ -82,23 +143,19 @@ func runMigration1(
 			rotation  integer NOT NULL,
 			PRIMARY KEY (id)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	return execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS authorized_clients (
 			user_id   uuid NOT NULL,
 			client_id text NOT NULL,
 			PRIMARY KEY (user_id, client_id)
 		)
-	`)
+	`})
 }
 
 func runMigration2(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	err := execWithRetry(ctx, pool, `
+	err := ExecDDL(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS topics (
 			id      uuid NOT NULL,
 			user_id text NOT NULL,
@@ -107,11 +164,7 @@ func runMigration2(
 			PRIMARY KEY (id),
 			UNIQUE (user_id, slug)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS concepts (
 			id       uuid NOT NULL,
 			topic_id uuid NOT NULL,
@@ -120,11 +173,7 @@ func runMigration2(
 			PRIMARY KEY (id),
 			UNIQUE (topic_id, slug)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS attempts (
 			id         uuid        NOT NULL,
 			concept_id uuid        NOT NULL,
@@ -134,7 +183,7 @@ func runMigration2(
 			score      integer     NOT NULL,
 			PRIMARY KEY (id)
 		)
-	`)
+	`})
 	if err != nil {
 		return err
 	}
@@ -145,13 +194,13 @@ func runMigration2(
 func runMigration3(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	return execWithRetry(ctx, pool, `DROP TABLE IF EXISTS foos`)
+	return ExecDDL(ctx, pool, []string{`DROP TABLE IF EXISTS foos`})
 }
 
 func runMigration4(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	err := execWithRetry(ctx, pool, `
+	err := ExecDDL(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
 			id          uuid        NOT NULL,
 			cognito_sub text        NOT NULL,
@@ -159,23 +208,13 @@ func runMigration4(
 			PRIMARY KEY (id),
 			UNIQUE (cognito_sub)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	if err := execWithRetry(
-		ctx, pool, `DROP TABLE IF EXISTS attempts`); err != nil {
-		return err
-	}
-	if err := execWithRetry(
-		ctx, pool, `DROP TABLE IF EXISTS concepts`); err != nil {
-		return err
-	}
-	if err := execWithRetry(
-		ctx, pool, `DROP TABLE IF EXISTS topics`); err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
+		DROP TABLE IF EXISTS attempts
+	`, `
+		DROP TABLE IF EXISTS concepts
+	`, `
+		DROP TABLE IF EXISTS topics
+	`, `
 		CREATE TABLE IF NOT EXISTS topics (
 			id      uuid NOT NULL,
 			user_id uuid NOT NULL,
@@ -184,11 +223,7 @@ func runMigration4(
 			PRIMARY KEY (id),
 			UNIQUE (user_id, slug)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS concepts (
 			id       uuid NOT NULL,
 			topic_id uuid NOT NULL,
@@ -197,11 +232,7 @@ func runMigration4(
 			PRIMARY KEY (id),
 			UNIQUE (topic_id, slug)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	err = execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS attempts (
 			id         uuid        NOT NULL,
 			concept_id uuid        NOT NULL,
@@ -211,7 +242,7 @@ func runMigration4(
 			score      integer     NOT NULL,
 			PRIMARY KEY (id)
 		)
-	`)
+	`})
 	if err != nil {
 		return err
 	}
@@ -222,15 +253,11 @@ func runMigration4(
 func runMigration5(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	if err := execWithRetry(
-		ctx, pool, `DROP TABLE IF EXISTS authorization_codes`); err != nil {
-		return err
-	}
-	if err := execWithRetry(
-		ctx, pool, `DROP TABLE IF EXISTS authorized_clients`); err != nil {
-		return err
-	}
-	err := execWithRetry(ctx, pool, `
+	return ExecDDL(ctx, pool, []string{`
+		DROP TABLE IF EXISTS authorization_codes
+	`, `
+		DROP TABLE IF EXISTS authorized_clients
+	`, `
 		CREATE TABLE IF NOT EXISTS authorization_codes (
 			id             uuid        NOT NULL,
 			code_hash      text        NOT NULL,
@@ -244,11 +271,7 @@ func runMigration5(
 			PRIMARY KEY (id),
 			UNIQUE (code_hash)
 		)
-	`)
-	if err != nil {
-		return err
-	}
-	return execWithRetry(ctx, pool, `
+	`, `
 		CREATE TABLE IF NOT EXISTS authorized_clients (
 			id        uuid NOT NULL,
 			user_id   uuid NOT NULL,
@@ -256,7 +279,7 @@ func runMigration5(
 			PRIMARY KEY (id),
 			UNIQUE (user_id, client_id)
 		)
-	`)
+	`})
 }
 
 func createIndex(

@@ -97,23 +97,15 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 
+	var drops []string
 	for _, name := range names {
-		if err := dropTable(ctx, pool, name); err != nil {
-			return fmt.Errorf("cannot drop %s: %w", name, err)
-		}
+		drops = append(drops,
+			"DROP TABLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+	}
+	if err := dsql.ExecDDL(ctx, pool, drops); err != nil {
+		return fmt.Errorf("cannot drop the test tables: %w", err)
 	}
 	return nil
-}
-
-func dropTable(ctx context.Context, pool *pgxpool.Pool, name string) error {
-	drop := "DROP TABLE " + pgx.Identifier{name}.Sanitize()
-	var err error
-	for range 3 {
-		if _, err = pool.Exec(ctx, drop); err == nil {
-			return nil
-		}
-	}
-	return err
 }
 
 // warmDB acquires idle database connections. We need to acquire ahead of time
