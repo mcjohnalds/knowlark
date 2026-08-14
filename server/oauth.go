@@ -17,9 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -46,9 +44,6 @@ const (
 
 	docTimeout  = 3 * time.Second
 	docMaxBytes = 64 << 10
-	docMinLife  = time.Minute
-	docLife     = 15 * time.Minute
-	docMaxLife  = 24 * time.Hour
 
 	unavailable = "Cram is unavailable. Try again in a moment."
 )
@@ -103,20 +98,12 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 	return out.Plaintext, nil
 }
 
-type cachedDoc struct {
-	doc *clientDoc
-	exp time.Time
-}
-
 type authServer struct {
 	cfg   *config
 	key   []byte
 	fetch *http.Client
 	pool  *pgxpool.Pool
 	log   *slog.Logger
-
-	mu   sync.Mutex
-	docs map[string]*cachedDoc
 }
 
 func newAuthServer(
@@ -136,7 +123,6 @@ func newAuthServer(
 		fetch: fetch,
 		pool:  pool,
 		log:   log,
-		docs:  map[string]*cachedDoc{},
 	}
 }
 
@@ -289,45 +275,6 @@ type clientDoc struct {
 	RedirectURIs []string `json:"redirect_uris"`
 }
 
-func (a *authServer) client(
-	ctx context.Context, id string,
-) (*clientDoc, error) {
-	if err := checkClientId(id); err != nil {
-		return nil, err
-	}
-	if doc, ok := a.cachedDoc(id); ok {
-		return doc, nil
-	}
-	doc, life, err := a.fetchDoc(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	a.cacheDoc(id, doc, life)
-	return doc, nil
-}
-
-func (a *authServer) cacheDoc(id string, doc *clientDoc, life time.Duration) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := time.Now()
-	for k, c := range a.docs {
-		if now.After(c.exp) {
-			delete(a.docs, k)
-		}
-	}
-	a.docs[id] = &cachedDoc{doc: doc, exp: now.Add(life)}
-}
-
-func (a *authServer) cachedDoc(id string) (*clientDoc, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.docs[id]
-	if c == nil || time.Now().After(c.exp) {
-		return nil, false
-	}
-	return c.doc, true
-}
-
 func checkClientId(id string) error {
 	u, err := url.Parse(id)
 	if err != nil {
@@ -348,70 +295,56 @@ func checkClientId(id string) error {
 	return nil
 }
 
-func (a *authServer) fetchDoc(
+func (a *authServer) client(
 	ctx context.Context, id string,
-) (*clientDoc, time.Duration, error) {
+) (*clientDoc, error) {
+	if err := checkClientId(id); err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, docTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := a.fetch.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("the client_id document said %d", res.StatusCode)
+		return nil, fmt.Errorf("the client_id document said %d", res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, docMaxBytes+1))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if len(body) > docMaxBytes {
-		return nil, 0, errors.New("the client_id document is too large")
+		return nil, errors.New("the client_id document is too large")
 	}
 
 	var doc clientDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, 0, errors.New("the client_id document is not JSON")
+		return nil, errors.New("the client_id document is not JSON")
 	}
 	if doc.ClientId != id {
-		return nil, 0, errors.New("the client_id document names another client_id")
+		return nil, errors.New("the client_id document names another client_id")
 	}
 	if len(doc.RedirectURIs) == 0 {
-		return nil, 0, errors.New("the client_id document lists no redirect_uris")
+		return nil, errors.New("the client_id document lists no redirect_uris")
 	}
 	for _, u := range doc.RedirectURIs {
 		if err := checkRedirect(u); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 	if doc.ClientName == "" {
 		doc.ClientName = "An unnamed MCP client"
 	}
-	return &doc, cacheLife(res.Header.Get("Cache-Control")), nil
-}
-
-func cacheLife(header string) time.Duration {
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "no-store" || part == "no-cache" {
-			return docMinLife
-		}
-		if !strings.HasPrefix(part, "max-age=") {
-			continue
-		}
-		n, err := strconv.Atoi(strings.TrimPrefix(part, "max-age="))
-		if err != nil {
-			break
-		}
-		return min(max(time.Duration(n)*time.Second, docMinLife), docMaxLife)
-	}
-	return docLife
+	return &doc, nil
 }
 
 func safeClient() *http.Client {

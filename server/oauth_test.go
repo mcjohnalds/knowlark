@@ -54,27 +54,20 @@ type docHost struct {
 	url   string
 	fetch *http.Client
 
-	mu    sync.Mutex
-	docs  map[string]string
-	hits  map[string]int
-	cache string
+	mu   sync.Mutex
+	docs map[string]string
 }
 
 func newDocHost(t *testing.T) *docHost {
 	t.Helper()
-	h := &docHost{t: t, docs: map[string]string{}, hits: map[string]int{}}
+	h := &docHost{t: t, docs: map[string]string{}}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		doc, ok := h.docs[r.URL.Path]
-		h.hits[r.URL.Path]++
-		cache := h.cache
 		h.mu.Unlock()
 		if !ok {
 			http.NotFound(w, r)
 			return
-		}
-		if cache != "" {
-			w.Header().Set("Cache-Control", cache)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, doc)
@@ -110,16 +103,6 @@ func (h *docHost) client(name string, redirects ...string) string {
 	h.t.Helper()
 	path := "/" + strings.ReplaceAll(strings.ToLower(name), " ", "-") + ".json"
 	return h.put(path, map[string]any{"client_name": name, "redirect_uris": redirects})
-}
-
-func (h *docHost) fetches(clientId string) int {
-	u, err := url.Parse(clientId)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.hits[u.Path]
 }
 
 type site struct {
@@ -682,49 +665,6 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 		}
 		if got := s.authorizeStatus(id); got != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", tc.name, got)
-		}
-	}
-}
-
-func TestDocumentIsCached(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	s.docs.cache = "max-age=600"
-	clientId := s.docs.client("Test Client", redirectURI)
-
-	verifier, challenge := pkce()
-	code := s.authorize(clientId, challenge)
-	if res := s.exchange(clientId, code, verifier); res.StatusCode != http.StatusOK {
-		t.Fatalf("token = %d %s", res.StatusCode, body(t, res))
-	}
-
-	_, challenge = pkce()
-	body(t, s.get(s.authorizeURL(clientId, challenge)))
-	if s.clientRedirect == nil {
-		t.Fatal("the second authorization did not reach the client")
-	}
-	s.clientRedirect = nil
-
-	if got := s.docs.fetches(clientId); got != 1 {
-		t.Errorf("fetched the document %d times, want 1", got)
-	}
-}
-
-func TestCacheLife(t *testing.T) {
-	for _, tc := range []struct {
-		header string
-		want   time.Duration
-	}{
-		{"", docLife},
-		{"max-age=600", 10 * time.Minute},
-		{"public, max-age=600", 10 * time.Minute},
-		{"max-age=1", docMinLife},
-		{"max-age=999999999", docMaxLife},
-		{"no-store", docMinLife},
-		{"max-age=banana", docLife},
-	} {
-		if got := cacheLife(tc.header); got != tc.want {
-			t.Errorf("cacheLife(%q) = %v, want %v", tc.header, got, tc.want)
 		}
 	}
 }
