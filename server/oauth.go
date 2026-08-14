@@ -225,20 +225,14 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := strings.Fields(r.Header.Get("Authorization"))
 		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
-			a.failToken(w, r, errors.New("no bearer token"))
+			a.fail(r.Context(), errors.New("no bearer token"))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q, scope=%q",
+				a.url("/.well-known/oauth-protected-resource"), scopeCram))
+			http.Error(w, "no bearer token", http.StatusUnauthorized)
 			return
 		}
 		verified.ServeHTTP(w, r)
 	})
-}
-
-func (a *authServer) failToken(
-	w http.ResponseWriter, r *http.Request, cause error,
-) {
-	a.fail(r.Context(), cause)
-	w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q, scope=%q",
-		a.url("/.well-known/oauth-protected-resource"), scopeCram))
-	http.Error(w, cause.Error(), http.StatusUnauthorized)
 }
 
 func (a *authServer) resourceMetadata() http.Handler {
@@ -461,7 +455,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, err := dsql.IsClientAllowed(r.Context(), a.pool, user, clientId)
 	if err != nil {
-		a.failDBPage(w, r, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	if !allowed {
@@ -471,7 +465,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 
 	code, err := a.newCode(r.Context(), user, clientId, redirect, q.Get("code_challenge"))
 	if err != nil {
-		a.failDBPage(w, r, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	to, _ := url.Parse(redirect)
@@ -584,7 +578,7 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := dsql.EnsureUser(r.Context(), a.pool, sub)
 	if err != nil {
-		a.failDBPage(w, r, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -735,7 +729,7 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := dsql.AllowClient(r.Context(), a.pool, user, req.Client); err != nil {
-		a.failDBPage(w, r, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
@@ -754,7 +748,7 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 		a.refreshGrant(w, r)
 	default:
 		a.failOAuth(w, r, http.StatusBadRequest, "unsupported_grant_type",
-			"Use authorization_code or refresh_token.")
+			"Use authorization_code or refresh_token.", nil)
 	}
 }
 
@@ -765,11 +759,13 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(sum[:]))
 	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failGrant(w, r, "Invalid authorization code. Authorize again.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
+			"Invalid authorization code. Authorize again.", nil)
 		return
 	}
 	if err != nil {
-		a.failDB(w, r, err)
+		a.failOAuth(w, r, http.StatusServiceUnavailable, "server_error",
+			unavailable, err)
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
@@ -778,26 +774,23 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	t, err := a.unsign(r.FormValue("refresh_token"), "refresh")
 	if err != nil {
-		a.failGrant(w, r, "Unknown refresh token.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
+			"Unknown refresh token.", nil)
 		return
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		t.Grant, r.FormValue("client_id"), t.Rotation)
 	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failGrant(w, r, "Invalid refresh token. Authorize again.")
+		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
+			"Invalid refresh token. Authorize again.", nil)
 		return
 	}
 	if err != nil {
-		a.failDB(w, r, err)
+		a.failOAuth(w, r, http.StatusServiceUnavailable, "server_error",
+			unavailable, err)
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
-}
-
-func (a *authServer) failGrant(
-	w http.ResponseWriter, r *http.Request, desc string,
-) {
-	a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant", desc)
 }
 
 func (a *authServer) issue(
@@ -875,24 +868,14 @@ func (a *authServer) failPage(
 	page(w, status, msg)
 }
 
-func (a *authServer) failDB(
-	w http.ResponseWriter, r *http.Request, cause error,
-) {
-	a.fail(r.Context(), cause)
-	writeJSON(w, http.StatusServiceUnavailable,
-		map[string]string{"error": "server_error", "error_description": unavailable})
-}
-
-func (a *authServer) failDBPage(
-	w http.ResponseWriter, r *http.Request, cause error,
-) {
-	a.failPage(w, r, http.StatusServiceUnavailable, unavailable, cause)
-}
-
 func (a *authServer) failOAuth(
 	w http.ResponseWriter, r *http.Request, status int, code, desc string,
+	cause error,
 ) {
-	a.fail(r.Context(), errors.New(code+": "+desc))
+	if cause == nil {
+		cause = errors.New(code + ": " + desc)
+	}
+	a.fail(r.Context(), cause)
 	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
 
