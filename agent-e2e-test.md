@@ -113,9 +113,9 @@ i --method tools/list
 i --method tools/call --tool-name cram_topic_upsert \
   --tool-args-json '{"id":"test","content":"Paris is the capital of France."}'
 i --method tools/call --tool-name cram_topic_list
-i --method tools/call --tool-name cram_quiz_record_attempt --tool-args-json \
+i --method tools/call --tool-name cram_attempt_record --tool-args-json \
   '{"topic_id":"test","concept_id":"capital-of-france","concept_content":"Paris is the capital of France.","question":"What is the capital of France?","answer":"Paris","score":100}'
-i --method tools/call --tool-name cram_quiz_get_topic --tool-args-json '{"id":"test"}'
+i --method tools/call --tool-name cram_topic_get --tool-args-json '{"id":"test"}'
 i --method tools/call --tool-name cram_topic_delete --tool-args-json '{"id":"test"}'
 ```
 

@@ -407,31 +407,6 @@ func listTopicSlugs(
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func GetTopicContent(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
-) (string, error) {
-	var content string
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		content, err = getTopicContent(ctx, tx, userId, topicSlug)
-		return err
-	})
-	return content, err
-}
-
-func getTopicContent(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) (string, error) {
-	var content string
-	err := tx.QueryRow(ctx,
-		"SELECT content FROM topics WHERE user_id = $1 AND slug = $2",
-		userId, topicSlug).Scan(&content)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrTopicNotFound
-	}
-	return content, err
-}
-
 func GetTopicContents(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
 ) (TopicContents, error) {
@@ -594,17 +569,17 @@ func hasRecentDuplicate(attempts []Attempt, a Attempt, now time.Time) bool {
 	return false
 }
 
-func UpdateLastAttemptScore(
+func RescoreLastAttempt(
 	ctx context.Context, pool *pgxpool.Pool,
 	userId, topicSlug, conceptSlug string, score int,
 ) error {
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		return updateLastAttemptScore(
+		return rescoreLastAttempt(
 			ctx, tx, userId, topicSlug, conceptSlug, score)
 	})
 }
 
-func updateLastAttemptScore(
+func rescoreLastAttempt(
 	ctx context.Context, tx pgx.Tx,
 	userId, topicSlug, conceptSlug string, score int,
 ) error {

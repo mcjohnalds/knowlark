@@ -35,13 +35,13 @@ var intervals = []time.Duration{
 }
 
 const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
-	"Pick one or two topics. Call `cram_quiz_get_topic` for topics not in your context window. " +
+	"Pick one or two topics. Call `cram_topic_get` for topics not in your context window. " +
 	"Randomly choose between existing concepts with status `due` and creating a new concept based on topic content. " +
 	"Ask the user a question to test their understanding. After the user answers, output a score, " +
-	"explain what the user got wrong, and call `cram_quiz_record_attempt`."
+	"explain what the user got wrong, and call `cram_attempt_record`."
 
 const disputeText = "If the user disputes the score and they are wrong, push back. " +
-	"If they are right or they persist, call `cram_quiz_update_last_attempt`."
+	"If they are right or they persist, call `cram_attempt_rescore`."
 
 const instructions = "Cram MCP is a service that lets people cram knowledge into their human brain as fast as " +
 	"possible via MCP, mastery learning, and spaced repetition.\n\n" +
@@ -121,21 +121,21 @@ func countDueAndMastered(
 	return due, mastered
 }
 
-type quizHelpIn struct{}
+type helpIn struct{}
 
-func quizHelp(
-	context.Context, *mcp.CallToolRequest, quizHelpIn,
+func help(
+	context.Context, *mcp.CallToolRequest, helpIn,
 ) (*mcp.CallToolResult, any, error) {
 	return textResult(helpText), nil, nil
 }
 
-type quizGetTopicIn struct {
+type topicGetIn struct {
 	Id     string `json:"id"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"Cursor to get next page."`
 }
 
-func quizGetTopic(
-	ctx context.Context, req *mcp.CallToolRequest, in quizGetTopicIn,
+func topicGet(
+	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	contents, err := dsql.GetTopicContents(
 		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
@@ -162,7 +162,7 @@ func quizGetTopic(
 	if page+1 < len(pages) {
 		last := findLastId(pages, ids, page)
 		footer += fmt.Sprintf(
-			" Call `cram_quiz_get_topic` with cursor `%s` for next page.", last)
+			" Call `cram_topic_get` with cursor `%s` for next page.", last)
 	}
 	return textResult(append(texts, footer)...), nil, nil
 }
@@ -314,16 +314,16 @@ func recordAttempt(
 	return textResult(texts...), nil, nil
 }
 
-type updateLastAttemptIn struct {
+type rescoreAttemptIn struct {
 	TopicId   string `json:"topic_id"`
 	ConceptId string `json:"concept_id"`
 	Score     int    `json:"score"`
 }
 
-func updateLastAttempt(
-	ctx context.Context, req *mcp.CallToolRequest, in updateLastAttemptIn,
+func rescoreAttempt(
+	ctx context.Context, req *mcp.CallToolRequest, in rescoreAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.UpdateLastAttemptScore(
+	err := dsql.RescoreLastAttempt(
 		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId, in.ConceptId, in.Score)
 	switch {
 	case err == nil:
@@ -353,24 +353,6 @@ func topicList(
 	return textResult(marshal(struct {
 		Topics []string `json:"topics"`
 	}{ids})), nil, nil
-}
-
-type topicGetIn struct {
-	Id string `json:"id"`
-}
-
-func topicGet(
-	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
-) (*mcp.CallToolResult, any, error) {
-	content, err := dsql.GetTopicContent(
-		ctx, db, req.Extra.TokenInfo.UserID, in.Id)
-	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.Id), nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
-	}
-	return textResult(marshal(topicOut{in.Id, content})), nil, nil
 }
 
 type topicUpsertIn struct {
@@ -499,33 +481,15 @@ func newServer(log *slog.Logger) *mcp.Server {
 		return &mcp.GetPromptResult{
 			Messages: []*mcp.PromptMessage{{
 				Role:    "user",
-				Content: &mcp.TextContent{Text: "Quiz me. Call `cram_quiz_help` if you haven't already."},
+				Content: &mcp.TextContent{Text: "Quiz me. Call `cram_help` if you haven't already."},
 			}},
 		}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_quiz_help",
+		Name:        "cram_help",
 		Description: "Get instructions for quizzing the user. Call when you need to know how to quiz the user.",
-	}, quizHelp)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "cram_quiz_get_topic",
-		Description: "Get a topic's content, its concepts, and the user's attempts. Quiz `due` concepts only. " +
-			"`scheduled` means the concept comes back later, `mastered` means the user knows it well.",
-	}, quizGetTopic)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_quiz_record_attempt",
-		Description: "Record the user's attempt at answering a quiz question. Creates the concept if `concept_id` is new.",
-		InputSchema: scoreSchema[recordAttemptIn](),
-	}, recordAttempt)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_quiz_update_last_attempt",
-		Description: "Change the score of the most recent attempt.",
-		InputSchema: scoreSchema[updateLastAttemptIn](),
-	}, updateLastAttempt)
+	}, help)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "cram_topic_list",
@@ -533,8 +497,9 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_topic_get",
-		Description: "Get a topic.",
+		Name: "cram_topic_get",
+		Description: "Get a topic's content, its concepts, and the user's attempts. Quiz `due` concepts only. " +
+			"`scheduled` means the concept comes back later, `mastered` means the user knows it well.",
 	}, topicGet)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -553,6 +518,19 @@ func newServer(log *slog.Logger) *mcp.Server {
 		Name:        "cram_topic_delete",
 		Description: "Delete a topic and its concepts.",
 	}, topicDelete)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "cram_attempt_record",
+		Description: "Record the user's attempt at answering a quiz question. Creates the concept if " +
+			"`concept_id` is new.",
+		InputSchema: scoreSchema[recordAttemptIn](),
+	}, recordAttempt)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "cram_attempt_rescore",
+		Description: "Change the score of the concept's most recent attempt.",
+		InputSchema: scoreSchema[rescoreAttemptIn](),
+	}, rescoreAttempt)
 
 	return server
 }

@@ -168,7 +168,7 @@ func TestSchemaRejectionLogs(t *testing.T) {
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "cram_quiz_record_attempt",
+		Name: "cram_attempt_record",
 		Arguments: map[string]any{"topic_id": "t", "concept_id": "c", "concept_content": "x",
 			"question": "q", "answer": "a", "score": 101},
 	}); err != nil {
@@ -177,7 +177,7 @@ func TestSchemaRejectionLogs(t *testing.T) {
 
 	got := s.logs.from(t, "tool call start", "tool", "status")
 	want := []string{
-		"INFO tool call start tool=cram_quiz_record_attempt",
+		"INFO tool call start tool=cram_attempt_record",
 		"ERROR error",
 		"INFO tool call end",
 		"INFO request end status=200",
