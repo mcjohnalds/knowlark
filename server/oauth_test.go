@@ -587,13 +587,14 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 	code := token()
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO authorization_codes (
-			code_hash, grant_id, user_id, client_id,
+			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at
 		) VALUES (
-			@code_hash, @grant_id, @user_id, @client_id,
+			@id, @code_hash, @grant_id, @user_id, @client_id,
 			@redirect_uri, @code_challenge, false, @expires_at
 		)
 	`, pgx.NamedArgs{
+		"id":             uuid.NewString(),
 		"code_hash":      codeHash(code),
 		"grant_id":       uuid.NewString(),
 		"user_id":        s.sub,

@@ -140,6 +140,33 @@ var migrations = []migration{{
 		CREATE INDEX ASYNC IF NOT EXISTS attempts_concept_id_idx
 			ON attempts (concept_id)
 	`},
+}, {
+	version: "20260814-synthetic-ids",
+	statements: []string{
+		`DROP TABLE IF EXISTS authorization_codes`,
+		`DROP TABLE IF EXISTS authorized_clients`, `
+		CREATE TABLE IF NOT EXISTS authorization_codes (
+			id             uuid        NOT NULL,
+			code_hash      text        NOT NULL,
+			grant_id       uuid        NOT NULL,
+			user_id        uuid        NOT NULL,
+			client_id      text        NOT NULL,
+			redirect_uri   text        NOT NULL,
+			code_challenge text        NOT NULL,
+			used           boolean     NOT NULL,
+			expires_at     timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (code_hash)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS authorized_clients (
+			id        uuid NOT NULL,
+			user_id   uuid NOT NULL,
+			client_id text NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (user_id, client_id)
+		)
+	`},
 }}
 
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {

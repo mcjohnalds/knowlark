@@ -124,13 +124,14 @@ func insertAuthorizationCode(
 ) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO authorization_codes (
-			code_hash, grant_id, user_id, client_id,
+			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at
 		) VALUES (
-			@code_hash, @grant_id, @user_id, @client_id,
+			@id, @code_hash, @grant_id, @user_id, @client_id,
 			@redirect_uri, @code_challenge, false, @expires_at
 		)
 	`, pgx.NamedArgs{
+		"id":             uuid.NewString(),
 		"code_hash":      in.Hash,
 		"grant_id":       uuid.NewString(),
 		"user_id":        in.UserId,
@@ -158,10 +159,10 @@ func allowClient(
 	ctx context.Context, tx pgx.Tx, userId, clientId string,
 ) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO authorized_clients (user_id, client_id)
-		VALUES ($1, $2)
+		INSERT INTO authorized_clients (id, user_id, client_id)
+		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id, client_id) DO NOTHING
-	`, userId, clientId)
+	`, uuid.NewString(), userId, clientId)
 	return err
 }
 
