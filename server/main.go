@@ -34,32 +34,61 @@ var intervals = []time.Duration{
 	60 * 24 * time.Hour,
 }
 
-const helpText = "How to quiz the user: Call `cram_topic_list` if topic list is not in your context window. " +
-	"Pick one or two topics. Call `cram_topic_get` for topics not in your context window. " +
-	"Randomly choose between existing concepts with status `due` and creating a new concept based on topic content. " +
-	"Ask the user a question to test their understanding. After the user answers, output a score, " +
-	"explain what the user got wrong, and call `cram_attempt_record`."
+var helpText = formatMarkdownConst(`
+# How to quiz the user
 
-const disputeText = "If the user disputes the score and they are wrong, push back. " +
-	"If they are right or they persist, call `cram_attempt_rescore`."
+1. If the topic list is not in your context window, call ~cram_topic_list~.
+2. Pick one or two topics.
+3. For each topic that is not in your context window, call ~cram_topic_get~.
+4. Choose at random between an existing concept with status ~due~ and a new
+   concept that you derive from the topic's content.
+5. Ask the user a question that tests their understanding of the concept.
+6. After the user answers, give a score out of 100.
+7. Explain what the user got wrong.
+8. Call ~cram_attempt_record~.
+`)
 
-const instructions = "Cram MCP is a service that lets people cram knowledge into their human brain as fast as " +
-	"possible via MCP, mastery learning, and spaced repetition.\n\n" +
-	"You can add content to Cram MCP's knowledge base, retrieve content, ask quiz questions, and record the " +
-	"user's answers.\n\n" +
-	"Key concepts:\n\n" +
-	"- Topic: A topic stores learning material.\n" +
-	"- Concept: An idea you derive from a topic's content.\n" +
-	"- Question: A quiz question you ask based on a concept.\n" +
-	"- Attempt: The user's attempt at answering a quiz question.\n" +
-	"- Content: Body text, markdown.\n" +
-	"- Id: Resource identifier. Use a slug like `payments-deposits` or `cavv-shifts-liability`.\n\n" +
-	"# Questions\n\n" +
-	"A question need only relate loosely to its concept. A concept need only relate loosely to its topic.\n\n" +
-	"You should make some questions about more than the concept, perhaps spanning multiple concepts. You should " +
-	"make some concepts about more than the topic, perhaps spanning multiple topics.\n\n" +
-	"# Topics\n\n" +
-	"When the user wants to create a topic, add information to Cram, etc then use `cram_topic_*` tools."
+var disputeText = formatMarkdownConst(`
+If the user disputes the score and they are
+wrong, push back. If they are right or they persist, call
+~cram_attempt_rescore~.
+`)
+
+var instructions = formatMarkdownConst(`
+Cram MCP is a service that lets people cram knowledge into their human brain as
+fast as possible via MCP, mastery learning, and spaced repetition.
+
+You can add content to Cram MCP's knowledge base, retrieve content, ask quiz
+questions, and record the user's answers.
+
+Key concepts:
+
+- Topic: A topic stores learning material.
+- Concept: An idea you derive from a topic's content.
+- Question: A quiz question you ask based on a concept.
+- Attempt: The user's attempt at answering a quiz question.
+- Content: Body text, markdown.
+- Id: Resource identifier. Use a slug like ~payments-deposits~ or
+  ~cavv-shifts-liability~.
+
+# Questions
+
+A question need only relate loosely to its concept. A concept need only relate
+loosely to its topic.
+
+You should make some questions about more than the concept, perhaps spanning
+multiple concepts. You should make some concepts about more than the topic,
+perhaps spanning multiple topics.
+
+# Topics
+
+When the user wants to create a topic, add information to Cram, etc then use
+~cram_topic_*~ tools.
+`)
+
+func formatMarkdownConst(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
+}
 
 func textResult(texts ...string) *mcp.CallToolResult {
 	res := &mcp.CallToolResult{}
