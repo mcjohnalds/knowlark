@@ -526,7 +526,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		a.toCognito(w, r, "/authorize?"+r.URL.RawQuery)
 		return
 	}
-	allowed, err := a.clientAllowed(r.Context(), user, clientId)
+	allowed, err := dsql.IsClientAllowed(r.Context(), a.pool, user, clientId)
 	if err != nil {
 		a.failDBPage(w, r, err)
 		return
@@ -801,23 +801,11 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusOK, "Denied. You can close this page.")
 		return
 	}
-	if err := a.allowClient(r.Context(), user, req.Client); err != nil {
+	if err := dsql.AllowClient(r.Context(), a.pool, user, req.Client); err != nil {
 		a.failDBPage(w, r, err)
 		return
 	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
-}
-
-func (a *authServer) allowClient(
-	ctx context.Context, user, client string,
-) error {
-	return dsql.AllowClient(ctx, a.pool, user, client)
-}
-
-func (a *authServer) clientAllowed(
-	ctx context.Context, user, client string,
-) (bool, error) {
-	return dsql.IsClientAllowed(ctx, a.pool, user, client)
 }
 
 func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
