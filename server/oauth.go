@@ -522,14 +522,15 @@ func (a *authServer) newCode(
 	ctx context.Context, in newCodeOptions,
 ) (string, error) {
 	code := token()
-	err := dsql.InsertAuthorizationCode(ctx, a.pool, dsql.AuthorizationCode{
-		Hash:      codeHash(code),
-		UserId:    in.user,
-		ClientId:  in.client,
-		Redirect:  in.redirect,
-		Challenge: in.challenge,
-		ExpiresAt: time.Now().Add(codeLife),
-	})
+	err := dsql.InsertAuthorizationCode(ctx, a.pool,
+		dsql.InsertAuthorizationCodeOptions{
+			Hash:      codeHash(code),
+			UserId:    in.user,
+			ClientId:  in.client,
+			Redirect:  in.redirect,
+			Challenge: in.challenge,
+			ExpiresAt: time.Now().Add(codeLife),
+		})
 	if err != nil {
 		return "", err
 	}

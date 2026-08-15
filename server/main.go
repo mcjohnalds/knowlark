@@ -97,7 +97,7 @@ func errorResult(format string, a ...any) *mcp.CallToolResult {
 	}
 }
 
-func countPassStreak(attempts []dsql.Attempt) int {
+func countPassStreak(attempts []dsql.GetTopicResultAttempt) int {
 	n := 0
 	for i := len(attempts) - 1; i >= 0; i-- {
 		if attempts[i].Score < passScore {
@@ -108,7 +108,7 @@ func countPassStreak(attempts []dsql.Attempt) int {
 	return n
 }
 
-func isDue(attempts []dsql.Attempt, now time.Time) bool {
+func isDue(attempts []dsql.GetTopicResultAttempt, now time.Time) bool {
 	if len(attempts) == 0 {
 		return true
 	}
@@ -353,7 +353,7 @@ func attemptCreate(
 	if err != nil {
 		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attemptId, err := dsql.CreateAttempt(ctx, db, dsql.NewAttempt{
+	attemptId, err := dsql.CreateAttempt(ctx, db, dsql.CreateAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
