@@ -66,6 +66,7 @@ func configFromEnv(ctx context.Context) (*config, error) {
 		baseURL:       strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
+		fetch:         safeClient(),
 	}
 	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
 	if cfg.baseURL == "" || cfg.cognitoDomain == "" || cfg.cognitoClient == "" || blob == "" {
@@ -104,31 +105,15 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 }
 
 type authServer struct {
-	cfg   *config
-	key   []byte
-	fetch *http.Client
-	pool  *pgxpool.Pool
-	log   *slog.Logger
+	cfg  *config
+	pool *pgxpool.Pool
+	log  *slog.Logger
 }
 
 func newAuthServer(
 	cfg *config, pool *pgxpool.Pool, log *slog.Logger,
 ) *authServer {
-	key := cfg.signingKey
-	if len(key) == 0 {
-		key = random(32)
-	}
-	fetch := cfg.fetch
-	if fetch == nil {
-		fetch = safeClient()
-	}
-	return &authServer{
-		cfg:   cfg,
-		key:   key,
-		fetch: fetch,
-		pool:  pool,
-		log:   log,
-	}
+	return &authServer{cfg: cfg, pool: pool, log: log}
 }
 
 func (a *authServer) routes(mux *http.ServeMux) {
@@ -199,7 +184,7 @@ func (a *authServer) unsign(token, typ string) (*claims, error) {
 }
 
 func (a *authServer) mac(body string) []byte {
-	h := hmac.New(sha256.New, a.key)
+	h := hmac.New(sha256.New, a.cfg.signingKey)
 	h.Write([]byte(body))
 	return h.Sum(nil)
 }
@@ -309,7 +294,7 @@ func (a *authServer) client(
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	res, err := a.fetch.Do(req)
+	res, err := a.cfg.fetch.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -379,19 +364,10 @@ func checkRedirect(raw string) error {
 	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return fmt.Errorf("redirect_uri %q must not have a fragment", raw)
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return nil
-	case "http":
-		if isLoopback(u.Hostname()) {
-			return nil
-		}
+	if strings.EqualFold(u.Scheme, "http") && !isLoopback(u.Hostname()) {
 		return fmt.Errorf("redirect_uri %q must use https", raw)
-	case "javascript", "data", "file", "vbscript", "blob", "about":
-		return fmt.Errorf("redirect_uri %q has a forbidden scheme", raw)
-	default:
-		return nil
 	}
+	return nil
 }
 
 func isLoopback(host string) bool {

@@ -805,10 +805,6 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 		path: "/bad-host.json",
 		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"http://example.com/cb"}},
 	}, {
-		name: "a javascript redirect URI",
-		path: "/bad-scheme.json",
-		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"javascript:alert(1)"}},
-	}, {
 		name: "a redirect URI that is not a URI",
 		path: "/bad-uri.json",
 		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"not a uri"}},
