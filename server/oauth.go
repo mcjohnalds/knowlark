@@ -823,6 +823,7 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 			status: http.StatusBadRequest,
 			code:   "invalid_grant",
 			desc:   "invalid authorization code",
+			cause:  err,
 		})
 		return
 	}
@@ -835,7 +836,7 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
+	a.issue(w, grant.UserId, grant.Id, 0)
 }
 
 func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
@@ -859,6 +860,7 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 			status: http.StatusBadRequest,
 			code:   "invalid_grant",
 			desc:   "invalid refresh token",
+			cause:  err,
 		})
 		return
 	}

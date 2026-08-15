@@ -74,7 +74,6 @@ type RedeemAuthorizationCodeResult struct {
 	Id       uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
-	Rotation int
 }
 
 type RotateRefreshGrantResult struct {
@@ -206,9 +205,7 @@ func RedeemAuthorizationCode(
 		return err
 	})
 	if errors.Is(err, ErrInvalidGrant) {
-		if err := revokeGrantForCode(ctx, pool, in.Hash); err != nil {
-			return RedeemAuthorizationCodeResult{}, err
-		}
+		err = errors.Join(err, revokeReplayedCode(ctx, pool, in.Hash))
 	}
 	return grant, err
 }
@@ -216,55 +213,34 @@ func RedeemAuthorizationCode(
 func redeemAuthorizationCode(
 	ctx context.Context, tx pgx.Tx, in RedeemAuthorizationCodeOptions,
 ) (RedeemAuthorizationCodeResult, error) {
-	var id, userId uuid.UUID
-	var clientId, redirect, challenge string
-	var used bool
+	var grant RedeemAuthorizationCodeResult
+	var redirect, challenge string
 	err := tx.QueryRow(ctx, `
-		SELECT grant_id, user_id, client_id, redirect_uri,
-			code_challenge, used
-		FROM authorization_codes
-		WHERE code_hash = $1 AND expires_at > now()
-	`, in.Hash).Scan(&id, &userId, &clientId, &redirect, &challenge, &used)
+		UPDATE authorization_codes SET used = true
+		WHERE code_hash = $1 AND used = false AND expires_at > now()
+		RETURNING grant_id, user_id, client_id, redirect_uri, code_challenge
+	`, in.Hash).Scan(
+		&grant.Id, &grant.UserId, &grant.ClientId, &redirect, &challenge)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
 	}
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
 	}
-	if used {
-		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
-	}
-	if clientId != in.ClientId || redirect != in.Redirect {
-		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
-	}
-	if challenge != in.Verifier {
-		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
-	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE authorization_codes SET used = true
-		WHERE code_hash = $1 AND used = false
-	`, in.Hash)
-	if err != nil {
-		return RedeemAuthorizationCodeResult{}, err
-	}
-	if tag.RowsAffected() == 0 {
+	if grant.ClientId != in.ClientId || redirect != in.Redirect ||
+		challenge != in.Verifier {
 		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO refresh_grants (id, user_id, client_id, rotation)
 		VALUES (@id, @user_id, @client_id, 0)
 	`, pgx.NamedArgs{
-		"id":        id,
-		"user_id":   userId,
-		"client_id": clientId,
+		"id":        grant.Id,
+		"user_id":   grant.UserId,
+		"client_id": grant.ClientId,
 	})
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
-	}
-	grant := RedeemAuthorizationCodeResult{
-		Id:       id,
-		UserId:   userId,
-		ClientId: clientId,
 	}
 	return grant, nil
 }
@@ -276,13 +252,14 @@ func revokeGrant(
 		ctx, pool, "DELETE FROM refresh_grants WHERE id = $1", grantId)
 }
 
-func revokeGrantForCode(
+func revokeReplayedCode(
 	ctx context.Context, pool *pgxpool.Pool, hash string,
 ) error {
 	return execWithRetry(ctx, pool, `
 		DELETE FROM refresh_grants
 		WHERE id = (
-			SELECT grant_id FROM authorization_codes WHERE code_hash = $1
+			SELECT grant_id FROM authorization_codes
+			WHERE code_hash = $1 AND used = true
 		)
 	`, hash)
 }
@@ -298,9 +275,7 @@ func RotateRefreshGrant(
 		return err
 	})
 	if errors.Is(err, ErrInvalidGrant) {
-		if err := revokeGrant(ctx, pool, grantId); err != nil {
-			return RotateRefreshGrantResult{}, err
-		}
+		err = errors.Join(err, revokeGrant(ctx, pool, grantId))
 	}
 	return grant, err
 }

@@ -532,12 +532,18 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
-	_, challenge := pkce()
+	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
 
 	res := s.exchange(clientId, code, token())
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("wrong code_verifier = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+
+	res = s.exchange(clientId, code, verifier)
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("retry after a wrong code_verifier = %d, want 200", res.StatusCode)
 	}
 	body(t, res)
 }
