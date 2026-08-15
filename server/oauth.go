@@ -810,28 +810,39 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
+	hash := codeHash(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 	grant, err := dsql.RedeemAuthorizationCode(r.Context(), a.pool,
 		dsql.RedeemAuthorizationCodeOptions{
-			Hash:     codeHash(r.FormValue("code")),
+			Hash:     hash,
 			ClientId: r.FormValue("client_id"),
 			Redirect: r.FormValue("redirect_uri"),
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
 		})
+	if errors.Is(err, dsql.ErrInvalidGrant) {
+		err := dsql.RevokeReplayedCode(r.Context(), a.pool, hash)
+		if err != nil {
+			a.failOAuth(w, r, failOAuthOptions{
+				status: http.StatusServiceUnavailable,
+				code:   "server_error",
+				desc:   unavailable,
+				cause:  err,
+			})
+			return
+		}
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid authorization code",
+		})
+		return
+	}
 	if err != nil {
 		a.failOAuth(w, r, failOAuthOptions{
 			status: http.StatusServiceUnavailable,
 			code:   "server_error",
 			desc:   unavailable,
 			cause:  err,
-		})
-		return
-	}
-	if !grant.Valid {
-		a.failOAuth(w, r, failOAuthOptions{
-			status: http.StatusBadRequest,
-			code:   "invalid_grant",
-			desc:   "invalid authorization code",
 		})
 		return
 	}
@@ -854,20 +865,30 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
+	if errors.Is(err, dsql.ErrInvalidGrant) {
+		err := dsql.RevokeGrant(r.Context(), a.pool, grantId)
+		if err != nil {
+			a.failOAuth(w, r, failOAuthOptions{
+				status: http.StatusServiceUnavailable,
+				code:   "server_error",
+				desc:   unavailable,
+				cause:  err,
+			})
+			return
+		}
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid refresh token",
+		})
+		return
+	}
 	if err != nil {
 		a.failOAuth(w, r, failOAuthOptions{
 			status: http.StatusServiceUnavailable,
 			code:   "server_error",
 			desc:   unavailable,
 			cause:  err,
-		})
-		return
-	}
-	if !grant.Valid {
-		a.failOAuth(w, r, failOAuthOptions{
-			status: http.StatusBadRequest,
-			code:   "invalid_grant",
-			desc:   "invalid refresh token",
 		})
 		return
 	}

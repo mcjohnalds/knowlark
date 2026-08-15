@@ -18,7 +18,10 @@ const (
 	txTimeout   = 10 * time.Second
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrInvalidGrant = errors.New("invalid grant")
+)
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
@@ -68,14 +71,12 @@ type RedeemAuthorizationCodeOptions struct {
 }
 
 type RedeemAuthorizationCodeResult struct {
-	Valid    bool
 	Id       uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
 }
 
 type RotateRefreshGrantResult struct {
-	Valid    bool
 	Id       uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
@@ -223,8 +224,7 @@ func redeemAuthorizationCode(
 		"code_challenge": in.Verifier,
 	}).Scan(&grant.Id, &grant.UserId, &grant.ClientId)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RedeemAuthorizationCodeResult{},
-			revokeReplayedCode(ctx, tx, in.Hash)
+		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
 	}
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
@@ -240,14 +240,29 @@ func redeemAuthorizationCode(
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
 	}
-	grant.Valid = true
 	return grant, nil
+}
+
+func RevokeGrant(
+	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
+) error {
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		return revokeGrant(ctx, tx, grantId)
+	})
 }
 
 func revokeGrant(ctx context.Context, tx pgx.Tx, grantId uuid.UUID) error {
 	_, err := tx.Exec(
 		ctx, "DELETE FROM refresh_grants WHERE id = $1", grantId)
 	return err
+}
+
+func RevokeReplayedCode(
+	ctx context.Context, pool *pgxpool.Pool, hash string,
+) error {
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		return revokeReplayedCode(ctx, tx, hash)
+	})
 }
 
 func revokeReplayedCode(ctx context.Context, tx pgx.Tx, hash string) error {
@@ -285,15 +300,14 @@ func rotateRefreshGrant(
 		RETURNING user_id, client_id, rotation
 	`, grantId, rotation).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RotateRefreshGrantResult{}, revokeGrant(ctx, tx, grantId)
+		return RotateRefreshGrantResult{}, ErrInvalidGrant
 	}
 	if err != nil {
 		return RotateRefreshGrantResult{}, err
 	}
 	if clientId != "" && clientId != grant.ClientId {
-		return RotateRefreshGrantResult{}, revokeGrant(ctx, tx, grantId)
+		return RotateRefreshGrantResult{}, ErrInvalidGrant
 	}
-	grant.Valid = true
 	return grant, nil
 }
 
