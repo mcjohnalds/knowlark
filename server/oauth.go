@@ -46,8 +46,12 @@ const (
 	docTimeout  = 3 * time.Second
 	docMaxBytes = 64 << 10
 
+	cognitoTimeout = 5 * time.Second
+
 	unavailable = "Cram is unavailable. Try again."
 )
+
+var cognitoFetch = &http.Client{Timeout: cognitoTimeout}
 
 type config struct {
 	baseURL       string
@@ -650,7 +654,7 @@ func (a *authServer) cognitoUser(
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := http.DefaultClient.Do(req)
+	res, err := cognitoFetch.Do(req)
 	if err != nil {
 		return "", err
 	}
