@@ -74,9 +74,9 @@ func main() {
 	log := newLogger(os.Stdout)
 	ctx := context.Background()
 
-	endpoint := os.Getenv("DB_ENDPOINT")
-	if endpoint == "" {
-		log.Error("DB_ENDPOINT not set")
+	dsqlHost := os.Getenv("DSQL_HOST")
+	if dsqlHost == "" {
+		log.Error("DSQL_HOST not set")
 		os.Exit(1)
 	}
 
@@ -92,7 +92,7 @@ func main() {
 			os.Exit(1)
 		}
 		cognito := cognitoidentityprovider.NewFromConfig(awsCfg)
-		pool, err := dsql.Open(ctx, endpoint)
+		pool, err := dsql.Open(ctx, dsqlHost)
 		if err != nil {
 			log.Error(err.Error())
 			os.Exit(1)
@@ -113,7 +113,7 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	db, err = dsql.Open(ctx, endpoint)
+	db, err = dsql.Open(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

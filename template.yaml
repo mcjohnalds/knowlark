@@ -132,7 +132,7 @@ Resources:
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
-          DB_ENDPOINT: !GetAtt MainCluster.Endpoint
+          DSQL_HOST: !GetAtt MainCluster.Endpoint
 
   OpsFunction:
     Type: AWS::Lambda::Function
@@ -151,7 +151,7 @@ Resources:
       Environment:
         Variables:
           HANDLER: ops
-          DB_ENDPOINT: !GetAtt MainCluster.Endpoint
+          DSQL_HOST: !GetAtt MainCluster.Endpoint
           USER_POOL_ID: !Ref UserPool
 
   Url:
