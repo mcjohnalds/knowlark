@@ -188,7 +188,7 @@ func topicGet(
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	detail, err := dsql.GetTopic(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrTopicNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -249,7 +249,7 @@ func topicUpdate(
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	err = dsql.UpdateTopic(ctx, db, userId, topicId, in.Content)
-	if errors.Is(err, dsql.ErrTopicNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -274,7 +274,7 @@ func topicDelete(
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	err = dsql.DeleteTopic(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrTopicNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -299,7 +299,7 @@ func conceptCreate(
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	conceptId, err := dsql.CreateConcept(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrTopicNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -326,7 +326,7 @@ func conceptDelete(
 		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	err = dsql.DeleteConcept(ctx, db, userId, conceptId)
-	if errors.Is(err, dsql.ErrConceptNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
@@ -360,7 +360,7 @@ func attemptCreate(
 		Answer:    in.Answer,
 		Score:     in.Score,
 	}, time.Now())
-	if errors.Is(err, dsql.ErrConceptNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
@@ -388,7 +388,7 @@ func attemptUpdate(
 		return errorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
 	err = dsql.UpdateAttempt(ctx, db, userId, attemptId, in.Score)
-	if errors.Is(err, dsql.ErrAttemptNotFound) {
+	if errors.Is(err, dsql.ErrNotFound) {
 		return errorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
 	if err != nil {

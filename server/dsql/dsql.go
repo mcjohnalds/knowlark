@@ -19,10 +19,8 @@ const (
 )
 
 var (
-	ErrTopicNotFound   = errors.New("topic not found")
-	ErrConceptNotFound = errors.New("concept not found")
-	ErrAttemptNotFound = errors.New("attempt not found")
-	ErrInvalidGrant    = errors.New("invalid grant")
+	ErrNotFound     = errors.New("not found")
+	ErrInvalidGrant = errors.New("invalid grant")
 )
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
@@ -382,7 +380,7 @@ func GetTopic(
 			"SELECT content FROM topics WHERE id = $1 AND user_id = $2",
 			topicId, userId).Scan(&detail.Content)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTopicNotFound
+			return ErrNotFound
 		}
 		if err != nil {
 			return err
@@ -419,7 +417,7 @@ func UpdateTopic(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrTopicNotFound
+			return ErrNotFound
 		}
 		return nil
 	})
@@ -434,7 +432,7 @@ func DeleteTopic(
 			"SELECT 1 FROM topics WHERE id = $1 AND user_id = $2",
 			topicId, userId).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTopicNotFound
+			return ErrNotFound
 		}
 		if err != nil {
 			return err
@@ -469,7 +467,7 @@ func CreateConcept(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrTopicNotFound
+			return ErrNotFound
 		}
 		return nil
 	})
@@ -486,7 +484,7 @@ func DeleteConcept(
 			WHERE c.id = $1 AND t.user_id = $2
 		`, conceptId, userId).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrConceptNotFound
+			return ErrNotFound
 		}
 		if err != nil {
 			return err
@@ -526,7 +524,7 @@ func CreateAttempt(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrConceptNotFound
+			return ErrNotFound
 		}
 		return nil
 	})
@@ -549,7 +547,7 @@ func UpdateAttempt(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrAttemptNotFound
+			return ErrNotFound
 		}
 		return nil
 	})
