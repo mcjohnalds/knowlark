@@ -52,18 +52,18 @@ Key concepts:
 
 # How to quiz the user
 
-1. If the topic list is not in your context window, call ~cram_topic_list~.
+1. If the topic list is not in your context window, call ~topic_list~.
 2. Pick one or two topics.
-3. For each topic that is not in your context window, call ~cram_topic_get~.
+3. For each topic that is not in your context window, call ~topic_get~.
 4. Choose at random between a due concept and a new concept that you derive from
-   the topic's content. For a new concept, call ~cram_concept_create~ first.
+   the topic's content. For a new concept, call ~concept_create~ first.
 5. Ask the user a question that tests their understanding of the concept.
 6. After the user answers, score the answer out of 100. A score of 85 or more
    passes.
 7. Explain what the user got wrong.
-8. Call ~cram_attempt_create~.
+8. Call ~attempt_create~.
 9. If the user disputes the score and they are wrong, push back. If they are
-   right, or if they persist, call ~cram_attempt_update~.
+   right, or if they persist, call ~attempt_update~.
 
 # Questions
 
@@ -75,7 +75,7 @@ than one topic.
 
 # Topics
 
-When the user wants to add material to Cram, call ~cram_topic_create~.
+When the user wants to add material to Cram, call ~topic_create~.
 `)
 
 func formatMarkdownConst(s string) string {
@@ -420,49 +420,49 @@ func newServer(log *slog.Logger) *mcp.Server {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_topic_list",
+		Name:        "topic_list",
 		Description: "List every topic and the start of its content.",
 	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "cram_topic_get",
+		Name: "topic_get",
 		Description: "Get a topic's content, its concepts, and the user's attempts at each concept. " +
 			"Quiz `due` concepts only.",
 	}, topicGet)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_topic_create",
+		Name:        "topic_create",
 		Description: "Create a topic.",
 	}, topicCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_topic_update",
+		Name:        "topic_update",
 		Description: "Replace a topic's content.",
 	}, topicUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_topic_delete",
+		Name:        "topic_delete",
 		Description: "Delete a topic, its concepts, and its attempts.",
 	}, topicDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_concept_create",
+		Name:        "concept_create",
 		Description: "Create a concept in a topic. Call before the first attempt at a new concept.",
 	}, conceptCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_concept_delete",
+		Name:        "concept_delete",
 		Description: "Delete a concept and its attempts. Call when the topic no longer covers the concept.",
 	}, conceptDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_attempt_create",
+		Name:        "attempt_create",
 		Description: "Record the user's attempt at answering a quiz question.",
 		InputSchema: scoreSchema[attemptCreateIn](),
 	}, attemptCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "cram_attempt_update",
+		Name:        "attempt_update",
 		Description: "Change the score of an attempt.",
 		InputSchema: scoreSchema[attemptUpdateIn](),
 	}, attemptUpdate)

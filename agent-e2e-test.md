@@ -110,27 +110,27 @@ i() {
     --header "Authorization: Bearer $access" "$@"
 }
 i --method tools/list
-i --method tools/call --tool-name cram_topic_create \
+i --method tools/call --tool-name topic_create \
   --tool-args-json '{"content":"Paris is the capital of France."}'
-i --method tools/call --tool-name cram_topic_list
-i --method tools/call --tool-name cram_topic_update \
+i --method tools/call --tool-name topic_list
+i --method tools/call --tool-name topic_update \
   --tool-args-json '{"topic_id":"<topic_id>","content":"Paris is the capital of France. Berlin is the capital of Germany."}'
-i --method tools/call --tool-name cram_concept_create \
+i --method tools/call --tool-name concept_create \
   --tool-args-json '{"topic_id":"<topic_id>"}'
-i --method tools/call --tool-name cram_attempt_create --tool-args-json \
+i --method tools/call --tool-name attempt_create --tool-args-json \
   '{"concept_id":"<concept_id>","question":"What is the capital of France?","answer":"Paris","score":100}'
-i --method tools/call --tool-name cram_attempt_update \
+i --method tools/call --tool-name attempt_update \
   --tool-args-json '{"attempt_id":"<attempt_id>","score":90}'
-i --method tools/call --tool-name cram_topic_get --tool-args-json '{"topic_id":"<topic_id>"}'
-i --method tools/call --tool-name cram_concept_delete \
+i --method tools/call --tool-name topic_get --tool-args-json '{"topic_id":"<topic_id>"}'
+i --method tools/call --tool-name concept_delete \
   --tool-args-json '{"concept_id":"<concept_id>"}'
-i --method tools/call --tool-name cram_topic_delete --tool-args-json '{"topic_id":"<topic_id>"}'
+i --method tools/call --tool-name topic_delete --tool-args-json '{"topic_id":"<topic_id>"}'
 ```
 
 Each call returns the id that the next call needs. Read the id out of the result
 before you run the next command.
 
-Expect 9 tools. Expect `cram_topic_get` to report the concept with `due` set to
+Expect 9 tools. Expect `topic_get` to report the concept with `due` set to
 false, and one attempt with a score of 90.
 
 ## 8. Check refresh token rotation

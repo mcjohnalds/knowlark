@@ -406,7 +406,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	s := newSite(t)
 	access := s.signIn().accessToken
 	res, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "cram_topic_create",
+		Name:      "topic_create",
 		Arguments: map[string]any{"content": "c"},
 	})
 	if err != nil {
@@ -417,7 +417,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	}
 
 	other := s.connectMCP(s.accessTokenFor(uuid.NewString()))
-	res, err = other.CallTool(context.Background(), &mcp.CallToolParams{Name: "cram_topic_list"})
+	res, err = other.CallTool(context.Background(), &mcp.CallToolParams{Name: "topic_list"})
 	if err != nil {
 		t.Fatal(err)
 	}

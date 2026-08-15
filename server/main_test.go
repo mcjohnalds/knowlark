@@ -102,13 +102,13 @@ func id(t *testing.T, res *mcp.CallToolResult, key string) string {
 
 func createTopic(t *testing.T, cs *mcp.ClientSession, content string) string {
 	t.Helper()
-	return id(t, call(t, cs, "cram_topic_create",
+	return id(t, call(t, cs, "topic_create",
 		map[string]any{"content": content}), "topic_id")
 }
 
 func createConcept(t *testing.T, cs *mcp.ClientSession, topicId string) string {
 	t.Helper()
-	return id(t, call(t, cs, "cram_concept_create",
+	return id(t, call(t, cs, "concept_create",
 		map[string]any{"topic_id": topicId}), "concept_id")
 }
 
@@ -116,7 +116,7 @@ func createAttempt(
 	t *testing.T, cs *mcp.ClientSession, conceptId string, score int,
 ) string {
 	t.Helper()
-	return id(t, call(t, cs, "cram_attempt_create", map[string]any{
+	return id(t, call(t, cs, "attempt_create", map[string]any{
 		"concept_id": conceptId,
 		"question":   fmt.Sprintf("q%d", score),
 		"answer":     "a",
@@ -126,7 +126,7 @@ func createAttempt(
 
 func getTopic(t *testing.T, cs *mcp.ClientSession, topicId string) string {
 	t.Helper()
-	return text(t, call(t, cs, "cram_topic_get",
+	return text(t, call(t, cs, "topic_get",
 		map[string]any{"topic_id": topicId}))
 }
 
@@ -149,7 +149,7 @@ func TestQuizSession(t *testing.T) {
 	want := fmt.Sprintf(
 		`{"topics":[{"topic_id":%q,"head":"# Interchange fees\n\nIssuers charge..."}]}`,
 		topicId)
-	if got := text(t, call(t, cs, "cram_topic_list", nil)); got != want {
+	if got := text(t, call(t, cs, "topic_list", nil)); got != want {
 		t.Errorf("topic list = %s, want %s", got, want)
 	}
 
@@ -177,7 +177,7 @@ func TestQuizSession(t *testing.T) {
 		t.Errorf("get topic = %s, want %s", got, want)
 	}
 
-	if got := text(t, call(t, cs, "cram_attempt_update", map[string]any{
+	if got := text(t, call(t, cs, "attempt_update", map[string]any{
 		"attempt_id": attemptId, "score": 30,
 	})); got != "Updated." {
 		t.Errorf("update attempt = %q", got)
@@ -210,7 +210,7 @@ func TestTopicListShowsTheFirst100Characters(t *testing.T) {
 	createTopic(t, cs, strings.Repeat("x", 150))
 
 	want := strings.Repeat("x", 100)
-	if got := text(t, call(t, cs, "cram_topic_list", nil)); !strings.Contains(
+	if got := text(t, call(t, cs, "topic_list", nil)); !strings.Contains(
 		got, fmt.Sprintf(`"head":%q}`, want)) {
 		t.Errorf("topic list = %s, want %d characters of content", got, 100)
 	}
@@ -221,7 +221,7 @@ func TestTopicUpdate(t *testing.T) {
 	cs := connect(t)
 	topicId := createTopic(t, cs, "old")
 
-	if got := text(t, call(t, cs, "cram_topic_update", map[string]any{
+	if got := text(t, call(t, cs, "topic_update", map[string]any{
 		"topic_id": topicId, "content": "new",
 	})); got != "Updated." {
 		t.Errorf("update topic = %q", got)
@@ -237,15 +237,15 @@ func TestTopicDelete(t *testing.T) {
 	topicId := createTopic(t, cs, "c")
 	createAttempt(t, cs, createConcept(t, cs, topicId), 90)
 
-	if got := text(t, call(t, cs, "cram_topic_delete",
+	if got := text(t, call(t, cs, "topic_delete",
 		map[string]any{"topic_id": topicId})); got != "Deleted." {
 		t.Errorf("delete topic = %q", got)
 	}
-	if got := text(t, call(t, cs, "cram_topic_list", nil)); got != `{"topics":[]}` {
+	if got := text(t, call(t, cs, "topic_list", nil)); got != `{"topics":[]}` {
 		t.Errorf("topic list = %s", got)
 	}
 
-	res := call(t, cs, "cram_topic_delete", map[string]any{"topic_id": topicId})
+	res := call(t, cs, "topic_delete", map[string]any{"topic_id": topicId})
 	if !res.IsError || !strings.Contains(text(t, res), "unknown topic") {
 		t.Errorf("want unknown topic error, got %q", text(t, res))
 	}
@@ -258,7 +258,7 @@ func TestConceptDelete(t *testing.T) {
 	conceptId := createConcept(t, cs, topicId)
 	createAttempt(t, cs, conceptId, 90)
 
-	if got := text(t, call(t, cs, "cram_concept_delete",
+	if got := text(t, call(t, cs, "concept_delete",
 		map[string]any{"concept_id": conceptId})); got != "Deleted." {
 		t.Errorf("delete concept = %q", got)
 	}
@@ -266,7 +266,7 @@ func TestConceptDelete(t *testing.T) {
 		t.Errorf("get topic = %s", got)
 	}
 
-	res := call(t, cs, "cram_concept_delete",
+	res := call(t, cs, "concept_delete",
 		map[string]any{"concept_id": conceptId})
 	if !res.IsError || !strings.Contains(text(t, res), "unknown concept") {
 		t.Errorf("want unknown concept error, got %q", text(t, res))
@@ -282,16 +282,16 @@ func TestUnknownIds(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"cram_topic_get", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
-		{"cram_topic_get", map[string]any{"topic_id": "nope"}, "unknown topic"},
-		{"cram_topic_update", map[string]any{"topic_id": uuid.NewString(), "content": "c"}, "unknown topic"},
-		{"cram_topic_delete", map[string]any{"topic_id": "nope"}, "unknown topic"},
-		{"cram_concept_create", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
-		{"cram_concept_delete", map[string]any{"concept_id": "nope"}, "unknown concept"},
-		{"cram_attempt_create", map[string]any{
+		{"topic_get", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{"topic_get", map[string]any{"topic_id": "nope"}, "unknown topic"},
+		{"topic_update", map[string]any{"topic_id": uuid.NewString(), "content": "c"}, "unknown topic"},
+		{"topic_delete", map[string]any{"topic_id": "nope"}, "unknown topic"},
+		{"concept_create", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{"concept_delete", map[string]any{"concept_id": "nope"}, "unknown concept"},
+		{"attempt_create", map[string]any{
 			"concept_id": uuid.NewString(), "question": "q", "answer": "a", "score": 50,
 		}, "unknown concept"},
-		{"cram_attempt_update", map[string]any{"attempt_id": uuid.NewString(), "score": 50}, "unknown attempt"},
+		{"attempt_update", map[string]any{"attempt_id": uuid.NewString(), "score": 50}, "unknown attempt"},
 	}
 	for _, c := range cases {
 		res := call(t, cs, c.tool, c.args)
@@ -304,7 +304,7 @@ func TestUnknownIds(t *testing.T) {
 func TestScoreOutOfRange(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	res := call(t, cs, "cram_attempt_create", map[string]any{
+	res := call(t, cs, "attempt_create", map[string]any{
 		"concept_id": uuid.NewString(), "question": "q", "answer": "a", "score": 101,
 	})
 	if !res.IsError || !strings.Contains(text(t, res), "greater than 100") {
