@@ -1,11 +1,10 @@
 #!/bin/sh
-# Build Cram MCP and push it straight to the Lambda.
+# Build Cram MCP and push it straight to the Lambdas.
 #
 #   AWS_PROFILE=sandbox ./deploy-lambda.sh
 
 set -o pipefail
 
-lambda=cram-main
 region=us-west-2
 
 die() {
@@ -21,11 +20,25 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 rm -f bootstrap.zip
 zip -qX bootstrap.zip bootstrap || die "zip failed"
 
-echo "Updating $lambda."
-aws lambda update-function-code --region "$region" --function-name "$lambda" \
-  --zip-file fileb://bootstrap.zip >/dev/null ||
-  die "cannot update the function"
-aws lambda wait function-updated --region "$region" --function-name "$lambda" ||
-  die "the function did not become active"
+echo "Updating Lambdas."
+pids=
+for lambda in cram-main cram-ops; do
+  (
+    aws lambda update-function-code --region "$region" \
+      --function-name "$lambda" --zip-file fileb://bootstrap.zip \
+      >/dev/null || die "cannot update $lambda"
+    aws lambda wait function-updated --region "$region" \
+      --function-name "$lambda" || die "$lambda did not become active"
+  ) &
+  pids="$pids $!"
+done
+
+failed=
+for pid in $pids; do
+  wait "$pid" || failed=1
+done
+if [ -n "$failed" ]; then
+  exit 1
+fi
 
 echo "Done."

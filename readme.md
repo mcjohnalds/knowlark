@@ -25,13 +25,12 @@ AWS_PROFILE=sandbox ./deploy.sh
 
 ## Fast Lambda Deploy
 
-If you only changed the server Lambda code, run this instead:
+If you only changed the Go code, run this instead. It updates the Lambdas
+quickly.
 
 ```
 AWS_PROFILE=sandbox ./deploy-lambda.sh
 ```
-
-It's much faster.
 
 ## Ops
 
