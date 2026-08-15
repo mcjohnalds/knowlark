@@ -5,7 +5,7 @@
 
 set -o pipefail
 
-stack=cram
+lambda=cram-main
 region=us-west-2
 
 die() {
@@ -21,11 +21,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 rm -f bootstrap.zip
 zip -qX bootstrap.zip bootstrap || die "zip failed"
 
-echo "Updating $stack."
-aws lambda update-function-code --region "$region" --function-name "$stack" \
+echo "Updating $lambda."
+aws lambda update-function-code --region "$region" --function-name "$lambda" \
   --zip-file fileb://bootstrap.zip >/dev/null ||
   die "cannot update the function"
-aws lambda wait function-updated --region "$region" --function-name "$stack" ||
+aws lambda wait function-updated --region "$region" --function-name "$lambda" ||
   die "the function did not become active"
 
 echo "Done."

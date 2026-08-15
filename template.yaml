@@ -29,10 +29,10 @@ Resources:
     Properties:
       DeletionProtectionEnabled: false
 
-  LogGroup:
+  MainLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/${AWS::StackName}
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-main
       RetentionInDays: 90
 
   SigningKmsKey:
@@ -99,11 +99,11 @@ Resources:
                 Action: dsql:DbConnectAdmin
                 Resource: !GetAtt MainCluster.ResourceArn
 
-  Function:
+  MainFunction:
     Type: AWS::Lambda::Function
-    DependsOn: LogGroup
+    DependsOn: MainLogGroup
     Properties:
-      FunctionName: !Ref AWS::StackName
+      FunctionName: !Sub ${AWS::StackName}-main
       Runtime: provided.al2023
       Handler: bootstrap
       Architectures: [arm64]
@@ -124,14 +124,14 @@ Resources:
   Url:
     Type: AWS::Lambda::Url
     Properties:
-      TargetFunctionArn: !GetAtt Function.Arn
+      TargetFunctionArn: !GetAtt MainFunction.Arn
       AuthType: AWS_IAM
       InvokeMode: BUFFERED
 
   UrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !GetAtt Function.Arn
+      FunctionName: !GetAtt MainFunction.Arn
       Action: lambda:InvokeFunctionUrl
       Principal: cloudfront.amazonaws.com
       FunctionUrlAuthType: AWS_IAM
@@ -140,7 +140,7 @@ Resources:
   InvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !GetAtt Function.Arn
+      FunctionName: !GetAtt MainFunction.Arn
       Action: lambda:InvokeFunction
       Principal: cloudfront.amazonaws.com
       InvokedViaFunctionUrl: true
