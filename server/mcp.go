@@ -412,7 +412,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, topicGet)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "topic_create",
+		Name: "topic_create",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -423,7 +423,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, topicCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "topic_update",
+		Name: "topic_update",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -435,7 +435,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, topicUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "topic_delete",
+		Name: "topic_delete",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -446,7 +446,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, topicDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "concept_create",
+		Name: "concept_create",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -457,7 +457,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, conceptCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "concept_delete",
+		Name: "concept_delete",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -468,7 +468,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, conceptDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "attempt_create",
+		Name: "attempt_create",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -486,7 +486,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 	}, attemptCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "attempt_update",
+		Name: "attempt_update",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{

@@ -98,107 +98,29 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 		return err
 	}
 
-	fs := []func(context.Context, *pgxpool.Pool, *slog.Logger) error{
-		runMigration1,
-		runMigration2,
-		runMigration3,
-		runMigration4,
-		runMigration5,
-		runMigration6,
+	ms := []migration{
+		{6, runMigration6},
 	}
-	for i, f := range fs {
-		v := i + 1
-		if v <= current {
+	for _, m := range ms {
+		if m.version <= current {
 			continue
 		}
-		if err := f(ctx, pool, log); err != nil {
-			return fmt.Errorf("migration %d: %w", v, err)
+		if err := m.run(ctx, pool, log); err != nil {
+			return fmt.Errorf("migration %d: %w", m.version, err)
 		}
-		if err := writeVersion(ctx, pool, log, v); err != nil {
+		if err := writeVersion(ctx, pool, log, m.version); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func runMigration1(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-) error {
-	return ExecDDL(ctx, pool, []string{`
-		CREATE TABLE IF NOT EXISTS authorization_codes (
-			code_hash      text        NOT NULL,
-			grant_id       uuid        NOT NULL,
-			user_id        uuid        NOT NULL,
-			client_id      text        NOT NULL,
-			redirect_uri   text        NOT NULL,
-			code_challenge text        NOT NULL,
-			used           boolean     NOT NULL,
-			expires_at     timestamptz NOT NULL,
-			PRIMARY KEY (code_hash)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS refresh_grants (
-			id        uuid    NOT NULL,
-			user_id   uuid    NOT NULL,
-			client_id text    NOT NULL,
-			rotation  integer NOT NULL,
-			PRIMARY KEY (id)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS authorized_clients (
-			user_id   uuid NOT NULL,
-			client_id text NOT NULL,
-			PRIMARY KEY (user_id, client_id)
-		)
-	`})
+type migration struct {
+	version int
+	run     func(context.Context, *pgxpool.Pool, *slog.Logger) error
 }
 
-func runMigration2(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-) error {
-	err := ExecDDL(ctx, pool, []string{`
-		CREATE TABLE IF NOT EXISTS topics (
-			id      uuid NOT NULL,
-			user_id text NOT NULL,
-			slug    text NOT NULL,
-			content text NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (user_id, slug)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS concepts (
-			id       uuid NOT NULL,
-			topic_id uuid NOT NULL,
-			slug     text NOT NULL,
-			content  text NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (topic_id, slug)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS attempts (
-			id         uuid        NOT NULL,
-			concept_id uuid        NOT NULL,
-			created_at timestamptz NOT NULL,
-			question   text        NOT NULL,
-			answer     text        NOT NULL,
-			score      integer     NOT NULL,
-			PRIMARY KEY (id)
-		)
-	`})
-	if err != nil {
-		return err
-	}
-	return createIndex(
-		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
-}
-
-func runMigration3(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-) error {
-	return ExecDDL(ctx, pool, []string{`DROP TABLE IF EXISTS foos`})
-}
-
-func runMigration4(
+func runMigration6(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
 	err := ExecDDL(ctx, pool, []string{`
@@ -209,55 +131,6 @@ func runMigration4(
 			PRIMARY KEY (id),
 			UNIQUE (cognito_sub)
 		)
-	`, `
-		DROP TABLE IF EXISTS attempts
-	`, `
-		DROP TABLE IF EXISTS concepts
-	`, `
-		DROP TABLE IF EXISTS topics
-	`, `
-		CREATE TABLE IF NOT EXISTS topics (
-			id      uuid NOT NULL,
-			user_id uuid NOT NULL,
-			slug    text NOT NULL,
-			content text NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (user_id, slug)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS concepts (
-			id       uuid NOT NULL,
-			topic_id uuid NOT NULL,
-			slug     text NOT NULL,
-			content  text NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (topic_id, slug)
-		)
-	`, `
-		CREATE TABLE IF NOT EXISTS attempts (
-			id         uuid        NOT NULL,
-			concept_id uuid        NOT NULL,
-			created_at timestamptz NOT NULL,
-			question   text        NOT NULL,
-			answer     text        NOT NULL,
-			score      integer     NOT NULL,
-			PRIMARY KEY (id)
-		)
-	`})
-	if err != nil {
-		return err
-	}
-	return createIndex(
-		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
-}
-
-func runMigration5(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-) error {
-	return ExecDDL(ctx, pool, []string{`
-		DROP TABLE IF EXISTS authorization_codes
-	`, `
-		DROP TABLE IF EXISTS authorized_clients
 	`, `
 		CREATE TABLE IF NOT EXISTS authorization_codes (
 			id             uuid        NOT NULL,
@@ -273,6 +146,14 @@ func runMigration5(
 			UNIQUE (code_hash)
 		)
 	`, `
+		CREATE TABLE IF NOT EXISTS refresh_grants (
+			id        uuid    NOT NULL,
+			user_id   uuid    NOT NULL,
+			client_id text    NOT NULL,
+			rotation  integer NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
 		CREATE TABLE IF NOT EXISTS authorized_clients (
 			id        uuid NOT NULL,
 			user_id   uuid NOT NULL,
@@ -280,18 +161,6 @@ func runMigration5(
 			PRIMARY KEY (id),
 			UNIQUE (user_id, client_id)
 		)
-	`})
-}
-
-func runMigration6(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-) error {
-	err := ExecDDL(ctx, pool, []string{`
-		DROP TABLE IF EXISTS attempts
-	`, `
-		DROP TABLE IF EXISTS concepts
-	`, `
-		DROP TABLE IF EXISTS topics
 	`, `
 		CREATE TABLE IF NOT EXISTS topics (
 			id      uuid NOT NULL,
