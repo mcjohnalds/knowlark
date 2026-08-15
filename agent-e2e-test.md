@@ -100,7 +100,7 @@ access=$(echo "$tokens" | jq -r .access_token)
 ```
 
 Decode the payload of the access token. Check that `aud` is `$base/mcp` and that
-`sub` is a user id.
+`sub` is a user id. Save `sub`.
 
 ## 7. Call the tools
 
@@ -164,9 +164,15 @@ Expect 401, 401, then 400 with a message about the metadata document.
 
 ## 10. Clean up
 
+Run the delete command from the repo. Give it the `sub` from step 6.
+
 ```
 agent-browser close
 aws cognito-idp admin-delete-user --region $region --user-pool-id "$pool" \
   --username "$user"
+db_endpoint=$(aws cloudformation describe-stacks --region $region \
+  --stack-name cram-db --output text \
+  --query "Stacks[0].Outputs[?OutputKey=='Endpoint'].OutputValue")
+DB_ENDPOINT=$db_endpoint go run ./server delete-user "$sub"
 rm -f /tmp/cb.txt
 ```

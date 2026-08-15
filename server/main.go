@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
@@ -79,9 +80,20 @@ func main() {
 	}
 
 	if len(os.Args) > 1 {
-		if os.Args[1] != "migrate" {
-			log.Error("usage: server [migrate]")
+		cmd, args := os.Args[1], os.Args[2:]
+		if (cmd != "migrate" || len(args) != 0) &&
+			(cmd != "delete-user" || len(args) != 1) {
+			log.Error("usage: server [migrate|delete-user <user-id>]")
 			os.Exit(1)
+		}
+		var userId uuid.UUID
+		if cmd == "delete-user" {
+			id, err := uuid.Parse(args[0])
+			if err != nil {
+				log.Error("not a user id: " + args[0])
+				os.Exit(1)
+			}
+			userId = id
 		}
 		pool, err := dsql.Open(ctx, endpoint)
 		if err != nil {
@@ -89,11 +101,19 @@ func main() {
 			os.Exit(1)
 		}
 		defer pool.Close()
-		if err := dsql.Migrate(ctx, pool, log); err != nil {
+		if cmd == "migrate" {
+			if err := dsql.Migrate(ctx, pool, log); err != nil {
+				log.Error(err.Error())
+				os.Exit(1)
+			}
+			log.Info("migrated")
+			return
+		}
+		if err := dsql.DeleteUser(ctx, pool, userId); err != nil {
 			log.Error(err.Error())
 			os.Exit(1)
 		}
-		log.Info("migrated")
+		log.Info("deleted the user", "user", userId)
 		return
 	}
 

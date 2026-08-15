@@ -115,6 +115,51 @@ func ensureUser(
 	return userId, err
 }
 
+func DeleteUser(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+) error {
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx,
+			"SELECT 1 FROM users WHERE id = $1", userId).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM attempts
+			WHERE concept_id IN (
+				SELECT c.id FROM concepts c JOIN topics t ON t.id = c.topic_id
+				WHERE t.user_id = $1
+			)
+		`, userId)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM concepts
+			WHERE topic_id IN (SELECT id FROM topics WHERE user_id = $1)
+		`, userId)
+		if err != nil {
+			return err
+		}
+		for _, table := range []string{
+			"topics", "authorization_codes", "refresh_grants",
+			"authorized_clients",
+		} {
+			_, err = tx.Exec(ctx,
+				"DELETE FROM "+table+" WHERE user_id = $1", userId)
+			if err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM users WHERE id = $1", userId)
+		return err
+	})
+}
+
 func InsertAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool, in InsertAuthorizationCodeOptions,
 ) error {
