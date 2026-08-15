@@ -121,15 +121,15 @@ func TestToolCallLogs(t *testing.T) {
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "cram_topic_upsert",
-		Arguments: map[string]any{"slug": "t", "content": "c"},
+		Name:      "cram_topic_create",
+		Arguments: map[string]any{"content": "c"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	got := s.logs.from(t, "tool call start", "tool", "err", "status")
 	want := []string{
-		"INFO tool call start tool=cram_topic_upsert",
+		"INFO tool call start tool=cram_topic_create",
 		"INFO tool call end",
 		"INFO request end status=200",
 	}
@@ -145,7 +145,7 @@ func TestToolErrorLogs(t *testing.T) {
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_get",
-		Arguments: map[string]any{"slug": "missing"},
+		Arguments: map[string]any{"topic_id": "missing"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,8 @@ func TestSchemaRejectionLogs(t *testing.T) {
 	_, access, _ := s.signIn()
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "cram_attempt_record",
-		Arguments: map[string]any{"topic_slug": "t", "concept_slug": "c", "concept_content": "x",
+		Name: "cram_attempt_create",
+		Arguments: map[string]any{"concept_id": "c",
 			"question": "q", "answer": "a", "score": 101},
 	}); err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestSchemaRejectionLogs(t *testing.T) {
 
 	got := s.logs.from(t, "tool call start", "tool", "status")
 	want := []string{
-		"INFO tool call start tool=cram_attempt_record",
+		"INFO tool call start tool=cram_attempt_create",
 		"ERROR error",
 		"INFO tool call end",
 		"INFO request end status=200",

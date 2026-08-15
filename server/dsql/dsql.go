@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
@@ -20,12 +19,10 @@ const (
 )
 
 var (
-	ErrTopicNotFound       = errors.New("topic not found")
-	ErrAttemptNotFound     = errors.New("attempt not found")
-	ErrConceptContentEmpty = errors.New("concept content required")
-	ErrTooManyConcepts     = errors.New("too many concepts")
-	ErrInvalidSplit        = errors.New("invalid split")
-	ErrInvalidGrant        = errors.New("invalid grant")
+	ErrTopicNotFound   = errors.New("topic not found")
+	ErrConceptNotFound = errors.New("concept not found")
+	ErrAttemptNotFound = errors.New("attempt not found")
+	ErrInvalidGrant    = errors.New("invalid grant")
 )
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
@@ -332,507 +329,269 @@ func rotateRefreshGrant(
 	return grant, nil
 }
 
-const MaxAttempts = 5
-
-const MaxConcepts = 100
-
-const RetryWindow = time.Minute
-
 type Topic struct {
 	Id      string
-	Slug    string
-	Content string
-}
-
-type Concept struct {
-	Id      string
-	Slug    string
 	Content string
 }
 
 type Attempt struct {
-	Id        string
-	ConceptId string
 	CreatedAt time.Time
 	Question  string
 	Answer    string
 	Score     int
 }
 
-type TopicContents struct {
-	Topic    Topic
-	Concepts []Concept
-	Attempts map[string][]Attempt
+type TopicDetail struct {
+	Content    string
+	ConceptIds []string
+	Attempts   map[string][]Attempt
 }
 
 type NewAttempt struct {
-	UserId         string
-	TopicSlug      string
-	ConceptSlug    string
-	ConceptContent string
-	Question       string
-	Answer         string
-	Score          int
-}
-
-type NewTopic struct {
-	Slug         string
-	Content      string
-	ConceptSlugs []string
-}
-
-type RecordedAttempt struct {
-	Contents  TopicContents
+	UserId    string
 	ConceptId string
+	Question  string
+	Answer    string
+	Score     int
 }
 
-func ListTopicSlugs(
+func isId(s string) bool {
+	return uuid.Validate(s) == nil
+}
+
+func ListTopics(
 	ctx context.Context, pool *pgxpool.Pool, userId string,
-) ([]string, error) {
-	var slugs []string
+) ([]Topic, error) {
+	var topics []Topic
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		slugs, err = listTopicSlugs(ctx, tx, userId)
+		rows, err := tx.Query(ctx,
+			"SELECT id, content FROM topics WHERE user_id = $1 ORDER BY id",
+			userId)
+		if err != nil {
+			return err
+		}
+		topics, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Topic])
 		return err
 	})
-	return slugs, err
+	return topics, err
 }
 
-func listTopicSlugs(
-	ctx context.Context, tx pgx.Tx, userId string,
+func GetTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
+) (TopicDetail, error) {
+	var detail TopicDetail
+	if !isId(topicId) {
+		return detail, ErrTopicNotFound
+	}
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			"SELECT content FROM topics WHERE id = $1 AND user_id = $2",
+			topicId, userId).Scan(&detail.Content)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTopicNotFound
+		}
+		if err != nil {
+			return err
+		}
+		detail.ConceptIds, err = listConceptIds(ctx, tx, topicId)
+		if err != nil {
+			return err
+		}
+		detail.Attempts, err = listAttempts(ctx, tx, topicId)
+		return err
+	})
+	return detail, err
+}
+
+func CreateTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, content string,
+) (string, error) {
+	topicId := uuid.NewString()
+	err := execWithRetry(ctx, pool,
+		"INSERT INTO topics (id, user_id, content) VALUES ($1, $2, $3)",
+		topicId, userId, content)
+	return topicId, err
+}
+
+func UpdateTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId, content string,
+) error {
+	if !isId(topicId) {
+		return ErrTopicNotFound
+	}
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			"UPDATE topics SET content = $1 WHERE id = $2 AND user_id = $3",
+			content, topicId, userId)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTopicNotFound
+		}
+		return nil
+	})
+}
+
+func DeleteTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
+) error {
+	if !isId(topicId) {
+		return ErrTopicNotFound
+	}
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx,
+			"SELECT 1 FROM topics WHERE id = $1 AND user_id = $2",
+			topicId, userId).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTopicNotFound
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM attempts
+			WHERE concept_id IN (SELECT id FROM concepts WHERE topic_id = $1)
+		`, topicId)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM concepts WHERE topic_id = $1", topicId)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM topics WHERE id = $1", topicId)
+		return err
+	})
+}
+
+func CreateConcept(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
+) (string, error) {
+	if !isId(topicId) {
+		return "", ErrTopicNotFound
+	}
+	conceptId := uuid.NewString()
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO concepts (id, topic_id)
+			SELECT $1, id FROM topics WHERE id = $2 AND user_id = $3
+		`, conceptId, topicId, userId)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTopicNotFound
+		}
+		return nil
+	})
+	return conceptId, err
+}
+
+func DeleteConcept(
+	ctx context.Context, pool *pgxpool.Pool, userId, conceptId string,
+) error {
+	if !isId(conceptId) {
+		return ErrConceptNotFound
+	}
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1 FROM concepts c JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = $1 AND t.user_id = $2
+		`, conceptId, userId).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrConceptNotFound
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM attempts WHERE concept_id = $1", conceptId)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM concepts WHERE id = $1", conceptId)
+		return err
+	})
+}
+
+func CreateAttempt(
+	ctx context.Context, pool *pgxpool.Pool, in NewAttempt, now time.Time,
+) (string, error) {
+	if !isId(in.ConceptId) {
+		return "", ErrConceptNotFound
+	}
+	attemptId := uuid.NewString()
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO attempts
+				(id, concept_id, created_at, question, answer, score)
+			SELECT @id, c.id, @created_at, @question, @answer, @score
+			FROM concepts c JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"id":         attemptId,
+			"concept_id": in.ConceptId,
+			"user_id":    in.UserId,
+			"created_at": now,
+			"question":   in.Question,
+			"answer":     in.Answer,
+			"score":      in.Score,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrConceptNotFound
+		}
+		return nil
+	})
+	return attemptId, err
+}
+
+func UpdateAttempt(
+	ctx context.Context, pool *pgxpool.Pool, userId, attemptId string, score int,
+) error {
+	if !isId(attemptId) {
+		return ErrAttemptNotFound
+	}
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE attempts SET score = $1
+			WHERE id = $2 AND concept_id IN (
+				SELECT c.id FROM concepts c JOIN topics t ON t.id = c.topic_id
+				WHERE t.user_id = $3
+			)
+		`, score, attemptId, userId)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAttemptNotFound
+		}
+		return nil
+	})
+}
+
+func listConceptIds(
+	ctx context.Context, tx pgx.Tx, topicId string,
 ) ([]string, error) {
 	rows, err := tx.Query(ctx,
-		"SELECT slug FROM topics WHERE user_id = $1 ORDER BY slug", userId)
+		"SELECT id FROM concepts WHERE topic_id = $1 ORDER BY id", topicId)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func GetTopicContents(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
-) (TopicContents, error) {
-	var contents TopicContents
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		contents, err = getTopicContents(ctx, tx, userId, topicSlug)
-		return err
-	})
-	return contents, err
-}
-
-func getTopicContents(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) (TopicContents, error) {
-	var contents TopicContents
-
-	topic, err := getTopic(ctx, tx, userId, topicSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return contents, ErrTopicNotFound
-	}
-	if err != nil {
-		return contents, err
-	}
-	contents.Topic = topic
-	contents.Concepts, err = listConcepts(ctx, tx, topic.Id)
-	if err != nil {
-		return contents, err
-	}
-	contents.Attempts, err = listAttempts(ctx, tx, topic.Id)
-	return contents, err
-}
-
-func UpsertTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug, content string,
-) error {
-	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := upsertTopic(ctx, tx, userId, topicSlug, content)
-		return err
-	})
-}
-
-func DeleteTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicSlug string,
-) error {
-	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		return deleteTopic(ctx, tx, userId, topicSlug)
-	})
-}
-
-func deleteTopic(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) error {
-	topicId, err := getTopicId(ctx, tx, userId, topicSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrTopicNotFound
-	}
-	if err != nil {
-		return err
-	}
-	return deleteTopicById(ctx, tx, topicId)
-}
-
-func RecordAttempt(
-	ctx context.Context, pool *pgxpool.Pool, in NewAttempt, now time.Time,
-) (RecordedAttempt, error) {
-	var recorded RecordedAttempt
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		recorded, err = recordAttempt(ctx, tx, in, now)
-		return err
-	})
-	return recorded, err
-}
-
-func recordAttempt(
-	ctx context.Context, tx pgx.Tx, in NewAttempt, now time.Time,
-) (RecordedAttempt, error) {
-	contents, err := getTopicContents(ctx, tx, in.UserId, in.TopicSlug)
-	if err != nil {
-		return RecordedAttempt{}, err
-	}
-
-	at := slices.IndexFunc(contents.Concepts, func(c Concept) bool {
-		return c.Slug == in.ConceptSlug
-	})
-	if at < 0 {
-		if in.ConceptContent == "" {
-			return RecordedAttempt{}, ErrConceptContentEmpty
-		}
-		if len(contents.Concepts) >= MaxConcepts {
-			return RecordedAttempt{}, ErrTooManyConcepts
-		}
-		c, err := insertConcept(ctx, tx, contents.Topic.Id, Concept{
-			Slug:    in.ConceptSlug,
-			Content: in.ConceptContent,
-		})
-		if err != nil {
-			return RecordedAttempt{}, err
-		}
-		at = len(contents.Concepts)
-		contents.Concepts = append(contents.Concepts, c)
-	}
-	conceptId := contents.Concepts[at].Id
-
-	if in.ConceptContent != "" &&
-		in.ConceptContent != contents.Concepts[at].Content {
-		err := updateConceptContent(ctx, tx, conceptId, in.ConceptContent)
-		if err != nil {
-			return RecordedAttempt{}, err
-		}
-		contents.Concepts[at].Content = in.ConceptContent
-	}
-
-	a := Attempt{
-		ConceptId: conceptId,
-		CreatedAt: now,
-		Question:  in.Question,
-		Answer:    in.Answer,
-		Score:     in.Score,
-	}
-	if !hasRecentDuplicate(contents.Attempts[conceptId], a, now) {
-		a, err = insertAttempt(ctx, tx, a)
-		if err != nil {
-			return RecordedAttempt{}, err
-		}
-		kept := append(contents.Attempts[conceptId], a)
-		for len(kept) > MaxAttempts {
-			if err := deleteAttempt(ctx, tx, kept[0].Id); err != nil {
-				return RecordedAttempt{}, err
-			}
-			kept = kept[1:]
-		}
-		contents.Attempts[conceptId] = kept
-	}
-	recorded := RecordedAttempt{Contents: contents, ConceptId: conceptId}
-	return recorded, nil
-}
-
-func hasRecentDuplicate(attempts []Attempt, a Attempt, now time.Time) bool {
-	for _, p := range attempts {
-		if p.Question == a.Question && p.Answer == a.Answer &&
-			p.Score == a.Score && now.Sub(p.CreatedAt) < RetryWindow {
-			return true
-		}
-	}
-	return false
-}
-
-func RescoreLastAttempt(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId, topicSlug, conceptSlug string, score int,
-) error {
-	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		return rescoreLastAttempt(
-			ctx, tx, userId, topicSlug, conceptSlug, score)
-	})
-}
-
-func rescoreLastAttempt(
-	ctx context.Context, tx pgx.Tx,
-	userId, topicSlug, conceptSlug string, score int,
-) error {
-	topicId, err := getTopicId(ctx, tx, userId, topicSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrTopicNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	conceptId, err := getConceptId(ctx, tx, topicId, conceptSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrAttemptNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	attemptId, err := getLastAttemptId(ctx, tx, conceptId)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrAttemptNotFound
-	}
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx,
-		"UPDATE attempts SET score = $1 WHERE id = $2", score, attemptId)
-	return err
-}
-
-func SplitTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, sourceSlug string,
-	into []NewTopic,
-) error {
-	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		return splitTopic(ctx, tx, userId, sourceSlug, into)
-	})
-}
-
-func splitTopic(
-	ctx context.Context, tx pgx.Tx, userId, sourceSlug string, into []NewTopic,
-) error {
-	sourceId, err := getTopicId(ctx, tx, userId, sourceSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrTopicNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	if err := checkNewSlugs(ctx, tx, userId, sourceSlug, into); err != nil {
-		return err
-	}
-
-	concepts, err := listConcepts(ctx, tx, sourceId)
-	if err != nil {
-		return err
-	}
-	if err := checkConceptMoves(concepts, into); err != nil {
-		return err
-	}
-
-	kept, err := moveConcepts(ctx, tx, userId, sourceId, into, concepts)
-	if err != nil || kept {
-		return err
-	}
-	return deleteTopicById(ctx, tx, sourceId)
-}
-
-func checkNewSlugs(
-	ctx context.Context, tx pgx.Tx, userId, sourceSlug string, into []NewTopic,
-) error {
-	for _, nt := range into {
-		if nt.Slug == sourceSlug {
-			continue
-		}
-		taken, err := isTopicSlugTaken(ctx, tx, userId, nt.Slug)
-		if err != nil {
-			return err
-		}
-		if taken {
-			return fmt.Errorf(
-				"%w: topic %q already exists", ErrInvalidSplit, nt.Slug)
-		}
-	}
-	return nil
-}
-
-func checkConceptMoves(concepts []Concept, into []NewTopic) error {
-	moved := map[string]bool{}
-	for _, nt := range into {
-		for _, slug := range nt.ConceptSlugs {
-			at := slices.IndexFunc(concepts, func(c Concept) bool {
-				return c.Slug == slug
-			})
-			if at < 0 {
-				return fmt.Errorf("%w: the topic has no concept %q",
-					ErrInvalidSplit, slug)
-			}
-			moved[slug] = true
-		}
-	}
-	for _, c := range concepts {
-		if !moved[c.Slug] {
-			return fmt.Errorf("%w: concept %q is not assigned to a new topic",
-				ErrInvalidSplit, c.Slug)
-		}
-	}
-	return nil
-}
-
-func moveConcepts(
-	ctx context.Context, tx pgx.Tx, userId, sourceId string, into []NewTopic,
-	concepts []Concept,
-) (bool, error) {
-	ids := map[string]string{}
-	for _, c := range concepts {
-		ids[c.Slug] = c.Id
-	}
-	kept := false
-	for _, nt := range into {
-		topicId, err := upsertTopic(ctx, tx, userId, nt.Slug, nt.Content)
-		if err != nil {
-			return false, err
-		}
-		kept = kept || topicId == sourceId
-		for _, slug := range nt.ConceptSlugs {
-			if err := updateConceptTopic(ctx, tx, ids[slug], topicId); err != nil {
-				return false, err
-			}
-		}
-	}
-	return kept, nil
-}
-
-func getTopic(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) (Topic, error) {
-	t := Topic{Slug: topicSlug}
-	err := tx.QueryRow(ctx,
-		"SELECT id, content FROM topics WHERE user_id = $1 AND slug = $2",
-		userId, topicSlug).Scan(&t.Id, &t.Content)
-	return t, err
-}
-
-func getTopicId(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx,
-		"SELECT id FROM topics WHERE user_id = $1 AND slug = $2",
-		userId, topicSlug).Scan(&id)
-	return id, err
-}
-
-func isTopicSlugTaken(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug string,
-) (bool, error) {
-	_, err := getTopicId(ctx, tx, userId, topicSlug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func upsertTopic(
-	ctx context.Context, tx pgx.Tx, userId, topicSlug, content string,
-) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `
-		INSERT INTO topics (id, user_id, slug, content)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id, slug) DO UPDATE SET content = EXCLUDED.content
-		RETURNING id
-	`, uuid.NewString(), userId, topicSlug, content).Scan(&id)
-	return id, err
-}
-
-func deleteTopicById(ctx context.Context, tx pgx.Tx, topicId string) error {
-	_, err := tx.Exec(ctx, `
-		DELETE FROM attempts
-		WHERE concept_id IN (SELECT id FROM concepts WHERE topic_id = $1)
-	`, topicId)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, "DELETE FROM concepts WHERE topic_id = $1", topicId)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, "DELETE FROM topics WHERE id = $1", topicId)
-	return err
-}
-
-func listConcepts(
-	ctx context.Context, tx pgx.Tx, topicId string,
-) ([]Concept, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id, slug, content FROM concepts
-		WHERE topic_id = $1
-		ORDER BY slug
-	`, topicId)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var concepts []Concept
-	for rows.Next() {
-		var c Concept
-		if err := rows.Scan(&c.Id, &c.Slug, &c.Content); err != nil {
-			return nil, err
-		}
-		concepts = append(concepts, c)
-	}
-	return concepts, rows.Err()
-}
-
-func getConceptId(
-	ctx context.Context, tx pgx.Tx, topicId, conceptSlug string,
-) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx,
-		"SELECT id FROM concepts WHERE topic_id = $1 AND slug = $2",
-		topicId, conceptSlug).Scan(&id)
-	return id, err
-}
-
-func insertConcept(
-	ctx context.Context, tx pgx.Tx, topicId string, c Concept,
-) (Concept, error) {
-	c.Id = uuid.NewString()
-	_, err := tx.Exec(ctx, `
-		INSERT INTO concepts (id, topic_id, slug, content)
-		VALUES ($1, $2, $3, $4)
-	`, c.Id, topicId, c.Slug, c.Content)
-	return c, err
-}
-
-func updateConceptContent(
-	ctx context.Context, tx pgx.Tx, conceptId, content string,
-) error {
-	_, err := tx.Exec(ctx,
-		"UPDATE concepts SET content = $1 WHERE id = $2", content, conceptId)
-	return err
-}
-
-func updateConceptTopic(
-	ctx context.Context, tx pgx.Tx, conceptId, topicId string,
-) error {
-	_, err := tx.Exec(ctx,
-		"UPDATE concepts SET topic_id = $1 WHERE id = $2", topicId, conceptId)
-	return err
-}
-
 func listAttempts(
 	ctx context.Context, tx pgx.Tx, topicId string,
 ) (map[string][]Attempt, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.id, a.concept_id, a.created_at, a.question, a.answer, a.score
+		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
 		FROM attempts a JOIN concepts c ON c.id = a.concept_id
 		WHERE c.topic_id = $1
 		ORDER BY a.created_at, a.id
@@ -844,40 +603,13 @@ func listAttempts(
 
 	attempts := map[string][]Attempt{}
 	for rows.Next() {
+		var conceptId string
 		var a Attempt
-		if err := rows.Scan(&a.Id, &a.ConceptId, &a.CreatedAt,
+		if err := rows.Scan(&conceptId, &a.CreatedAt,
 			&a.Question, &a.Answer, &a.Score); err != nil {
 			return nil, err
 		}
-		attempts[a.ConceptId] = append(attempts[a.ConceptId], a)
+		attempts[conceptId] = append(attempts[conceptId], a)
 	}
 	return attempts, rows.Err()
-}
-
-func getLastAttemptId(
-	ctx context.Context, tx pgx.Tx, conceptId string,
-) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM attempts
-		WHERE concept_id = $1
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1
-	`, conceptId).Scan(&id)
-	return id, err
-}
-
-func insertAttempt(ctx context.Context, tx pgx.Tx, a Attempt) (Attempt, error) {
-	a.Id = uuid.NewString()
-	_, err := tx.Exec(ctx, `
-		INSERT INTO attempts
-			(id, concept_id, created_at, question, answer, score)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, a.Id, a.ConceptId, a.CreatedAt, a.Question, a.Answer, a.Score)
-	return a, err
-}
-
-func deleteAttempt(ctx context.Context, tx pgx.Tx, attemptId string) error {
-	_, err := tx.Exec(ctx, "DELETE FROM attempts WHERE id = $1", attemptId)
-	return err
 }

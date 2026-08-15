@@ -104,6 +104,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 		runMigration3,
 		runMigration4,
 		runMigration5,
+		runMigration6,
 	}
 	for i, f := range fs {
 		v := i + 1
@@ -280,6 +281,56 @@ func runMigration5(
 			UNIQUE (user_id, client_id)
 		)
 	`})
+}
+
+func runMigration6(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+) error {
+	err := ExecDDL(ctx, pool, []string{`
+		DROP TABLE IF EXISTS attempts
+	`, `
+		DROP TABLE IF EXISTS concepts
+	`, `
+		DROP TABLE IF EXISTS topics
+	`, `
+		CREATE TABLE IF NOT EXISTS topics (
+			id      uuid NOT NULL,
+			user_id uuid NOT NULL,
+			content text NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS concepts (
+			id       uuid NOT NULL,
+			topic_id uuid NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS attempts (
+			id         uuid        NOT NULL,
+			concept_id uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			question   text        NOT NULL,
+			answer     text        NOT NULL,
+			score      integer     NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`})
+	if err != nil {
+		return err
+	}
+	err = createIndex(
+		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
+	if err != nil {
+		return err
+	}
+	err = createIndex(
+		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
+	if err != nil {
+		return err
+	}
+	return createIndex(
+		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
 func createIndex(
