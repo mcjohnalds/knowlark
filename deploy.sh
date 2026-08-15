@@ -105,11 +105,8 @@ if [ -z "$cipher" ]; then
   deploy_stack "$cipher" || die "cloudformation deploy failed"
 fi
 
-db_endpoint=$(output "$region" "$stack" MainClusterEndpoint)
-[ -n "$db_endpoint" ] || die "the stack is missing an output"
-
 echo "Migrating the database."
-DB_ENDPOINT=$db_endpoint go run ./server migrate || die "migrate failed"
+./invoke-ops.sh migrate || die "migrate failed"
 
 test_bucket=$(output "$region" "$stack" TestBucket)
 inspector=$(output "$region" "$stack" InspectorClientId)

@@ -164,15 +164,12 @@ Expect 401, 401, then 400 with a message about the metadata document.
 
 ## 10. Clean up
 
-Run the delete command from the repo. Give it the `sub` from step 6.
+Run the ops script from the repo. Give it the `sub` from step 6.
 
 ```
 agent-browser close
 aws cognito-idp admin-delete-user --region $region --user-pool-id "$pool" \
   --username "$user"
-db_endpoint=$(aws cloudformation describe-stacks --region $region \
-  --stack-name cram --output text \
-  --query "Stacks[0].Outputs[?OutputKey=='MainClusterEndpoint'].OutputValue")
-DB_ENDPOINT=$db_endpoint go run ./server delete-user "$sub"
+./invoke-ops.sh delete-user "$sub"
 rm -f /tmp/cb.txt
 ```

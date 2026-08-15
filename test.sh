@@ -18,7 +18,7 @@ validate() {
 cd "$(dirname "$0")" || die "cannot find the repo"
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
-shfmt -i 2 -ci -l deploy.sh deploy-lambda.sh test.sh ||
+shfmt -i 2 -ci -l deploy.sh deploy-lambda.sh invoke-ops.sh test.sh ||
   die "shfmt failed"
 
 prettier --check --prose-wrap always $(git ls-files '*.md') >/dev/null ||

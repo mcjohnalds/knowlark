@@ -33,6 +33,15 @@ AWS_PROFILE=sandbox ./deploy-lambda.sh
 
 It's much faster.
 
+## Ops
+
+The ops Lambda runs admin commands:
+
+```
+AWS_PROFILE=sandbox ./invoke-ops.sh migrate
+AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
+```
+
 ## Test
 
 ```

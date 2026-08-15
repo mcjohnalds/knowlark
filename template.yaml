@@ -35,6 +35,12 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-main
       RetentionInDays: 90
 
+  OpsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-ops
+      RetentionInDays: 90
+
   SigningKmsKey:
     Type: AWS::KMS::Key
     Properties:
@@ -119,6 +125,25 @@ Resources:
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
+          DB_ENDPOINT: !GetAtt MainCluster.Endpoint
+
+  OpsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: OpsLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-ops
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 600
+      Role: !GetAtt Role.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          HANDLER: ops
           DB_ENDPOINT: !GetAtt MainCluster.Endpoint
 
   Url:
