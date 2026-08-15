@@ -31,7 +31,6 @@ go test ./... || die "go test failed"
 node --test edge/ >/dev/null || die "the edge tests failed"
 
 validate us-west-2 template.yaml
-validate us-west-2 db.yaml
 validate us-east-1 edge.yaml
 
 echo "Done."

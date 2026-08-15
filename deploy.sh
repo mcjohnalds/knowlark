@@ -72,21 +72,6 @@ cert=$(output us-east-1 "$stack-edge" CertificateArn)
 edge=$(output us-east-1 "$stack-edge" EdgeFunctionArn)
 [ -n "$cert" ] && [ -n "$edge" ] || die "the edge stack is missing an output"
 
-echo "Deploying the database stacks."
-for db in "$stack-db" "$stack-db-test"; do
-  aws cloudformation deploy --region "$region" --stack-name "$db" \
-    --template-file db.yaml --no-fail-on-empty-changeset ||
-    die "cannot deploy $db"
-done
-
-db_arn=$(output "$region" "$stack-db" ClusterArn)
-db_endpoint=$(output "$region" "$stack-db" Endpoint)
-[ -n "$db_arn" ] && [ -n "$db_endpoint" ] ||
-  die "the database stack is missing an output"
-
-echo "Migrating the database."
-DB_ENDPOINT=$db_endpoint go run ./server migrate || die "migrate failed"
-
 parameter() {
   aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
     --query "Stacks[0].Parameters[?ParameterKey=='$3'].ParameterValue" \
@@ -106,7 +91,6 @@ deploy_stack() {
     --no-fail-on-empty-changeset --parameter-overrides \
     "CodeBucket=$bucket" "CodeKey=$key" "DomainName=$domain" \
     "HostedZoneId=$zone_id" "CertificateArn=$cert" "EdgeFunctionArn=$edge" \
-    "DbClusterArn=$db_arn" "DbEndpoint=$db_endpoint" \
     "SigningKeyCiphertext=$1"
 }
 
@@ -120,6 +104,12 @@ if [ -z "$cipher" ]; then
   cipher=$(generate_signing_key) || die "cannot generate the signing key"
   deploy_stack "$cipher" || die "cloudformation deploy failed"
 fi
+
+db_endpoint=$(output "$region" "$stack" MainClusterEndpoint)
+[ -n "$db_endpoint" ] || die "the stack is missing an output"
+
+echo "Migrating the database."
+DB_ENDPOINT=$db_endpoint go run ./server migrate || die "migrate failed"
 
 test_bucket=$(output "$region" "$stack" TestBucket)
 inspector=$(output "$region" "$stack" InspectorClientId)

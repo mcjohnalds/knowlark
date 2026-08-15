@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Cram MCP server, its CloudFront distribution, and its Cognito user pool.
+Description: Cram MCP server, its database, its CloudFront distribution, and its Cognito user pool.
 
 Parameters:
   CodeBucket:
@@ -14,15 +14,21 @@ Parameters:
     Type: String
   EdgeFunctionArn:
     Type: String
-  DbClusterArn:
-    Type: String
-  DbEndpoint:
-    Type: String
   SigningKeyCiphertext:
     Type: String
     Default: ""
 
 Resources:
+  MainCluster:
+    Type: AWS::DSQL::Cluster
+    Properties:
+      DeletionProtectionEnabled: false
+
+  TestCluster:
+    Type: AWS::DSQL::Cluster
+    Properties:
+      DeletionProtectionEnabled: false
+
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -91,7 +97,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: dsql:DbConnectAdmin
-                Resource: !Ref DbClusterArn
+                Resource: !GetAtt MainCluster.ResourceArn
 
   Function:
     Type: AWS::Lambda::Function
@@ -113,7 +119,7 @@ Resources:
           COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
-          DB_ENDPOINT: !Ref DbEndpoint
+          DB_ENDPOINT: !GetAtt MainCluster.Endpoint
 
   Url:
     Type: AWS::Lambda::Url
@@ -270,6 +276,10 @@ Outputs:
     Value: !Sub https://${DomainName}/login
   UserPoolId:
     Value: !Ref UserPool
+  MainClusterEndpoint:
+    Value: !GetAtt MainCluster.Endpoint
+  TestClusterEndpoint:
+    Value: !GetAtt TestCluster.Endpoint
   SigningKmsKeyArn:
     Value: !GetAtt SigningKmsKey.Arn
   TestBucket:

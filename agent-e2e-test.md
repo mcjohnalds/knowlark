@@ -171,8 +171,8 @@ agent-browser close
 aws cognito-idp admin-delete-user --region $region --user-pool-id "$pool" \
   --username "$user"
 db_endpoint=$(aws cloudformation describe-stacks --region $region \
-  --stack-name cram-db --output text \
-  --query "Stacks[0].Outputs[?OutputKey=='Endpoint'].OutputValue")
+  --stack-name cram --output text \
+  --query "Stacks[0].Outputs[?OutputKey=='MainClusterEndpoint'].OutputValue")
 DB_ENDPOINT=$db_endpoint go run ./server delete-user "$sub"
 rm -f /tmp/cb.txt
 ```

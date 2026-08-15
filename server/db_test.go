@@ -21,7 +21,7 @@ import (
 
 const (
 	testRegion  = "us-west-2"
-	testStack   = "cram-db-test"
+	testStack   = "cram"
 	testTimeout = 10 * time.Second
 	testSetup   = 5 * time.Minute
 	testConns   = 16
@@ -148,12 +148,13 @@ func testEndpoint() (string, error) {
 	}
 	for _, s := range out.Stacks {
 		for _, o := range s.Outputs {
-			if aws.ToString(o.OutputKey) == "Endpoint" {
+			if aws.ToString(o.OutputKey) == "TestClusterEndpoint" {
 				return aws.ToString(o.OutputValue), nil
 			}
 		}
 	}
-	return "", fmt.Errorf("stack %s has no Endpoint output", testStack)
+	return "", fmt.Errorf(
+		"stack %s has no TestClusterEndpoint output", testStack)
 }
 
 func TestMigrateRunsTwice(t *testing.T) {
