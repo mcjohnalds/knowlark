@@ -406,19 +406,6 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	server.AddReceivingMiddleware(logMiddleware(log))
 
-	server.AddPrompt(&mcp.Prompt{
-		Name:        "cram-quiz",
-		Title:       "Quiz me",
-		Description: "Ask a quiz question.",
-	}, func(context.Context, *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-		return &mcp.GetPromptResult{
-			Messages: []*mcp.PromptMessage{{
-				Role:    "user",
-				Content: &mcp.TextContent{Text: "Quiz me."},
-			}},
-		}, nil
-	})
-
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
 		Description: "List every topic and the start of its content.",

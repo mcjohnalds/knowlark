@@ -31,8 +31,6 @@ import (
 )
 
 const (
-	scopeCram = "cram"
-
 	accessLife   = time.Hour
 	codeLife     = time.Minute
 	sessionLife  = 30 * 24 * time.Hour
@@ -135,10 +133,8 @@ func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
 type claims struct {
 	Typ      string `json:"typ"`
 	Exp      int64  `json:"exp,omitempty"`
-	Iss      string `json:"iss,omitempty"`
 	Aud      string `json:"aud,omitempty"`
 	Sub      string `json:"sub,omitempty"`
-	Scope    string `json:"scope,omitempty"`
 	Client   string `json:"client,omitempty"`
 	Nonce    string `json:"nonce,omitempty"`
 	Return   string `json:"return,omitempty"`
@@ -148,8 +144,9 @@ type claims struct {
 }
 
 func (a *authServer) sign(c *claims) string {
-	header := b64(`{"alg":"HS256","typ":"JWT"}`)
-	payload := b64(string(marshalBytes(c)))
+	header := base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(marshal(c)))
 	body := header + "." + payload
 	return body + "." + base64.RawURLEncoding.EncodeToString(a.mac(body))
 }
@@ -201,7 +198,6 @@ func (a *authServer) verifyToken(
 		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
 	}
 	return &sdkauth.TokenInfo{
-		Scopes:     strings.Fields(c.Scope),
 		Expiration: time.Unix(c.Exp, 0),
 		UserID:     c.Sub,
 	}, nil
@@ -209,15 +205,14 @@ func (a *authServer) verifyToken(
 
 func (a *authServer) requireToken(next http.Handler) http.Handler {
 	verified := sdkauth.RequireBearerToken(a.verifyToken, &sdkauth.RequireBearerTokenOptions{
-		Scopes:              []string{scopeCram},
 		ResourceMetadataURL: a.url("/.well-known/oauth-protected-resource"),
 	})(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := strings.Fields(r.Header.Get("Authorization"))
 		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
 			a.fail(r.Context(), errors.New("no bearer token"))
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q, scope=%q",
-				a.url("/.well-known/oauth-protected-resource"), scopeCram))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q",
+				a.url("/.well-known/oauth-protected-resource")))
 			http.Error(w, "no bearer token", http.StatusUnauthorized)
 			return
 		}
@@ -229,7 +224,6 @@ func (a *authServer) resourceMetadata() http.Handler {
 	return sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               a.resource(),
 		AuthorizationServers:   []string{a.cfg.baseURL},
-		ScopesSupported:        []string{scopeCram},
 		BearerMethodsSupported: []string{"header"},
 		ResourceName:           "Cram MCP",
 	})
@@ -244,7 +238,6 @@ func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 		"issuer":                                a.cfg.baseURL,
 		"authorization_endpoint":                a.url("/authorize"),
 		"token_endpoint":                        a.url("/token"),
-		"scopes_supported":                      []string{scopeCram},
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
@@ -427,15 +420,6 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 			state:    state,
 			code:     "invalid_request",
 			desc:     "code_challenge_method must be S256",
-		})
-		return
-	}
-	if s := q.Get("scope"); s != "" && s != scopeCram {
-		a.failRedirect(w, r, failRedirectOptions{
-			redirect: redirect,
-			state:    state,
-			code:     "invalid_scope",
-			desc:     "scope must be cram",
 		})
 		return
 	}
@@ -879,12 +863,10 @@ func (a *authServer) issue(
 	w http.ResponseWriter, user, grant uuid.UUID, rotation int,
 ) {
 	access := a.sign(&claims{
-		Typ:   "access",
-		Iss:   a.cfg.baseURL,
-		Aud:   a.resource(),
-		Sub:   user.String(),
-		Scope: scopeCram,
-		Exp:   time.Now().Add(accessLife).Unix(),
+		Typ: "access",
+		Aud: a.resource(),
+		Sub: user.String(),
+		Exp: time.Now().Add(accessLife).Unix(),
 	})
 	refresh := a.sign(&claims{
 		Typ:      "refresh",
@@ -896,32 +878,15 @@ func (a *authServer) issue(
 		"token_type":    "Bearer",
 		"expires_in":    int(accessLife.Seconds()),
 		"refresh_token": refresh,
-		"scope":         scopeCram,
 	})
 }
 
-func random(n int) []byte {
-	b := make([]byte, n)
+func token() string {
+	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	return b
-}
-
-func token() string {
-	return base64.RawURLEncoding.EncodeToString(random(32))
-}
-
-func b64(s string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(s))
-}
-
-func marshalBytes(v any) []byte {
-	b, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return b
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

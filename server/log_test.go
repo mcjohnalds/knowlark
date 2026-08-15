@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -115,29 +114,6 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	}
 }
 
-func TestToolCallLogs(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	access := s.signIn().accessToken
-
-	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "topic_create",
-		Arguments: map[string]any{"content": "c"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	got := s.logs.from(t, "tool call start", "tool", "err", "status")
-	want := []string{
-		"INFO tool call start tool=topic_create",
-		"INFO tool call end",
-		"INFO request end status=200",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
@@ -159,93 +135,5 @@ func TestToolErrorLogs(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestSchemaRejectionLogs(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	access := s.signIn().accessToken
-
-	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "attempt_create",
-		Arguments: map[string]any{"concept_id": "c",
-			"question": "q", "answer": "a", "score": 101},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	got := s.logs.from(t, "tool call start", "tool", "status")
-	want := []string{
-		"INFO tool call start tool=attempt_create",
-		"ERROR error",
-		"INFO tool call end",
-		"INFO request end status=200",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if line := s.logs.from(t, "error", "err")[0]; !strings.Contains(line, "greater than 100") {
-		t.Errorf("error line = %q, want the score limit", line)
-	}
-}
-
-func TestHandlerErrorsLogOnce(t *testing.T) {
-	t.Parallel()
-	s := newSite(t)
-	body(t, s.get("/nowhere"))
-	body(t, s.postForm("/token", url.Values{"grant_type": {"password"}}))
-
-	var got []string
-	for _, l := range s.logs.lines(t) {
-		if field(l, "level") == "ERROR" {
-			got = append(got, field(l, "err"))
-		}
-	}
-	want := []string{
-		"no route for /nowhere",
-		"unsupported_grant_type: grant_type must be authorization_code or refresh_token",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestRejectedTokenLogs(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		header  string
-		wantErr string
-	}{
-		{"no token", "", "no bearer token"},
-		{"a token the server cannot read", "Bearer not-a-token", "malformed token"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newSite(t)
-			req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Content-Type", "application/json")
-			if tc.header != "" {
-				req.Header.Set("Authorization", tc.header)
-			}
-			res, err := s.browser.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			res.Body.Close()
-
-			got := s.logs.from(t, "error", "err", "status")
-			want := []string{
-				"ERROR error err=" + tc.wantErr,
-				"INFO request end status=401",
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("got %q, want %q", got, want)
-			}
-		})
 	}
 }

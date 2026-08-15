@@ -140,7 +140,7 @@ func newSite(t *testing.T) *site {
 		baseURL:       server.URL,
 		cognitoDomain: cognito.URL,
 		cognitoClient: "cognito-client",
-		signingKey:    random(32),
+		signingKey:    []byte(token()),
 		fetch:         s.docs.fetch,
 	}
 	s.cfg = cfg
@@ -247,7 +247,6 @@ func (s *site) authorizeURL(clientId, challenge string) string {
 		"redirect_uri":          {redirectURI},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
-		"scope":                 {scopeCram},
 		"state":                 {"client-state"},
 	}.Encode()
 }
@@ -320,11 +319,10 @@ func (s *site) signer() *authServer {
 func (s *site) accessTokenFor(user string) string {
 	s.t.Helper()
 	return s.signer().sign(&claims{
-		Typ:   "access",
-		Aud:   s.url + "/mcp",
-		Sub:   user,
-		Scope: scopeCram,
-		Exp:   time.Now().Add(accessLife).Unix(),
+		Typ: "access",
+		Aud: s.url + "/mcp",
+		Sub: user,
+		Exp: time.Now().Add(accessLife).Unix(),
 	})
 }
 
@@ -467,8 +465,8 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, newLogger(io.Discard))
-	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp", Sub: "user-a",
-		Scope: scopeCram, Exp: 1 << 40})
+	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp",
+		Sub: "user-a", Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
 		t.Error("want a token addressed elsewhere to be rejected")
 	}
@@ -717,7 +715,8 @@ func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Sub = uuid.NewString()
-	forged := parts[0] + "." + b64(string(marshalBytes(&c))) + "." + parts[2]
+	forged := parts[0] + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(marshal(&c))) + "." + parts[2]
 
 	if got := s.mcpStatus(forged); got != http.StatusUnauthorized {
 		t.Errorf("a token with someone else's subject = %d, want 401", got)
@@ -728,11 +727,10 @@ func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	expired := s.signer().sign(&claims{
-		Typ:   "access",
-		Aud:   s.url + "/mcp",
-		Sub:   uuid.NewString(),
-		Scope: scopeCram,
-		Exp:   time.Now().Add(-time.Minute).Unix(),
+		Typ: "access",
+		Aud: s.url + "/mcp",
+		Sub: uuid.NewString(),
+		Exp: time.Now().Add(-time.Minute).Unix(),
 	})
 	if got := s.mcpStatus(expired); got != http.StatusUnauthorized {
 		t.Errorf("an expired access token = %d, want 401", got)

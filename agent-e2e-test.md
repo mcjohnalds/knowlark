@@ -46,7 +46,7 @@ enc() { jq -rn --arg v "$1" '$v|@uri'; }
 redirect=http://127.0.0.1:6276/oauth/callback
 url="$base/authorize?response_type=code&client_id=$(enc "$cid")\
 &redirect_uri=$(enc $redirect)&code_challenge=$chal&code_challenge_method=S256\
-&scope=cram&resource=$(enc $base/mcp)&state=test123"
+&resource=$(enc $base/mcp)&state=test123"
 ```
 
 Shell state does not survive between tool calls. Write these variables to a
@@ -99,8 +99,8 @@ tokens=$(curl -s -X POST "$base/token" -d grant_type=authorization_code \
 access=$(echo "$tokens" | jq -r .access_token)
 ```
 
-Decode the payload of the access token. Check that `aud` is `$base/mcp`, `scope`
-is `cram`, and `sub` is a Cognito user id.
+Decode the payload of the access token. Check that `aud` is `$base/mcp` and that
+`sub` is a user id.
 
 ## 7. Call the tools
 

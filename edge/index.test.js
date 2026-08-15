@@ -64,8 +64,7 @@ test("a request with no token gains no forwarded header", () => {
 });
 
 test("the renamed challenge goes back under its own name", () => {
-  const challenge =
-    'Bearer resource_metadata="https://x/.well-known", scope="cram"';
+  const challenge = 'Bearer resource_metadata="https://x/.well-known"';
   const response = onResponse({
     headers: {
       "x-amzn-remapped-www-authenticate": [

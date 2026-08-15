@@ -311,14 +311,3 @@ func TestScoreOutOfRange(t *testing.T) {
 		t.Errorf("want score range error, got %q", text(t, res))
 	}
 }
-
-func TestQuizPrompt(t *testing.T) {
-	t.Parallel()
-	res, err := connect(t).GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "cram-quiz"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.Messages[0].Content.(*mcp.TextContent).Text; got != "Quiz me." {
-		t.Errorf("prompt = %q", got)
-	}
-}
