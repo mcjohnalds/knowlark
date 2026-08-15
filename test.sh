@@ -6,12 +6,8 @@
 set -o pipefail
 
 die() {
-  echo "test: $*" >&2
+  echo "error: $*" >&2
   exit 1
-}
-
-unformatted() {
-  [ -z "$("$@")" ] || die "$1 wants changes, run it with -w"
 }
 
 validate() {
@@ -21,13 +17,14 @@ validate() {
 
 cd "$(dirname "$0")" || die "cannot find the repo"
 
-unformatted gofmt -l .
-unformatted shfmt -i 2 -ci -l deploy.sh deploy-lambda.sh test.sh
+[ -z "$(gofmt -l .)" ] || die "gofmt failed"
+shfmt -i 2 -ci -l deploy.sh deploy-lambda.sh test.sh ||
+  die "shfmt failed"
 
 prettier --check --prose-wrap always $(git ls-files '*.md') >/dev/null ||
-  die "markdown is not formatted"
+  die "prettier failed on markdown"
 prettier --check $(git ls-files '*.js' '*.json') >/dev/null ||
-  die "javascript is not formatted"
+  die "prettier failed on javascript"
 
 go vet ./... || die "go vet failed"
 go test ./... || die "go test failed"
