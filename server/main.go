@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -107,25 +108,29 @@ func countPassStreak(attempts []dsql.Attempt) int {
 	return n
 }
 
-func calcDueAt(attempts []dsql.Attempt) time.Time {
+func isDue(attempts []dsql.Attempt, now time.Time) bool {
 	if len(attempts) == 0 {
-		return time.Time{}
+		return true
 	}
 	i := min(countPassStreak(attempts), len(intervals)-1)
-	return attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
+	dueAt := attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
+	return !now.Before(dueAt)
 }
 
-func isDue(attempts []dsql.Attempt, now time.Time) bool {
-	dueAt := calcDueAt(attempts)
-	return dueAt.IsZero() || !now.Before(dueAt)
-}
-
-func head(s string) string {
+func getHead(s string) string {
 	r := []rune(s)
 	if len(r) <= headChars {
 		return s
 	}
 	return string(r[:headChars])
+}
+
+func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
+	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("missing user id: %w", err)
+	}
+	return userId, nil
 }
 
 type topicListIn struct{}
@@ -138,13 +143,17 @@ type topicHeadOut struct {
 func topicList(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
-	topics, err := dsql.ListTopics(ctx, db, req.Extra.TokenInfo.UserID)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topics, err := dsql.ListTopics(ctx, db, userId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot list the topics: %w", err)
 	}
 	out := []topicHeadOut{}
 	for _, t := range topics {
-		out = append(out, topicHeadOut{t.Id, head(t.Content)})
+		out = append(out, topicHeadOut{t.Id.String(), getHead(t.Content)})
 	}
 	return textResult(marshal(struct {
 		Topics []topicHeadOut `json:"topics"`
@@ -170,8 +179,15 @@ type conceptOut struct {
 func topicGet(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
-	detail, err := dsql.GetTopic(
-		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+	}
+	detail, err := dsql.GetTopic(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
 		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
 	}
@@ -187,8 +203,8 @@ func topicGet(
 		for _, a := range attempts {
 			out = append(out, attemptOut{a.Question, a.Answer, a.Score})
 		}
-		concepts = append(
-			concepts, conceptOut{conceptId, isDue(attempts, now), out})
+		concepts = append(concepts,
+			conceptOut{conceptId.String(), isDue(attempts, now), out})
 	}
 	return textResult(marshal(struct {
 		Content  string       `json:"content"`
@@ -203,14 +219,17 @@ type topicCreateIn struct {
 func topicCreate(
 	ctx context.Context, req *mcp.CallToolRequest, in topicCreateIn,
 ) (*mcp.CallToolResult, any, error) {
-	topicId, err := dsql.CreateTopic(
-		ctx, db, req.Extra.TokenInfo.UserID, in.Content)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := dsql.CreateTopic(ctx, db, userId, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot create the topic: %w", err)
 	}
 	return textResult(marshal(struct {
 		TopicId string `json:"topic_id"`
-	}{topicId})), nil, nil
+	}{topicId.String()})), nil, nil
 }
 
 type topicUpdateIn struct {
@@ -221,8 +240,15 @@ type topicUpdateIn struct {
 func topicUpdate(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.UpdateTopic(
-		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId, in.Content)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+	}
+	err = dsql.UpdateTopic(ctx, db, userId, topicId, in.Content)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
 		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
 	}
@@ -239,7 +265,15 @@ type topicDeleteIn struct {
 func topicDelete(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.DeleteTopic(ctx, db, req.Extra.TokenInfo.UserID, in.TopicId)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+	}
+	err = dsql.DeleteTopic(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
 		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
 	}
@@ -256,8 +290,15 @@ type conceptCreateIn struct {
 func conceptCreate(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
-	conceptId, err := dsql.CreateConcept(
-		ctx, db, req.Extra.TokenInfo.UserID, in.TopicId)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+	}
+	conceptId, err := dsql.CreateConcept(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
 		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
 	}
@@ -266,7 +307,7 @@ func conceptCreate(
 	}
 	return textResult(marshal(struct {
 		ConceptId string `json:"concept_id"`
-	}{conceptId})), nil, nil
+	}{conceptId.String()})), nil, nil
 }
 
 type conceptDeleteIn struct {
@@ -276,7 +317,15 @@ type conceptDeleteIn struct {
 func conceptDelete(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.DeleteConcept(ctx, db, req.Extra.TokenInfo.UserID, in.ConceptId)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
+	}
+	err = dsql.DeleteConcept(ctx, db, userId, conceptId)
 	if errors.Is(err, dsql.ErrConceptNotFound) {
 		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
 	}
@@ -296,9 +345,18 @@ type attemptCreateIn struct {
 func attemptCreate(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return errorResult("Unknown concept `%s`. Call `cram_concept_create` "+
+			"first.", in.ConceptId), nil, nil
+	}
 	attemptId, err := dsql.CreateAttempt(ctx, db, dsql.NewAttempt{
-		UserId:    req.Extra.TokenInfo.UserID,
-		ConceptId: in.ConceptId,
+		UserId:    userId,
+		ConceptId: conceptId,
 		Question:  in.Question,
 		Answer:    in.Answer,
 		Score:     in.Score,
@@ -312,7 +370,7 @@ func attemptCreate(
 	}
 	return textResult(marshal(struct {
 		AttemptId string `json:"attempt_id"`
-	}{attemptId})), nil, nil
+	}{attemptId.String()})), nil, nil
 }
 
 type attemptUpdateIn struct {
@@ -323,8 +381,15 @@ type attemptUpdateIn struct {
 func attemptUpdate(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
-	err := dsql.UpdateAttempt(
-		ctx, db, req.Extra.TokenInfo.UserID, in.AttemptId, in.Score)
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	attemptId, err := uuid.Parse(in.AttemptId)
+	if err != nil {
+		return errorResult("Unknown attempt `%s`.", in.AttemptId), nil, nil
+	}
+	err = dsql.UpdateAttempt(ctx, db, userId, attemptId, in.Score)
 	if errors.Is(err, dsql.ErrAttemptNotFound) {
 		return errorResult("Unknown attempt `%s`.", in.AttemptId), nil, nil
 	}

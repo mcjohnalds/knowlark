@@ -23,6 +23,7 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -480,7 +481,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) newCode(
-	ctx context.Context, user, client, redirect, challenge string,
+	ctx context.Context, user uuid.UUID, client, redirect, challenge string,
 ) (string, error) {
 	code := token()
 	err := dsql.InsertAuthorizationCode(ctx, a.pool, dsql.AuthorizationCode{
@@ -585,7 +586,7 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 		Name: sessionCookie,
 		Value: a.sign(&claims{
 			Typ: "session",
-			Sub: user,
+			Sub: user.String(),
 			Exp: time.Now().Add(sessionLife).Unix(),
 		}),
 		Path: "/", MaxAge: int(sessionLife.Seconds()),
@@ -648,16 +649,20 @@ func (a *authServer) cognitoUser(
 	return id.Sub, nil
 }
 
-func (a *authServer) session(r *http.Request) (string, bool) {
+func (a *authServer) session(r *http.Request) (uuid.UUID, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return "", false
+		return uuid.Nil, false
 	}
 	s, err := a.unsign(c.Value, "session")
 	if err != nil {
-		return "", false
+		return uuid.Nil, false
 	}
-	return s.Sub, true
+	user, err := uuid.Parse(s.Sub)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return user, true
 }
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
@@ -696,13 +701,13 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 </html>`))
 
 func (a *authServer) consentPage(
-	w http.ResponseWriter, r *http.Request,
-	user, name, client, redirect, ret string,
+	w http.ResponseWriter, r *http.Request, user uuid.UUID,
+	name, client, redirect, ret string,
 ) {
 	req := a.sign(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(redirectLife).Unix(),
-		Sub:    user,
+		Sub:    user.String(),
 		Client: client,
 		Return: ret,
 	})
@@ -720,7 +725,7 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
-	if err != nil || req.Sub != user {
+	if err != nil || req.Sub != user.String() {
 		a.failPage(w, r, http.StatusBadRequest, "This form is stale. Start again.", nil)
 		return
 	}
@@ -773,13 +778,17 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 
 func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	t, err := a.unsign(r.FormValue("refresh_token"), "refresh")
+	var grantId uuid.UUID
+	if err == nil {
+		grantId, err = uuid.Parse(t.Grant)
+	}
 	if err != nil {
 		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
 			"Unknown refresh token.", nil)
 		return
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
-		t.Grant, r.FormValue("client_id"), t.Rotation)
+		grantId, r.FormValue("client_id"), t.Rotation)
 	if errors.Is(err, dsql.ErrInvalidGrant) {
 		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
 			"Invalid refresh token. Authorize again.", nil)
@@ -794,19 +803,19 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) issue(
-	w http.ResponseWriter, user, grant string, rotation int,
+	w http.ResponseWriter, user, grant uuid.UUID, rotation int,
 ) {
 	access := a.sign(&claims{
 		Typ:   "access",
 		Iss:   a.cfg.baseURL,
 		Aud:   a.resource(),
-		Sub:   user,
+		Sub:   user.String(),
 		Scope: scopeCram,
 		Exp:   time.Now().Add(accessLife).Unix(),
 	})
 	refresh := a.sign(&claims{
 		Typ:      "refresh",
-		Grant:    grant,
+		Grant:    grant.String(),
 		Rotation: rotation,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{

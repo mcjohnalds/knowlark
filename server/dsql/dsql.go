@@ -58,7 +58,7 @@ func execWithRetry(
 
 type AuthorizationCode struct {
 	Hash      string
-	UserId    string
+	UserId    uuid.UUID
 	ClientId  string
 	Redirect  string
 	Challenge string
@@ -66,16 +66,16 @@ type AuthorizationCode struct {
 }
 
 type Grant struct {
-	Id       string
-	UserId   string
+	Id       uuid.UUID
+	UserId   uuid.UUID
 	ClientId string
 	Rotation int
 }
 
 func EnsureUser(
 	ctx context.Context, pool *pgxpool.Pool, cognitoSub string,
-) (string, error) {
-	var userId string
+) (uuid.UUID, error) {
+	var userId uuid.UUID
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		userId, err = ensureUser(ctx, tx, cognitoSub)
@@ -86,17 +86,17 @@ func EnsureUser(
 
 func ensureUser(
 	ctx context.Context, tx pgx.Tx, cognitoSub string,
-) (string, error) {
-	var userId string
+) (uuid.UUID, error) {
+	var userId uuid.UUID
 	err := tx.QueryRow(ctx,
 		"SELECT id FROM users WHERE cognito_sub = $1", cognitoSub).Scan(&userId)
 	if err == nil {
 		return userId, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return uuid.Nil, err
 	}
-	userId = uuid.NewString()
+	userId = uuid.New()
 	_, err = tx.Exec(ctx, `
 		INSERT INTO users (id, cognito_sub, created_at)
 		VALUES ($1, $2, now())
@@ -128,9 +128,9 @@ func insertAuthorizationCode(
 			@redirect_uri, @code_challenge, false, @expires_at
 		)
 	`, pgx.NamedArgs{
-		"id":             uuid.NewString(),
+		"id":             uuid.New(),
 		"code_hash":      in.Hash,
-		"grant_id":       uuid.NewString(),
+		"grant_id":       uuid.New(),
 		"user_id":        in.UserId,
 		"client_id":      in.ClientId,
 		"redirect_uri":   in.Redirect,
@@ -141,7 +141,7 @@ func insertAuthorizationCode(
 }
 
 func AllowClient(
-	ctx context.Context, pool *pgxpool.Pool, userId, clientId string,
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
 ) error {
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		return allowClient(ctx, tx, userId, clientId)
@@ -153,18 +153,18 @@ func AllowClient(
 }
 
 func allowClient(
-	ctx context.Context, tx pgx.Tx, userId, clientId string,
+	ctx context.Context, tx pgx.Tx, userId uuid.UUID, clientId string,
 ) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO authorized_clients (id, user_id, client_id)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id, client_id) DO NOTHING
-	`, uuid.NewString(), userId, clientId)
+	`, uuid.New(), userId, clientId)
 	return err
 }
 
 func IsClientAllowed(
-	ctx context.Context, pool *pgxpool.Pool, userId, clientId string,
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
 ) (bool, error) {
 	var allowed bool
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -179,7 +179,7 @@ func IsClientAllowed(
 }
 
 func isClientAllowed(
-	ctx context.Context, tx pgx.Tx, userId, clientId string,
+	ctx context.Context, tx pgx.Tx, userId uuid.UUID, clientId string,
 ) (bool, error) {
 	var one int
 	err := tx.QueryRow(ctx, `
@@ -218,7 +218,7 @@ func redeemAuthorizationCode(
 	ctx context.Context, tx pgx.Tx, hash, clientId, redirect, verifier string,
 ) (Grant, error) {
 	var code AuthorizationCode
-	var id string
+	var id uuid.UUID
 	var used bool
 	err := tx.QueryRow(ctx, `
 		SELECT grant_id, user_id, client_id, redirect_uri,
@@ -272,7 +272,7 @@ func redeemAuthorizationCode(
 }
 
 func revokeGrant(
-	ctx context.Context, pool *pgxpool.Pool, grantId string,
+	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
 ) error {
 	return execWithRetry(
 		ctx, pool, "DELETE FROM refresh_grants WHERE id = $1", grantId)
@@ -291,7 +291,7 @@ func revokeGrantForCode(
 
 func RotateRefreshGrant(
 	ctx context.Context, pool *pgxpool.Pool,
-	grantId, clientId string, rotation int,
+	grantId uuid.UUID, clientId string, rotation int,
 ) (Grant, error) {
 	var grant Grant
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -308,7 +308,8 @@ func RotateRefreshGrant(
 }
 
 func rotateRefreshGrant(
-	ctx context.Context, tx pgx.Tx, grantId, clientId string, rotation int,
+	ctx context.Context, tx pgx.Tx,
+	grantId uuid.UUID, clientId string, rotation int,
 ) (Grant, error) {
 	grant := Grant{Id: grantId}
 	err := tx.QueryRow(ctx, `
@@ -330,7 +331,7 @@ func rotateRefreshGrant(
 }
 
 type Topic struct {
-	Id      string
+	Id      uuid.UUID
 	Content string
 }
 
@@ -343,24 +344,20 @@ type Attempt struct {
 
 type TopicDetail struct {
 	Content    string
-	ConceptIds []string
-	Attempts   map[string][]Attempt
+	ConceptIds []uuid.UUID
+	Attempts   map[uuid.UUID][]Attempt
 }
 
 type NewAttempt struct {
-	UserId    string
-	ConceptId string
+	UserId    uuid.UUID
+	ConceptId uuid.UUID
 	Question  string
 	Answer    string
 	Score     int
 }
 
-func isId(s string) bool {
-	return uuid.Validate(s) == nil
-}
-
 func ListTopics(
-	ctx context.Context, pool *pgxpool.Pool, userId string,
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
 ) ([]Topic, error) {
 	var topics []Topic
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -377,12 +374,9 @@ func ListTopics(
 }
 
 func GetTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) (TopicDetail, error) {
 	var detail TopicDetail
-	if !isId(topicId) {
-		return detail, ErrTopicNotFound
-	}
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
 			"SELECT content FROM topics WHERE id = $1 AND user_id = $2",
@@ -404,9 +398,9 @@ func GetTopic(
 }
 
 func CreateTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, content string,
-) (string, error) {
-	topicId := uuid.NewString()
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, content string,
+) (uuid.UUID, error) {
+	topicId := uuid.New()
 	err := execWithRetry(ctx, pool,
 		"INSERT INTO topics (id, user_id, content) VALUES ($1, $2, $3)",
 		topicId, userId, content)
@@ -414,11 +408,9 @@ func CreateTopic(
 }
 
 func UpdateTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId, content string,
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, topicId uuid.UUID, content string,
 ) error {
-	if !isId(topicId) {
-		return ErrTopicNotFound
-	}
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			"UPDATE topics SET content = $1 WHERE id = $2 AND user_id = $3",
@@ -434,11 +426,8 @@ func UpdateTopic(
 }
 
 func DeleteTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) error {
-	if !isId(topicId) {
-		return ErrTopicNotFound
-	}
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx,
@@ -468,12 +457,9 @@ func DeleteTopic(
 }
 
 func CreateConcept(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId string,
-) (string, error) {
-	if !isId(topicId) {
-		return "", ErrTopicNotFound
-	}
-	conceptId := uuid.NewString()
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+) (uuid.UUID, error) {
+	conceptId := uuid.New()
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO concepts (id, topic_id)
@@ -491,11 +477,8 @@ func CreateConcept(
 }
 
 func DeleteConcept(
-	ctx context.Context, pool *pgxpool.Pool, userId, conceptId string,
+	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
 ) error {
-	if !isId(conceptId) {
-		return ErrConceptNotFound
-	}
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx, `
@@ -520,11 +503,8 @@ func DeleteConcept(
 
 func CreateAttempt(
 	ctx context.Context, pool *pgxpool.Pool, in NewAttempt, now time.Time,
-) (string, error) {
-	if !isId(in.ConceptId) {
-		return "", ErrConceptNotFound
-	}
-	attemptId := uuid.NewString()
+) (uuid.UUID, error) {
+	attemptId := uuid.New()
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO attempts
@@ -553,11 +533,9 @@ func CreateAttempt(
 }
 
 func UpdateAttempt(
-	ctx context.Context, pool *pgxpool.Pool, userId, attemptId string, score int,
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, attemptId uuid.UUID, score int,
 ) error {
-	if !isId(attemptId) {
-		return ErrAttemptNotFound
-	}
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE attempts SET score = $1
@@ -577,19 +555,19 @@ func UpdateAttempt(
 }
 
 func listConceptIds(
-	ctx context.Context, tx pgx.Tx, topicId string,
-) ([]string, error) {
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx,
 		"SELECT id FROM concepts WHERE topic_id = $1 ORDER BY id", topicId)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
 func listAttempts(
-	ctx context.Context, tx pgx.Tx, topicId string,
-) (map[string][]Attempt, error) {
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) (map[uuid.UUID][]Attempt, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
 		FROM attempts a JOIN concepts c ON c.id = a.concept_id
@@ -601,9 +579,9 @@ func listAttempts(
 	}
 	defer rows.Close()
 
-	attempts := map[string][]Attempt{}
+	attempts := map[uuid.UUID][]Attempt{}
 	for rows.Next() {
-		var conceptId string
+		var conceptId uuid.UUID
 		var a Attempt
 		if err := rows.Scan(&conceptId, &a.CreatedAt,
 			&a.Question, &a.Answer, &a.Score); err != nil {
