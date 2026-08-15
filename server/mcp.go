@@ -32,43 +32,39 @@ var instructions = formatMarkdownConst(`
 Cram MCP is a service that lets people cram knowledge into their human brain as
 fast as possible via MCP, mastery learning, and spaced repetition.
 
-You can add material to Cram MCP's knowledge base, read material back, ask quiz
-questions, and record the user's answers.
+You can add learning material to Cram MCP or ask quiz questions.
 
-Key concepts:
+# Key concepts
 
-- Topic: Learning material, written as markdown.
-- Concept: One idea that you derive from a topic. A concept holds no text of its
-  own. Its questions and answers show what it covers.
-- Question: A quiz question that you ask about a concept.
-- Attempt: The user's attempt at answering a question.
+- Topic: Learning material.
+- Concept: An idea that you derive from a topic. Cram will mark a concept as
+  due when it's ready for use in a quiz.
+- Attempt: The user's attempt at answering a question you asked, scored between
+  0 and 100.
+- Content: markdown text of a resource.
 
 # How to quiz the user
 
-1. If the topic list is not in your context window, call ~topic_list~.
-2. Pick one or two topics.
-3. For each topic that is not in your context window, call ~topic_get~.
-4. Choose at random between a due concept and a new concept that you derive from
-   the topic's content. For a new concept, call ~concept_create~ first.
-5. Ask the user a question that tests their understanding of the concept.
-6. After the user answers, score the answer out of 100. A score of 85 or more
-   passes.
-7. Explain what the user got wrong.
-8. Call ~attempt_create~.
-9. If the user disputes the score and they are wrong, push back. If they are
-   right, or if they persist, call ~attempt_update~.
-
-# Questions
-
-A question need only relate loosely to its concept. A concept need only relate
-loosely to its topic.
-
-Make some questions about more than one concept. Make some concepts about more
-than one topic.
+- Call ~topic_list~.
+- Pick a topic.
+- Call ~topic_get~.
+- Choose at random between:
+  - Using an existing due concept.
+  - Thinking of a new concept, not already covered by any existing concept.
+    Call ~concept_create~.
+- Ask the user a question that tests their understanding of the concept.
+- After the user answers, decide on a score between 0 and 100, depending on how
+  correct the answer was.
+- Tell the user their score and explain what they got wrong.
+- Call ~attempt_create~.
+- Ask the user if they would like another quiz question.
+- If the user disputes the score and they are wrong, push back. If they are
+  right, or if they persist, call ~attempt_update~.
 
 # Topics
 
-When the user wants to add material to Cram, call ~topic_create~.
+When the user wants to add learning material to Cram, use ~topic_list~,
+~topic_get~, ~topic_create~, and ~topic_update~.
 `)
 
 func formatMarkdownConst(s string) string {
@@ -401,14 +397,11 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
-		Description: "List every topic and the start of its content.",
 		InputSchema: &jsonschema.Schema{Type: "object"},
 	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_get",
-		Description: "Get a topic's content, its concepts, and the user's attempts at each concept. " +
-			"Quiz `due` concepts only.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -420,11 +413,10 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_create",
-		Description: "Create a topic.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"content": {Type: "string", Description: "The material, written as markdown."},
+				"content": {Type: "string"},
 			},
 			Required: []string{"content"},
 		},
@@ -432,12 +424,11 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_update",
-		Description: "Replace a topic's content.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"topic_id": {Type: "string"},
-				"content":  {Type: "string", Description: "The new material, written as markdown."},
+				"content":  {Type: "string"},
 			},
 			Required: []string{"topic_id", "content"},
 		},
@@ -445,7 +436,6 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_delete",
-		Description: "Delete a topic, its concepts, and its attempts.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -457,11 +447,10 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "concept_create",
-		Description: "Create a concept in a topic. Call before the first attempt at a new concept.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string", Description: "The topic that the concept comes from."},
+				"topic_id": {Type: "string"},
 			},
 			Required: []string{"topic_id"},
 		},
@@ -469,7 +458,6 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "concept_delete",
-		Description: "Delete a concept and its attempts. Call when the topic no longer covers the concept.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -481,13 +469,12 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attempt_create",
-		Description: "Record the user's attempt at answering a quiz question.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"concept_id": {Type: "string"},
-				"question":   {Type: "string", Description: "What you asked."},
-				"answer":     {Type: "string", Description: "What the user said."},
+				"question":   {Type: "string"},
+				"answer":     {Type: "string"},
 				"score": {
 					Type:    "integer",
 					Minimum: jsonschema.Ptr(0.0),
@@ -500,7 +487,6 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attempt_update",
-		Description: "Change the score of an attempt.",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
