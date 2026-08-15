@@ -18,10 +18,7 @@ const (
 	txTimeout   = 10 * time.Second
 )
 
-var (
-	ErrNotFound     = errors.New("not found")
-	ErrInvalidGrant = errors.New("invalid grant")
-)
+var ErrNotFound = errors.New("not found")
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
@@ -71,12 +68,14 @@ type RedeemAuthorizationCodeOptions struct {
 }
 
 type RedeemAuthorizationCodeResult struct {
+	Valid    bool
 	Id       uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
 }
 
 type RotateRefreshGrantResult struct {
+	Valid    bool
 	Id       uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
@@ -204,9 +203,6 @@ func RedeemAuthorizationCode(
 		grant, err = redeemAuthorizationCode(ctx, tx, in)
 		return err
 	})
-	if errors.Is(err, ErrInvalidGrant) {
-		err = errors.Join(err, revokeReplayedCode(ctx, pool, in.Hash))
-	}
 	return grant, err
 }
 
@@ -214,22 +210,24 @@ func redeemAuthorizationCode(
 	ctx context.Context, tx pgx.Tx, in RedeemAuthorizationCodeOptions,
 ) (RedeemAuthorizationCodeResult, error) {
 	var grant RedeemAuthorizationCodeResult
-	var redirect, challenge string
 	err := tx.QueryRow(ctx, `
 		UPDATE authorization_codes SET used = true
-		WHERE code_hash = $1 AND used = false AND expires_at > now()
-		RETURNING grant_id, user_id, client_id, redirect_uri, code_challenge
-	`, in.Hash).Scan(
-		&grant.Id, &grant.UserId, &grant.ClientId, &redirect, &challenge)
+		WHERE code_hash = @code_hash AND used = false AND expires_at > now()
+			AND client_id = @client_id AND redirect_uri = @redirect_uri
+			AND code_challenge = @code_challenge
+		RETURNING grant_id, user_id, client_id
+	`, pgx.NamedArgs{
+		"code_hash":      in.Hash,
+		"client_id":      in.ClientId,
+		"redirect_uri":   in.Redirect,
+		"code_challenge": in.Verifier,
+	}).Scan(&grant.Id, &grant.UserId, &grant.ClientId)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
+		return RedeemAuthorizationCodeResult{},
+			revokeReplayedCode(ctx, tx, in.Hash)
 	}
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
-	}
-	if grant.ClientId != in.ClientId || redirect != in.Redirect ||
-		challenge != in.Verifier {
-		return RedeemAuthorizationCodeResult{}, ErrInvalidGrant
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO refresh_grants (id, user_id, client_id, rotation)
@@ -242,26 +240,25 @@ func redeemAuthorizationCode(
 	if err != nil {
 		return RedeemAuthorizationCodeResult{}, err
 	}
+	grant.Valid = true
 	return grant, nil
 }
 
-func revokeGrant(
-	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
-) error {
-	return execWithRetry(
-		ctx, pool, "DELETE FROM refresh_grants WHERE id = $1", grantId)
+func revokeGrant(ctx context.Context, tx pgx.Tx, grantId uuid.UUID) error {
+	_, err := tx.Exec(
+		ctx, "DELETE FROM refresh_grants WHERE id = $1", grantId)
+	return err
 }
 
-func revokeReplayedCode(
-	ctx context.Context, pool *pgxpool.Pool, hash string,
-) error {
-	return execWithRetry(ctx, pool, `
+func revokeReplayedCode(ctx context.Context, tx pgx.Tx, hash string) error {
+	_, err := tx.Exec(ctx, `
 		DELETE FROM refresh_grants
 		WHERE id = (
 			SELECT grant_id FROM authorization_codes
 			WHERE code_hash = $1 AND used = true
 		)
 	`, hash)
+	return err
 }
 
 func RotateRefreshGrant(
@@ -274,9 +271,6 @@ func RotateRefreshGrant(
 		grant, err = rotateRefreshGrant(ctx, tx, grantId, clientId, rotation)
 		return err
 	})
-	if errors.Is(err, ErrInvalidGrant) {
-		err = errors.Join(err, revokeGrant(ctx, pool, grantId))
-	}
 	return grant, err
 }
 
@@ -291,14 +285,15 @@ func rotateRefreshGrant(
 		RETURNING user_id, client_id, rotation
 	`, grantId, rotation).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RotateRefreshGrantResult{}, ErrInvalidGrant
+		return RotateRefreshGrantResult{}, revokeGrant(ctx, tx, grantId)
 	}
 	if err != nil {
 		return RotateRefreshGrantResult{}, err
 	}
 	if clientId != "" && clientId != grant.ClientId {
-		return RotateRefreshGrantResult{}, ErrInvalidGrant
+		return RotateRefreshGrantResult{}, revokeGrant(ctx, tx, grantId)
 	}
+	grant.Valid = true
 	return grant, nil
 }
 

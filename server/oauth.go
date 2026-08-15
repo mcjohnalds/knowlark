@@ -818,21 +818,20 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 			Redirect: r.FormValue("redirect_uri"),
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
 		})
-	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failOAuth(w, r, failOAuthOptions{
-			status: http.StatusBadRequest,
-			code:   "invalid_grant",
-			desc:   "invalid authorization code",
-			cause:  err,
-		})
-		return
-	}
 	if err != nil {
 		a.failOAuth(w, r, failOAuthOptions{
 			status: http.StatusServiceUnavailable,
 			code:   "server_error",
 			desc:   unavailable,
 			cause:  err,
+		})
+		return
+	}
+	if !grant.Valid {
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid authorization code",
 		})
 		return
 	}
@@ -855,21 +854,20 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
-	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failOAuth(w, r, failOAuthOptions{
-			status: http.StatusBadRequest,
-			code:   "invalid_grant",
-			desc:   "invalid refresh token",
-			cause:  err,
-		})
-		return
-	}
 	if err != nil {
 		a.failOAuth(w, r, failOAuthOptions{
 			status: http.StatusServiceUnavailable,
 			code:   "server_error",
 			desc:   unavailable,
 			cause:  err,
+		})
+		return
+	}
+	if !grant.Valid {
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid refresh token",
 		})
 		return
 	}
