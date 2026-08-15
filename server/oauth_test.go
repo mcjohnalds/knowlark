@@ -312,16 +312,36 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 	return cs
 }
 
+func (s *site) signer() *authServer {
+	s.t.Helper()
+	return newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
+}
+
 func (s *site) accessTokenFor(user string) string {
 	s.t.Helper()
-	a := newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
-	return a.sign(&claims{
+	return s.signer().sign(&claims{
 		Typ:   "access",
 		Aud:   s.url + "/mcp",
 		Sub:   user,
 		Scope: scopeCram,
 		Exp:   time.Now().Add(accessLife).Unix(),
 	})
+}
+
+func (s *site) mcpStatus(accessToken string) int {
+	s.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	res, err := s.browser.Do(req)
+	if err != nil {
+		s.t.Fatalf("POST /mcp: %v", err)
+	}
+	body(s.t, res)
+	return res.StatusCode
 }
 
 type bearer struct {
@@ -610,6 +630,135 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 		t.Errorf("expired code = %d, want 400", res.StatusCode)
 	}
 	body(t, res)
+}
+
+func TestCodeIsBoundToItsClient(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	clientId := s.docs.client("Test Client", redirectURI)
+	thief := s.docs.client("Thief", redirectURI)
+	verifier, challenge := pkce()
+	code := s.authorize(clientId, challenge)
+
+	res := s.exchange(thief, code, verifier)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("another client redeemed the code = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+
+	res = s.exchange(clientId, code, verifier)
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("the client that earned the code = %d, want 200", res.StatusCode)
+	}
+	body(t, res)
+}
+
+func TestCodeIsBoundToOneRedirectURI(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	const other = "http://127.0.0.1:1/other"
+	clientId := s.docs.client("Test Client", redirectURI, other)
+	verifier, challenge := pkce()
+	code := s.authorize(clientId, challenge)
+
+	res := s.postForm("/token", url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"client_id":     {clientId},
+		"redirect_uri":  {other},
+		"code_verifier": {verifier},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("a different registered redirect_uri = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+}
+
+func TestTokensAreNotInterchangeable(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	signedIn := s.signIn()
+
+	if got := s.mcpStatus(signedIn.refreshToken); got != http.StatusUnauthorized {
+		t.Errorf("a refresh token at /mcp = %d, want 401", got)
+	}
+
+	session := s.signer().sign(&claims{
+		Typ: "session",
+		Sub: uuid.NewString(),
+		Exp: time.Now().Add(sessionLife).Unix(),
+	})
+	if got := s.mcpStatus(session); got != http.StatusUnauthorized {
+		t.Errorf("a session token at /mcp = %d, want 401", got)
+	}
+
+	res := s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {signedIn.accessToken},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("an access token used to refresh = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+}
+
+func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	access := s.signIn().accessToken
+
+	parts := strings.Split(access, ".")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Sub = uuid.NewString()
+	forged := parts[0] + "." + b64(string(marshalBytes(&c))) + "." + parts[2]
+
+	if got := s.mcpStatus(forged); got != http.StatusUnauthorized {
+		t.Errorf("a token with someone else's subject = %d, want 401", got)
+	}
+}
+
+func TestExpiredAccessTokenIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	expired := s.signer().sign(&claims{
+		Typ:   "access",
+		Aud:   s.url + "/mcp",
+		Sub:   uuid.NewString(),
+		Scope: scopeCram,
+		Exp:   time.Now().Add(-time.Minute).Unix(),
+	})
+	if got := s.mcpStatus(expired); got != http.StatusUnauthorized {
+		t.Errorf("an expired access token = %d, want 401", got)
+	}
+}
+
+func TestConsentBelongsToTheSignedInUser(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	signedIn := s.signIn()
+
+	forged := s.signer().sign(&claims{
+		Typ:    "consent",
+		Exp:    time.Now().Add(redirectLife).Unix(),
+		Sub:    uuid.NewString(),
+		Client: signedIn.clientId,
+		Return: redirectURI,
+	})
+	res := s.postForm("/consent", url.Values{"request": {forged}, "action": {"approve"}})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("a consent form issued to another user = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+	if s.clientRedirect != nil {
+		t.Error("the forged consent form reached the client")
+	}
 }
 
 func TestGrantsSurviveARestart(t *testing.T) {
