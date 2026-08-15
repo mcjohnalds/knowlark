@@ -91,7 +91,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 		)
 	`)
 	if err != nil {
-		return fmt.Errorf("cannot create schema_version: %w", err)
+		return fmt.Errorf("create schema_version: %w", err)
 	}
 	current, err := readVersion(ctx, pool)
 	if err != nil {
@@ -112,7 +112,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 			continue
 		}
 		if err := f(ctx, pool, log); err != nil {
-			return fmt.Errorf("migration %d failed: %w", v, err)
+			return fmt.Errorf("migration %d: %w", v, err)
 		}
 		if err := writeVersion(ctx, pool, log, v); err != nil {
 			return err
@@ -350,7 +350,7 @@ func createIndex(
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("cannot start the build of %s: %w", name, err)
+		return fmt.Errorf("create index %s: %w", name, err)
 	}
 	if job == nil {
 		return nil
@@ -361,7 +361,7 @@ func createIndex(
 	var built bool
 	err = pool.QueryRow(ctx, "CALL sys.wait_for_job($1)", *job).Scan(&built)
 	if err != nil {
-		return fmt.Errorf("cannot wait for the build of %s: %w", name, err)
+		return fmt.Errorf("wait for index %s: %w", name, err)
 	}
 	if built {
 		return nil
@@ -369,10 +369,10 @@ func createIndex(
 	drop := "DROP INDEX " + pgx.Identifier{name}.Sanitize()
 	if err := execWithRetry(ctx, pool, drop); err != nil {
 		return fmt.Errorf(
-			"the build of %s failed and the invalid index remains: %w",
+			"drop invalid index %s: %w",
 			name, err)
 	}
-	return fmt.Errorf("the build of %s failed", name)
+	return fmt.Errorf("index %s build failed", name)
 }
 
 func readVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
@@ -383,7 +383,7 @@ func readVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("cannot read schema_version: %w", err)
+		return 0, fmt.Errorf("read schema_version: %w", err)
 	}
 	return version, nil
 }
@@ -396,7 +396,7 @@ func writeVersion(
 		ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version
 	`, version)
 	if err != nil {
-		return fmt.Errorf("cannot record migration %d: %w", version, err)
+		return fmt.Errorf("write schema_version %d: %w", version, err)
 	}
 	log.InfoContext(ctx, "applied a migration", "version", version)
 	return nil

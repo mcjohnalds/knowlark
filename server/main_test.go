@@ -246,7 +246,7 @@ func TestTopicDelete(t *testing.T) {
 	}
 
 	res := call(t, cs, "cram_topic_delete", map[string]any{"topic_id": topicId})
-	if !res.IsError || !strings.Contains(text(t, res), "Unknown topic") {
+	if !res.IsError || !strings.Contains(text(t, res), "unknown topic") {
 		t.Errorf("want unknown topic error, got %q", text(t, res))
 	}
 }
@@ -268,7 +268,7 @@ func TestConceptDelete(t *testing.T) {
 
 	res := call(t, cs, "cram_concept_delete",
 		map[string]any{"concept_id": conceptId})
-	if !res.IsError || !strings.Contains(text(t, res), "Unknown concept") {
+	if !res.IsError || !strings.Contains(text(t, res), "unknown concept") {
 		t.Errorf("want unknown concept error, got %q", text(t, res))
 	}
 }
@@ -282,16 +282,16 @@ func TestUnknownIds(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"cram_topic_get", map[string]any{"topic_id": uuid.NewString()}, "Unknown topic"},
-		{"cram_topic_get", map[string]any{"topic_id": "nope"}, "Unknown topic"},
-		{"cram_topic_update", map[string]any{"topic_id": uuid.NewString(), "content": "c"}, "Unknown topic"},
-		{"cram_topic_delete", map[string]any{"topic_id": "nope"}, "Unknown topic"},
-		{"cram_concept_create", map[string]any{"topic_id": uuid.NewString()}, "Unknown topic"},
-		{"cram_concept_delete", map[string]any{"concept_id": "nope"}, "Unknown concept"},
+		{"cram_topic_get", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{"cram_topic_get", map[string]any{"topic_id": "nope"}, "unknown topic"},
+		{"cram_topic_update", map[string]any{"topic_id": uuid.NewString(), "content": "c"}, "unknown topic"},
+		{"cram_topic_delete", map[string]any{"topic_id": "nope"}, "unknown topic"},
+		{"cram_concept_create", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{"cram_concept_delete", map[string]any{"concept_id": "nope"}, "unknown concept"},
 		{"cram_attempt_create", map[string]any{
 			"concept_id": uuid.NewString(), "question": "q", "answer": "a", "score": 50,
-		}, "Unknown concept"},
-		{"cram_attempt_update", map[string]any{"attempt_id": uuid.NewString(), "score": 50}, "Unknown attempt"},
+		}, "unknown concept"},
+		{"cram_attempt_update", map[string]any{"attempt_id": uuid.NewString(), "score": 50}, "unknown attempt"},
 	}
 	for _, c := range cases {
 		res := call(t, cs, c.tool, c.args)

@@ -128,7 +128,7 @@ func getHead(s string) string {
 func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
 	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("missing user id: %w", err)
+		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
 	}
 	return userId, nil
 }
@@ -149,7 +149,7 @@ func topicList(
 	}
 	topics, err := dsql.ListTopics(ctx, db, userId)
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot list the topics: %w", err)
+		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
 	out := []topicHeadOut{}
 	for _, t := range topics {
@@ -185,14 +185,14 @@ func topicGet(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	detail, err := dsql.GetTopic(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot read the topic: %w", err)
+		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
 
 	now := time.Now()
@@ -225,7 +225,7 @@ func topicCreate(
 	}
 	topicId, err := dsql.CreateTopic(ctx, db, userId, in.Content)
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot create the topic: %w", err)
+		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
 	return textResult(marshal(struct {
 		TopicId string `json:"topic_id"`
@@ -246,14 +246,14 @@ func topicUpdate(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	err = dsql.UpdateTopic(ctx, db, userId, topicId, in.Content)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot save the topic: %w", err)
+		return nil, nil, fmt.Errorf("update topic: %w", err)
 	}
 	return textResult("Updated."), nil, nil
 }
@@ -271,14 +271,14 @@ func topicDelete(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	err = dsql.DeleteTopic(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot delete the topic: %w", err)
+		return nil, nil, fmt.Errorf("delete topic: %w", err)
 	}
 	return textResult("Deleted."), nil, nil
 }
@@ -296,14 +296,14 @@ func conceptCreate(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	conceptId, err := dsql.CreateConcept(ctx, db, userId, topicId)
 	if errors.Is(err, dsql.ErrTopicNotFound) {
-		return errorResult("Unknown topic `%s`.", in.TopicId), nil, nil
+		return errorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot create the concept: %w", err)
+		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
 	return textResult(marshal(struct {
 		ConceptId string `json:"concept_id"`
@@ -323,14 +323,14 @@ func conceptDelete(
 	}
 	conceptId, err := uuid.Parse(in.ConceptId)
 	if err != nil {
-		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
+		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	err = dsql.DeleteConcept(ctx, db, userId, conceptId)
 	if errors.Is(err, dsql.ErrConceptNotFound) {
-		return errorResult("Unknown concept `%s`.", in.ConceptId), nil, nil
+		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot delete the concept: %w", err)
+		return nil, nil, fmt.Errorf("delete concept: %w", err)
 	}
 	return textResult("Deleted."), nil, nil
 }
@@ -351,8 +351,7 @@ func attemptCreate(
 	}
 	conceptId, err := uuid.Parse(in.ConceptId)
 	if err != nil {
-		return errorResult("Unknown concept `%s`. Call `cram_concept_create` "+
-			"first.", in.ConceptId), nil, nil
+		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	attemptId, err := dsql.CreateAttempt(ctx, db, dsql.NewAttempt{
 		UserId:    userId,
@@ -362,11 +361,10 @@ func attemptCreate(
 		Score:     in.Score,
 	}, time.Now())
 	if errors.Is(err, dsql.ErrConceptNotFound) {
-		return errorResult("Unknown concept `%s`. Call `cram_concept_create` "+
-			"first.", in.ConceptId), nil, nil
+		return errorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot record the attempt: %w", err)
+		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
 	return textResult(marshal(struct {
 		AttemptId string `json:"attempt_id"`
@@ -387,14 +385,14 @@ func attemptUpdate(
 	}
 	attemptId, err := uuid.Parse(in.AttemptId)
 	if err != nil {
-		return errorResult("Unknown attempt `%s`.", in.AttemptId), nil, nil
+		return errorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
 	err = dsql.UpdateAttempt(ctx, db, userId, attemptId, in.Score)
 	if errors.Is(err, dsql.ErrAttemptNotFound) {
-		return errorResult("Unknown attempt `%s`.", in.AttemptId), nil, nil
+		return errorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot update the attempt: %w", err)
+		return nil, nil, fmt.Errorf("update attempt: %w", err)
 	}
 	return textResult("Updated."), nil, nil
 }
@@ -588,7 +586,7 @@ func main() {
 
 	endpoint := os.Getenv("DB_ENDPOINT")
 	if endpoint == "" {
-		log.Error("DB_ENDPOINT must name an Aurora DSQL cluster")
+		log.Error("DB_ENDPOINT not set")
 		os.Exit(1)
 	}
 

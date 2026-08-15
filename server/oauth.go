@@ -46,7 +46,7 @@ const (
 	docTimeout  = 3 * time.Second
 	docMaxBytes = 64 << 10
 
-	unavailable = "Cram is unavailable. Try again in a moment."
+	unavailable = "Cram is unavailable. Try again."
 )
 
 type config struct {
@@ -82,19 +82,19 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 
 	ciphertext, err := base64.StdEncoding.DecodeString(blob)
 	if err != nil {
-		return nil, fmt.Errorf("SIGNING_KEY_CIPHERTEXT is not base64: %w", err)
+		return nil, fmt.Errorf("decode SIGNING_KEY_CIPHERTEXT: %w", err)
 	}
 	aws, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("cannot load the AWS config: %w", err)
+		return nil, fmt.Errorf("load aws config: %w", err)
 	}
 	out, err := kms.NewFromConfig(aws).Decrypt(ctx,
 		&kms.DecryptInput{CiphertextBlob: ciphertext})
 	if err != nil {
-		return nil, fmt.Errorf("cannot decrypt the signing key: %w", err)
+		return nil, fmt.Errorf("decrypt signing key: %w", err)
 	}
 	if len(out.Plaintext) == 0 {
-		return nil, errors.New("the signing key is empty")
+		return nil, errors.New("signing key is empty")
 	}
 	return out.Plaintext, nil
 }
@@ -186,7 +186,7 @@ func (a *authServer) unsign(token, typ string) (*claims, error) {
 		return nil, errors.New("malformed payload")
 	}
 	if c.Typ != typ {
-		return nil, fmt.Errorf("want a %s token, got %s", typ, c.Typ)
+		return nil, fmt.Errorf("want %s token, got %s", typ, c.Typ)
 	}
 	if c.Exp != 0 && time.Now().After(time.Unix(c.Exp, 0)) {
 		return nil, errors.New("expired")
@@ -205,7 +205,7 @@ func (a *authServer) verifyToken(
 ) (*sdkauth.TokenInfo, error) {
 	c, err := a.unsign(token, "access")
 	if err == nil && c.Aud != a.resource() {
-		err = fmt.Errorf("token audience is %q", c.Aud)
+		err = fmt.Errorf("wrong audience %q", c.Aud)
 	}
 	if err != nil {
 		a.fail(ctx, err)
@@ -279,10 +279,10 @@ func checkClientId(id string) error {
 		return errors.New("client_id must use https")
 	}
 	if u.Host == "" || u.User != nil {
-		return errors.New("client_id must name a host and carry no userinfo")
+		return errors.New("client_id must have a host and no userinfo")
 	}
 	if u.Path == "" || u.Path == "/" {
-		return errors.New("client_id must have a path component")
+		return errors.New("client_id must have a path")
 	}
 	if u.Fragment != "" {
 		return errors.New("client_id must not have a fragment")
@@ -311,25 +311,25 @@ func (a *authServer) client(
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the client_id document said %d", res.StatusCode)
+		return nil, fmt.Errorf("client_id document: status %d", res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, docMaxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > docMaxBytes {
-		return nil, errors.New("the client_id document is too large")
+		return nil, errors.New("client_id document too large")
 	}
 
 	var doc clientDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, errors.New("the client_id document is not JSON")
+		return nil, errors.New("client_id document is not JSON")
 	}
 	if doc.ClientId != id {
-		return nil, errors.New("the client_id document names another client_id")
+		return nil, errors.New("client_id document has the wrong client_id")
 	}
 	if len(doc.RedirectURIs) == 0 {
-		return nil, errors.New("the client_id document lists no redirect_uris")
+		return nil, errors.New("client_id document has no redirect_uris")
 	}
 	for _, u := range doc.RedirectURIs {
 		if err := checkRedirect(u); err != nil {
@@ -347,7 +347,7 @@ func safeClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{DialContext: dialer.DialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("a client_id document must not redirect")
+			return errors.New("client_id document must not redirect")
 		},
 	}
 }
@@ -359,10 +359,10 @@ func blockPrivate(_, address string, _ syscall.RawConn) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		return fmt.Errorf("cannot parse the address %q", address)
+		return fmt.Errorf("bad address %q", address)
 	}
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-		return fmt.Errorf("the address %s is not on the public internet", ip)
+		return fmt.Errorf("address %s is not public", ip)
 	}
 	return nil
 }
@@ -370,7 +370,7 @@ func blockPrivate(_, address string, _ syscall.RawConn) error {
 func checkRedirect(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || !u.IsAbs() {
-		return fmt.Errorf("redirect_uri %q is not an absolute URI", raw)
+		return fmt.Errorf("redirect_uri %q is not absolute", raw)
 	}
 	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return fmt.Errorf("redirect_uri %q must not have a fragment", raw)
@@ -382,9 +382,9 @@ func checkRedirect(raw string) error {
 		if isLoopback(u.Hostname()) {
 			return nil
 		}
-		return fmt.Errorf("redirect_uri %q must use https unless it points at loopback", raw)
+		return fmt.Errorf("redirect_uri %q must use https", raw)
 	case "javascript", "data", "file", "vbscript", "blob", "about":
-		return fmt.Errorf("redirect_uri %q uses a forbidden scheme", raw)
+		return fmt.Errorf("redirect_uri %q has a forbidden scheme", raw)
 	default:
 		return nil
 	}
@@ -420,32 +420,32 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	clientId := q.Get("client_id")
 	client, err := a.client(r.Context(), clientId)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "Cram could not read this client's Client Id Metadata Document. "+
-			"The client_id must be an https URL that serves the client's metadata.", err)
+		a.failPage(w, r, http.StatusBadRequest,
+			"Cannot read the client metadata document.", err)
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirect(client.RedirectURIs, redirect) {
-		a.failPage(w, r, http.StatusBadRequest, "This client asked to be sent somewhere its metadata does not list.",
+		a.failPage(w, r, http.StatusBadRequest, "Unlisted redirect_uri.",
 			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientId))
 		return
 	}
 
 	state := q.Get("state")
 	if q.Get("response_type") != "code" {
-		a.failRedirect(w, r, redirect, state, "unsupported_response_type", "Only the code response type is supported.")
+		a.failRedirect(w, r, redirect, state, "unsupported_response_type", "response_type must be code")
 		return
 	}
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
-		a.failRedirect(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required.")
+		a.failRedirect(w, r, redirect, state, "invalid_request", "code_challenge_method must be S256")
 		return
 	}
 	if s := q.Get("scope"); s != "" && s != scopeCram {
-		a.failRedirect(w, r, redirect, state, "invalid_scope", "The only scope is `cram`.")
+		a.failRedirect(w, r, redirect, state, "invalid_scope", "scope must be cram")
 		return
 	}
 	if res := q.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != a.resource() {
-		a.failRedirect(w, r, redirect, state, "invalid_target", "This server only issues tokens for "+a.resource()+".")
+		a.failRedirect(w, r, redirect, state, "invalid_target", "resource must be "+a.resource())
 		return
 	}
 
@@ -559,12 +559,12 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := a.unsign(q.Get("state"), "state")
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "This sign in link is no longer valid. Start again.", err)
+		a.failPage(w, r, http.StatusBadRequest, "Sign in expired. Start again.", err)
 		return
 	}
 	nonce, err := r.Cookie(nonceCookie)
 	if err != nil || subtle.ConstantTimeCompare([]byte(nonce.Value), []byte(state.Nonce)) != 1 {
-		a.failPage(w, r, http.StatusBadRequest, "This sign in did not start in this browser. Start again.", nil)
+		a.failPage(w, r, http.StatusBadRequest, "Sign in did not start in this browser. Start again.", nil)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -574,7 +574,7 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadGateway, "Could not complete sign in. Try again.", err)
+		a.failPage(w, r, http.StatusBadGateway, "Sign in failed. Try again.", err)
 		return
 	}
 	user, err := dsql.EnsureUser(r.Context(), a.pool, sub)
@@ -621,7 +621,7 @@ func (a *authServer) cognitoUser(
 		return "", err
 	}
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("cognito token endpoint said %d: %s", res.StatusCode, body)
+		return "", fmt.Errorf("cognito token endpoint: status %d: %s", res.StatusCode, body)
 	}
 	var out struct {
 		IdToken string `json:"id_token"`
@@ -631,7 +631,7 @@ func (a *authServer) cognitoUser(
 	}
 	parts := strings.Split(out.IdToken, ".")
 	if len(parts) != 3 {
-		return "", errors.New("cognito returned a malformed id token")
+		return "", errors.New("malformed cognito id token")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
@@ -644,7 +644,7 @@ func (a *authServer) cognitoUser(
 		return "", err
 	}
 	if id.Sub == "" {
-		return "", errors.New("cognito returned an id token with no subject")
+		return "", errors.New("cognito id token has no subject")
 	}
 	return id.Sub, nil
 }
@@ -726,11 +726,11 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
-		a.failPage(w, r, http.StatusBadRequest, "This form is stale. Start again.", nil)
+		a.failPage(w, r, http.StatusBadRequest, "Form expired. Start again.", nil)
 		return
 	}
 	if r.FormValue("action") != "approve" {
-		page(w, http.StatusOK, "Denied. You can close this page.")
+		page(w, http.StatusOK, "Denied. Close this page.")
 		return
 	}
 	if err := dsql.AllowClient(r.Context(), a.pool, user, req.Client); err != nil {
@@ -753,7 +753,7 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 		a.refreshGrant(w, r)
 	default:
 		a.failOAuth(w, r, http.StatusBadRequest, "unsupported_grant_type",
-			"Use authorization_code or refresh_token.", nil)
+			"grant_type must be authorization_code or refresh_token", nil)
 	}
 }
 
@@ -765,7 +765,7 @@ func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 		base64.RawURLEncoding.EncodeToString(sum[:]))
 	if errors.Is(err, dsql.ErrInvalidGrant) {
 		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"Invalid authorization code. Authorize again.", nil)
+			"invalid authorization code", nil)
 		return
 	}
 	if err != nil {
@@ -784,14 +784,14 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"Unknown refresh token.", nil)
+			"invalid refresh token", nil)
 		return
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
 	if errors.Is(err, dsql.ErrInvalidGrant) {
 		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"Invalid refresh token. Authorize again.", nil)
+			"invalid refresh token", nil)
 		return
 	}
 	if err != nil {

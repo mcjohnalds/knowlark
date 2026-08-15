@@ -153,7 +153,7 @@ func TestToolErrorLogs(t *testing.T) {
 	got := s.logs.from(t, "tool call start", "tool", "err", "status")
 	want := []string{
 		"INFO tool call start tool=cram_topic_get",
-		"ERROR error err=Unknown topic `missing`.",
+		"ERROR error err=unknown topic missing",
 		"INFO tool call end",
 		"INFO request end status=200",
 	}
@@ -204,7 +204,7 @@ func TestHandlerErrorsLogOnce(t *testing.T) {
 	}
 	want := []string{
 		"no route for /nowhere",
-		"unsupported_grant_type: Use authorization_code or refresh_token.",
+		"unsupported_grant_type: grant_type must be authorization_code or refresh_token",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)

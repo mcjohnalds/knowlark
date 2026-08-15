@@ -81,7 +81,7 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 	rows, err := pool.Query(ctx,
 		"SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
 	if err != nil {
-		return fmt.Errorf("cannot list the test tables: %w", err)
+		return fmt.Errorf("list test tables: %w", err)
 	}
 	var names []string
 	for rows.Next() {
@@ -103,7 +103,7 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 			"DROP TABLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	}
 	if err := dsql.ExecDDL(ctx, pool, drops); err != nil {
-		return fmt.Errorf("cannot drop the test tables: %w", err)
+		return fmt.Errorf("drop test tables: %w", err)
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func testEndpoint() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("the " + testStack + " stack has no Endpoint output")
+	return "", fmt.Errorf("stack %s has no Endpoint output", testStack)
 }
 
 func TestMigrateRunsTwice(t *testing.T) {

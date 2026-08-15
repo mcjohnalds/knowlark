@@ -31,7 +31,7 @@ func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
 
 	pool, err := connector.NewPool(ctx, connector.Config{Host: host})
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the database: %w", err)
+		return nil, fmt.Errorf("open database: %w", err)
 	}
 	return pool, nil
 }
@@ -107,13 +107,9 @@ func ensureUser(
 func InsertAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool, in AuthorizationCode,
 ) error {
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		return insertAuthorizationCode(ctx, tx, in)
 	})
-	if err != nil {
-		return fmt.Errorf("cannot store the authorization code: %w", err)
-	}
-	return nil
 }
 
 func insertAuthorizationCode(
@@ -143,13 +139,9 @@ func insertAuthorizationCode(
 func AllowClient(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
 ) error {
-	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		return allowClient(ctx, tx, userId, clientId)
 	})
-	if err != nil {
-		return fmt.Errorf("cannot record the authorized client: %w", err)
-	}
-	return nil
 }
 
 func allowClient(
@@ -172,10 +164,7 @@ func IsClientAllowed(
 		allowed, err = isClientAllowed(ctx, tx, userId, clientId)
 		return err
 	})
-	if err != nil {
-		return false, fmt.Errorf("cannot read the authorized client: %w", err)
-	}
-	return allowed, nil
+	return allowed, err
 }
 
 func isClientAllowed(
@@ -228,19 +217,19 @@ func redeemAuthorizationCode(
 	`, hash).Scan(&id, &code.UserId, &code.ClientId,
 		&code.Redirect, &code.Challenge, &used)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Grant{}, fmt.Errorf("%w: unknown code", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	if err != nil {
 		return Grant{}, err
 	}
 	if used {
-		return Grant{}, fmt.Errorf("%w: replayed code", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	if code.ClientId != clientId || code.Redirect != redirect {
-		return Grant{}, fmt.Errorf("%w: wrong client", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	if code.Challenge != verifier {
-		return Grant{}, fmt.Errorf("%w: wrong verifier", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE authorization_codes SET used = true
@@ -250,7 +239,7 @@ func redeemAuthorizationCode(
 		return Grant{}, err
 	}
 	if tag.RowsAffected() == 0 {
-		return Grant{}, fmt.Errorf("%w: replayed code", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO refresh_grants (id, user_id, client_id, rotation)
@@ -318,14 +307,13 @@ func rotateRefreshGrant(
 		RETURNING user_id, client_id, rotation
 	`, grantId, rotation).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Grant{}, fmt.Errorf("%w: unknown or replayed grant",
-			ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	if err != nil {
 		return Grant{}, err
 	}
 	if clientId != "" && clientId != grant.ClientId {
-		return Grant{}, fmt.Errorf("%w: wrong client", ErrInvalidGrant)
+		return Grant{}, ErrInvalidGrant
 	}
 	return grant, nil
 }
