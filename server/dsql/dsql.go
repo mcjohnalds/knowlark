@@ -115,6 +115,21 @@ func ensureUser(
 	return userId, err
 }
 
+func GetCognitoSub(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+) (string, error) {
+	var sub string
+	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			"SELECT cognito_sub FROM users WHERE id = $1", userId).Scan(&sub)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return sub, err
+}
+
 func DeleteUser(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
 ) error {

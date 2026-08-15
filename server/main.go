@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
@@ -79,6 +81,17 @@ func main() {
 	}
 
 	if os.Getenv("HANDLER") == "ops" {
+		userPoolId := os.Getenv("USER_POOL_ID")
+		if userPoolId == "" {
+			log.Error("USER_POOL_ID not set")
+			os.Exit(1)
+		}
+		awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			log.Error(err.Error())
+			os.Exit(1)
+		}
+		cognito := cognitoidentityprovider.NewFromConfig(awsCfg)
 		pool, err := dsql.Open(ctx, endpoint)
 		if err != nil {
 			log.Error(err.Error())
@@ -88,7 +101,9 @@ func main() {
 		lambda.Start(func(
 			ctx context.Context, payload json.RawMessage,
 		) (string, error) {
-			return runOps(ctx, pool, log, payload)
+			return handleOpsPayload(
+				ctx, pool, log, cognito, userPoolId, payload,
+			)
 		})
 		return
 	}

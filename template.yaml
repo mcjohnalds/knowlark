@@ -104,6 +104,13 @@ Resources:
               - Effect: Allow
                 Action: dsql:DbConnectAdmin
                 Resource: !GetAtt MainCluster.ResourceArn
+        - PolicyName: delete-cognito-users
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cognito-idp:AdminDeleteUser
+                Resource: !GetAtt UserPool.Arn
 
   MainFunction:
     Type: AWS::Lambda::Function
@@ -145,6 +152,7 @@ Resources:
         Variables:
           HANDLER: ops
           DB_ENDPOINT: !GetAtt MainCluster.Endpoint
+          USER_POOL_ID: !Ref UserPool
 
   Url:
     Type: AWS::Lambda::Url

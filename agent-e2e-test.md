@@ -168,8 +168,6 @@ Run the ops script from the repo. Give it the `sub` from step 6.
 
 ```
 agent-browser close
-aws cognito-idp admin-delete-user --region $region --user-pool-id "$pool" \
-  --username "$user"
 ./invoke-ops.sh delete-user "$sub"
 rm -f /tmp/cb.txt
 ```
