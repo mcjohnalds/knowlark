@@ -184,19 +184,24 @@ func isClientAllowed(
 	return true, nil
 }
 
+type RedeemAuthorizationCodeOptions struct {
+	Hash     string
+	ClientId string
+	Redirect string
+	Verifier string
+}
+
 func RedeemAuthorizationCode(
-	ctx context.Context, pool *pgxpool.Pool,
-	hash, clientId, redirect, verifier string,
+	ctx context.Context, pool *pgxpool.Pool, in RedeemAuthorizationCodeOptions,
 ) (Grant, error) {
 	var grant Grant
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		grant, err = redeemAuthorizationCode(
-			ctx, tx, hash, clientId, redirect, verifier)
+		grant, err = redeemAuthorizationCode(ctx, tx, in)
 		return err
 	})
 	if errors.Is(err, ErrInvalidGrant) {
-		if err := revokeGrantForCode(ctx, pool, hash); err != nil {
+		if err := revokeGrantForCode(ctx, pool, in.Hash); err != nil {
 			return Grant{}, err
 		}
 	}
@@ -204,7 +209,7 @@ func RedeemAuthorizationCode(
 }
 
 func redeemAuthorizationCode(
-	ctx context.Context, tx pgx.Tx, hash, clientId, redirect, verifier string,
+	ctx context.Context, tx pgx.Tx, in RedeemAuthorizationCodeOptions,
 ) (Grant, error) {
 	var code AuthorizationCode
 	var id uuid.UUID
@@ -214,7 +219,7 @@ func redeemAuthorizationCode(
 			code_challenge, used
 		FROM authorization_codes
 		WHERE code_hash = $1 AND expires_at > now()
-	`, hash).Scan(&id, &code.UserId, &code.ClientId,
+	`, in.Hash).Scan(&id, &code.UserId, &code.ClientId,
 		&code.Redirect, &code.Challenge, &used)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Grant{}, ErrInvalidGrant
@@ -225,16 +230,16 @@ func redeemAuthorizationCode(
 	if used {
 		return Grant{}, ErrInvalidGrant
 	}
-	if code.ClientId != clientId || code.Redirect != redirect {
+	if code.ClientId != in.ClientId || code.Redirect != in.Redirect {
 		return Grant{}, ErrInvalidGrant
 	}
-	if code.Challenge != verifier {
+	if code.Challenge != in.Verifier {
 		return Grant{}, ErrInvalidGrant
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE authorization_codes SET used = true
 		WHERE code_hash = $1 AND used = false
-	`, hash)
+	`, in.Hash)
 	if err != nil {
 		return Grant{}, err
 	}

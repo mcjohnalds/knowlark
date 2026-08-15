@@ -118,7 +118,7 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 func TestToolCallLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, access, _ := s.signIn()
+	access := s.signIn().accessToken
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_create",
@@ -141,7 +141,7 @@ func TestToolCallLogs(t *testing.T) {
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, access, _ := s.signIn()
+	access := s.signIn().accessToken
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_get",
@@ -165,7 +165,7 @@ func TestToolErrorLogs(t *testing.T) {
 func TestSchemaRejectionLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, access, _ := s.signIn()
+	access := s.signIn().accessToken
 
 	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "cram_attempt_create",

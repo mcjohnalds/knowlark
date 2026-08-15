@@ -335,9 +335,15 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-func (s *site) signIn() (clientId, accessToken, refreshToken string) {
+type signInResult struct {
+	clientId     string
+	accessToken  string
+	refreshToken string
+}
+
+func (s *site) signIn() signInResult {
 	s.t.Helper()
-	clientId = s.docs.client("Test Client", redirectURI)
+	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
 	res := s.exchange(clientId, code, verifier)
@@ -350,7 +356,11 @@ func (s *site) signIn() (clientId, accessToken, refreshToken string) {
 	if access == "" || refresh == "" {
 		s.t.Fatalf("token response missing tokens: %v", out)
 	}
-	return clientId, access, refresh
+	return signInResult{
+		clientId:     clientId,
+		accessToken:  access,
+		refreshToken: refresh,
+	}
 }
 
 func TestMCPNeedsAToken(t *testing.T) {
@@ -374,7 +384,7 @@ func TestMCPNeedsAToken(t *testing.T) {
 func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, access, _ := s.signIn()
+	access := s.signIn().accessToken
 	res, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "cram_topic_create",
 		Arguments: map[string]any{"content": "c"},
@@ -399,7 +409,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, access, _ := s.signIn()
+	access := s.signIn().accessToken
 
 	a := newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
 	c, err := a.unsign(access, "access")
@@ -535,7 +545,7 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	_, _, refresh := s.signIn()
+	refresh := s.signIn().refreshToken
 
 	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 	if res.StatusCode != http.StatusOK {
@@ -599,17 +609,17 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 func TestGrantsSurviveARestart(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	clientId, _, refresh := s.signIn()
+	signedIn := s.signIn()
 	s.start()
 
-	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {signedIn.refreshToken}})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("refresh after a restart = %d %s", res.StatusCode, body(t, res))
 	}
 	body(t, res)
 
 	_, challenge := pkce()
-	body(t, s.get(s.authorizeURL(clientId, challenge)))
+	body(t, s.get(s.authorizeURL(signedIn.clientId, challenge)))
 	if s.clientRedirect == nil {
 		t.Fatal("the client had to consent again after a restart")
 	}

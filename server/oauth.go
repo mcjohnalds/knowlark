@@ -433,19 +433,39 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 
 	state := q.Get("state")
 	if q.Get("response_type") != "code" {
-		a.failRedirect(w, r, redirect, state, "unsupported_response_type", "response_type must be code")
+		a.failRedirect(w, r, failRedirectOptions{
+			redirect: redirect,
+			state:    state,
+			code:     "unsupported_response_type",
+			desc:     "response_type must be code",
+		})
 		return
 	}
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
-		a.failRedirect(w, r, redirect, state, "invalid_request", "code_challenge_method must be S256")
+		a.failRedirect(w, r, failRedirectOptions{
+			redirect: redirect,
+			state:    state,
+			code:     "invalid_request",
+			desc:     "code_challenge_method must be S256",
+		})
 		return
 	}
 	if s := q.Get("scope"); s != "" && s != scopeCram {
-		a.failRedirect(w, r, redirect, state, "invalid_scope", "scope must be cram")
+		a.failRedirect(w, r, failRedirectOptions{
+			redirect: redirect,
+			state:    state,
+			code:     "invalid_scope",
+			desc:     "scope must be cram",
+		})
 		return
 	}
 	if res := q.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != a.resource() {
-		a.failRedirect(w, r, redirect, state, "invalid_target", "resource must be "+a.resource())
+		a.failRedirect(w, r, failRedirectOptions{
+			redirect: redirect,
+			state:    state,
+			code:     "invalid_target",
+			desc:     "resource must be " + a.resource(),
+		})
 		return
 	}
 
@@ -460,11 +480,22 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed {
-		a.consentPage(w, r, user, client.ClientName, clientId, redirect, "/authorize?"+r.URL.RawQuery)
+		a.consentPage(w, r, consentPageOptions{
+			user:     user,
+			name:     client.ClientName,
+			client:   clientId,
+			redirect: redirect,
+			returnTo: "/authorize?" + r.URL.RawQuery,
+		})
 		return
 	}
 
-	code, err := a.newCode(r.Context(), user, clientId, redirect, q.Get("code_challenge"))
+	code, err := a.newCode(r.Context(), newCodeOptions{
+		user:      user,
+		client:    clientId,
+		redirect:  redirect,
+		challenge: q.Get("code_challenge"),
+	})
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
@@ -480,16 +511,23 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to.String(), http.StatusFound)
 }
 
+type newCodeOptions struct {
+	user      uuid.UUID
+	client    string
+	redirect  string
+	challenge string
+}
+
 func (a *authServer) newCode(
-	ctx context.Context, user uuid.UUID, client, redirect, challenge string,
+	ctx context.Context, in newCodeOptions,
 ) (string, error) {
 	code := token()
 	err := dsql.InsertAuthorizationCode(ctx, a.pool, dsql.AuthorizationCode{
 		Hash:      codeHash(code),
-		UserId:    user,
-		ClientId:  client,
-		Redirect:  redirect,
-		Challenge: challenge,
+		UserId:    in.user,
+		ClientId:  in.client,
+		Redirect:  in.redirect,
+		Challenge: in.challenge,
 		ExpiresAt: time.Now().Add(codeLife),
 	})
 	if err != nil {
@@ -700,20 +738,30 @@ button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
 </body>
 </html>`))
 
+type consentPageOptions struct {
+	user     uuid.UUID
+	name     string
+	client   string
+	redirect string
+	returnTo string
+}
+
 func (a *authServer) consentPage(
-	w http.ResponseWriter, r *http.Request, user uuid.UUID,
-	name, client, redirect, ret string,
+	w http.ResponseWriter, r *http.Request, in consentPageOptions,
 ) {
 	req := a.sign(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(redirectLife).Unix(),
-		Sub:    user.String(),
-		Client: client,
-		Return: ret,
+		Sub:    in.user.String(),
+		Client: in.client,
+		Return: in.returnTo,
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := consentTmpl.Execute(w, struct{ Client, ClientId, Redirect, Request string }{name, client, redirect, req}); err != nil {
+	data := struct{ Client, ClientId, Redirect, Request string }{
+		in.name, in.client, in.redirect, req,
+	}
+	if err := consentTmpl.Execute(w, data); err != nil {
 		a.fail(r.Context(), err)
 	}
 }
@@ -752,25 +800,38 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		a.refreshGrant(w, r)
 	default:
-		a.failOAuth(w, r, http.StatusBadRequest, "unsupported_grant_type",
-			"grant_type must be authorization_code or refresh_token", nil)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "unsupported_grant_type",
+			desc:   "grant_type must be authorization_code or refresh_token",
+		})
 	}
 }
 
 func (a *authServer) codeGrant(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-	grant, err := dsql.RedeemAuthorizationCode(r.Context(),
-		a.pool, codeHash(r.FormValue("code")), r.FormValue("client_id"),
-		r.FormValue("redirect_uri"),
-		base64.RawURLEncoding.EncodeToString(sum[:]))
+	grant, err := dsql.RedeemAuthorizationCode(r.Context(), a.pool,
+		dsql.RedeemAuthorizationCodeOptions{
+			Hash:     codeHash(r.FormValue("code")),
+			ClientId: r.FormValue("client_id"),
+			Redirect: r.FormValue("redirect_uri"),
+			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
+		})
 	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"invalid authorization code", nil)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid authorization code",
+		})
 		return
 	}
 	if err != nil {
-		a.failOAuth(w, r, http.StatusServiceUnavailable, "server_error",
-			unavailable, err)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusServiceUnavailable,
+			code:   "server_error",
+			desc:   unavailable,
+			cause:  err,
+		})
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
@@ -783,20 +844,30 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 		grantId, err = uuid.Parse(t.Grant)
 	}
 	if err != nil {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"invalid refresh token", nil)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid refresh token",
+		})
 		return
 	}
 	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
 	if errors.Is(err, dsql.ErrInvalidGrant) {
-		a.failOAuth(w, r, http.StatusBadRequest, "invalid_grant",
-			"invalid refresh token", nil)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusBadRequest,
+			code:   "invalid_grant",
+			desc:   "invalid refresh token",
+		})
 		return
 	}
 	if err != nil {
-		a.failOAuth(w, r, http.StatusServiceUnavailable, "server_error",
-			unavailable, err)
+		a.failOAuth(w, r, failOAuthOptions{
+			status: http.StatusServiceUnavailable,
+			code:   "server_error",
+			desc:   unavailable,
+			cause:  err,
+		})
 		return
 	}
 	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
@@ -877,35 +948,51 @@ func (a *authServer) failPage(
 	page(w, status, msg)
 }
 
+type failOAuthOptions struct {
+	status int
+	code   string
+	desc   string
+	cause  error
+}
+
 func (a *authServer) failOAuth(
-	w http.ResponseWriter, r *http.Request, status int, code, desc string,
-	cause error,
+	w http.ResponseWriter, r *http.Request, in failOAuthOptions,
 ) {
+	cause := in.cause
 	if cause == nil {
-		cause = errors.New(code + ": " + desc)
+		cause = errors.New(in.code + ": " + in.desc)
 	}
 	a.fail(r.Context(), cause)
-	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
+	writeJSON(w, in.status, map[string]string{
+		"error": in.code, "error_description": in.desc,
+	})
 }
 
 func (a *authServer) fail(ctx context.Context, cause error) {
 	a.log.ErrorContext(ctx, "error", "err", cause.Error())
 }
 
+type failRedirectOptions struct {
+	redirect string
+	state    string
+	code     string
+	desc     string
+}
+
 func (a *authServer) failRedirect(
-	w http.ResponseWriter, r *http.Request, redirect, state, code, desc string,
+	w http.ResponseWriter, r *http.Request, in failRedirectOptions,
 ) {
-	a.fail(r.Context(), errors.New(code+": "+desc))
-	to, err := url.Parse(redirect)
+	a.fail(r.Context(), errors.New(in.code+": "+in.desc))
+	to, err := url.Parse(in.redirect)
 	if err != nil {
-		page(w, http.StatusBadRequest, desc)
+		page(w, http.StatusBadRequest, in.desc)
 		return
 	}
 	v := to.Query()
-	v.Set("error", code)
-	v.Set("error_description", desc)
-	if state != "" {
-		v.Set("state", state)
+	v.Set("error", in.code)
+	v.Set("error_description", in.desc)
+	if in.state != "" {
+		v.Set("state", in.state)
 	}
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
