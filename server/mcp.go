@@ -402,37 +402,81 @@ func newServer(log *slog.Logger) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
 		Description: "List every topic and the start of its content.",
+		InputSchema: &jsonschema.Schema{Type: "object"},
 	}, topicList)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_get",
 		Description: "Get a topic's content, its concepts, and the user's attempts at each concept. " +
 			"Quiz `due` concepts only.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+			},
+			Required: []string{"topic_id"},
+		},
 	}, topicGet)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_create",
 		Description: "Create a topic.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"content": {Type: "string", Description: "The material, written as markdown."},
+			},
+			Required: []string{"content"},
+		},
 	}, topicCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_update",
 		Description: "Replace a topic's content.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+				"content":  {Type: "string", Description: "The new material, written as markdown."},
+			},
+			Required: []string{"topic_id", "content"},
+		},
 	}, topicUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_delete",
 		Description: "Delete a topic, its concepts, and its attempts.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+			},
+			Required: []string{"topic_id"},
+		},
 	}, topicDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "concept_create",
 		Description: "Create a concept in a topic. Call before the first attempt at a new concept.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string", Description: "The topic that the concept comes from."},
+			},
+			Required: []string{"topic_id"},
+		},
 	}, conceptCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "concept_delete",
 		Description: "Delete a concept and its attempts. Call when the topic no longer covers the concept.",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+			},
+			Required: []string{"concept_id"},
+		},
 	}, conceptDelete)
 
 	mcp.AddTool(server, &mcp.Tool{
