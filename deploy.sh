@@ -108,6 +108,13 @@ fi
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "migrate failed"
 
+rule_set=$(output "$region" "$stack" TestInboxRuleSet)
+[ -n "$rule_set" ] || die "the stack is missing an output"
+
+echo "Activating the inbound mail rule set."
+aws ses set-active-receipt-rule-set --region "$region" \
+  --rule-set-name "$rule_set" || die "cannot activate the rule set"
+
 test_bucket=$(output "$region" "$stack" TestBucket)
 inspector=$(output "$region" "$stack" InspectorClientId)
 [ -n "$test_bucket" ] && [ -n "$inspector" ] ||

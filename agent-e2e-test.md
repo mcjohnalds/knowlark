@@ -3,9 +3,6 @@
 These instructions drive the deployed server through the full OAuth flow, then
 call every tool.
 
-A human must read a one-time password out of the inbox and give it to the agent.
-Every other step runs without a human.
-
 Use `agent-browser --headless`. Never open a page in the user's browser.
 
 Always run `@modelcontextprotocol/inspector` with the `--cli` flag or else it
@@ -17,9 +14,10 @@ will open in a web browser.
 export AWS_PROFILE=sandbox
 region=us-west-2
 base=https://cram-mcp.sandbox.adowen.com
-user=john@adowen.com
+user=test@cram-mcp.sandbox.adowen.com
 cid=$(aws cloudformation describe-stacks --region $region --stack-name cram \
-  --output text --query "Stacks[0].Outputs[?OutputKey=='InspectorClientId'].OutputValue")
+  --output text \
+  --query "Stacks[0].Outputs[?OutputKey=='InspectorClientId'].OutputValue")
 ```
 
 ## 2. Build the authorize URL
@@ -40,18 +38,32 @@ file, and read the file at the start of each later command.
 
 ## 3. Sign in and approve consent
 
-```
-agent-browser open --headless "$url"
-agent-browser snapshot -i
-```
+Do these steps in order.
 
-Then work through these pages:
+1. Open the authorize URL and read the page.
 
-1. "Sign in to Cram MCP": fill the email address box with `$user`. Click "Send
-   the one-time password".
-2. "Enter your one-time password": ask the human for the six digit one-time
-   password that Cram emailed. Fill the box. Click "Sign in".
-3. "Authorize MCP Inspector": click "Approve".
+   ```
+   agent-browser open --headless "$url"
+   agent-browser snapshot -i
+   ```
+
+2. On the page "Sign in to Cram MCP", fill the email address box with `$user`.
+
+3. Click "Send the one-time password".
+
+4. Print the six digit password. The email takes about 15 seconds to reach the
+   log, so run the command again until it prints.
+
+   ```
+   aws logs tail /aws/lambda/cram-test-inbox --since 1m --format short |
+     grep -o "password is [0-9]*"
+   ```
+
+5. On the page "Enter your one-time password", fill the box with the password.
+
+6. Click "Sign in".
+
+7. On the page "Authorize MCP Inspector", click "Approve".
 
 The heading on the last page proves the server read `client_name` from the
 metadata document in S3.

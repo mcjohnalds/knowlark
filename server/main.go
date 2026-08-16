@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
@@ -75,6 +76,13 @@ func cors(next http.Handler) http.Handler {
 func main() {
 	log := newLogger(os.Stdout)
 	ctx := context.Background()
+
+	if os.Getenv("HANDLER") == "inbox" {
+		lambda.Start(func(ctx context.Context, event events.SNSEvent) error {
+			return handleInboxEvent(ctx, log, event)
+		})
+		return
+	}
 
 	dsqlHost := os.Getenv("DSQL_HOST")
 	if dsqlHost == "" {

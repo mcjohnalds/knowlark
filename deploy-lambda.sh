@@ -22,7 +22,7 @@ zip -qX bootstrap.zip bootstrap || die "zip failed"
 
 echo "Updating Lambdas."
 pids=
-for lambda in cram-main cram-ops; do
+for lambda in cram-main cram-ops cram-test-inbox; do
   (
     aws lambda update-function-code --region "$region" \
       --function-name "$lambda" --zip-file fileb://bootstrap.zip \

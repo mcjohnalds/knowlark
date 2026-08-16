@@ -29,13 +29,13 @@ Resources:
     Properties:
       DeletionProtectionEnabled: false
 
-  MainLogGroup:
+  MainFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-main
       RetentionInDays: 90
 
-  OpsLogGroup:
+  OpsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-ops
@@ -76,7 +76,7 @@ Resources:
           - Effect: Allow
             Principal: "*"
             Action: s3:GetObject
-            Resource: !Sub ${TestBucket.Arn}/*
+            Resource: !Sub ${TestBucket.Arn}/mcp-inspector.json
 
   Role:
     Type: AWS::IAM::Role
@@ -117,7 +117,7 @@ Resources:
 
   MainFunction:
     Type: AWS::Lambda::Function
-    DependsOn: MainLogGroup
+    DependsOn: MainFunctionLogGroup
     Properties:
       FunctionName: !Sub ${AWS::StackName}-main
       Runtime: provided.al2023
@@ -138,7 +138,7 @@ Resources:
 
   OpsFunction:
     Type: AWS::Lambda::Function
-    DependsOn: OpsLogGroup
+    DependsOn: OpsFunctionLogGroup
     Properties:
       FunctionName: !Sub ${AWS::StackName}-ops
       Runtime: provided.al2023
@@ -240,6 +240,11 @@ Resources:
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
             HostedZoneId: Z2FDTNDATAQYW2
+        - Name: !Ref DomainName
+          Type: MX
+          TTL: 300
+          ResourceRecords:
+            - !Sub 10 inbound-smtp.${AWS::Region}.amazonaws.com
         - Name: !GetAtt EmailIdentity.DkimDNSTokenName1
           Type: CNAME
           TTL: 300
@@ -260,6 +265,82 @@ Resources:
       DkimAttributes:
         SigningEnabled: true
 
+  TestInboxRuleSet:
+    Type: AWS::SES::ReceiptRuleSet
+    Properties:
+      RuleSetName: !Sub ${AWS::StackName}-test-inbox
+
+  TestInboxRule:
+    Type: AWS::SES::ReceiptRule
+    DependsOn: TestInboxTopicPolicy
+    Properties:
+      RuleSetName: !Ref TestInboxRuleSet
+      Rule:
+        Name: test-inbox
+        Enabled: true
+        ScanEnabled: false
+        Recipients: [!Sub "test@${DomainName}"]
+        Actions:
+          - SNSAction:
+              TopicArn: !Ref TestInboxTopic
+
+  TestInboxTopic:
+    Type: AWS::SNS::Topic
+
+  TestInboxTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref TestInboxTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ses.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref TestInboxTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  TestInboxFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-test-inbox
+      RetentionInDays: 90
+
+  TestInboxFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: TestInboxFunctionLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-test-inbox
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 30
+      Role: !GetAtt Role.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          HANDLER: inbox
+
+  TestInboxSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref TestInboxTopic
+      Protocol: lambda
+      Endpoint: !GetAtt TestInboxFunction.Arn
+
+  TestInboxPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt TestInboxFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref TestInboxTopic
+
 Outputs:
   SiteUrl:
     Value: !Sub https://${DomainName}
@@ -269,6 +350,10 @@ Outputs:
     Value: !Sub https://${DomainName}/login
   EmailFromAddress:
     Value: !Sub no-reply@${DomainName}
+  TestEmailAddress:
+    Value: !Sub test@${DomainName}
+  TestInboxRuleSet:
+    Value: !Ref TestInboxRuleSet
   MainClusterEndpoint:
     Value: !GetAtt MainCluster.Endpoint
   TestClusterEndpoint:
