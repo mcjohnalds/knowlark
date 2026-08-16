@@ -285,7 +285,8 @@ func writeVersion(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, version int,
 ) error {
 	err := execWithRetry(ctx, pool, `
-		INSERT INTO schema_version (id, version) VALUES (1, $1)
+		INSERT INTO schema_version (id, version)
+		VALUES (1, $1)
 		ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version
 	`, version)
 	if err != nil {

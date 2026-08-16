@@ -128,8 +128,9 @@ func SaveOneTimePassword(
 	ctx context.Context, pool *pgxpool.Pool, in SaveOneTimePasswordOptions,
 ) error {
 	return execWithRetry(ctx, pool, `
-		INSERT INTO one_time_passwords
-			(id, email_address, hash, attempts, expires_at)
+		INSERT INTO one_time_passwords (
+			id, email_address, hash, attempts, expires_at
+		)
 		VALUES ($1, $2, $3, 0, $4)
 		ON CONFLICT (email_address) DO UPDATE SET
 			hash = EXCLUDED.hash,
@@ -155,7 +156,8 @@ func SpendOneTimePassword(
 		var attempts int
 		var expiresAt time.Time
 		err := tx.QueryRow(ctx, `
-			UPDATE one_time_passwords SET attempts = attempts + 1
+			UPDATE one_time_passwords
+			SET attempts = attempts + 1
 			WHERE email_address = $1
 			RETURNING hash, attempts, expires_at
 		`, in.EmailAddress).Scan(&hash, &attempts, &expiresAt)
@@ -201,44 +203,37 @@ func DeleteUser(
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `
+		stmts := []string{`
 			DELETE FROM attempts
 			WHERE concept_id IN (
-				SELECT c.id FROM concepts c JOIN topics t ON t.id = c.topic_id
+				SELECT c.id
+				FROM concepts c
+				JOIN topics t ON t.id = c.topic_id
 				WHERE t.user_id = $1
 			)
-		`, userId)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `
+		`, `
 			DELETE FROM concepts
 			WHERE topic_id IN (SELECT id FROM topics WHERE user_id = $1)
-		`, userId)
-		if err != nil {
-			return err
-		}
-		for _, table := range []string{
-			"topics", "authorization_codes", "refresh_grants",
-			"authorized_clients",
-		} {
-			_, err = tx.Exec(ctx,
-				"DELETE FROM "+table+" WHERE user_id = $1", userId)
-			if err != nil {
+		`, `
+			DELETE FROM one_time_passwords
+			WHERE email_address = (SELECT email_address FROM users WHERE id = $1)
+		`, `
+			DELETE FROM topics WHERE user_id = $1
+		`, `
+			DELETE FROM authorization_codes WHERE user_id = $1
+		`, `
+			DELETE FROM refresh_grants WHERE user_id = $1
+		`, `
+			DELETE FROM authorized_clients WHERE user_id = $1
+		`, `
+			DELETE FROM users WHERE id = $1
+		`}
+		for _, stmt := range stmts {
+			if _, err := tx.Exec(ctx, stmt, userId); err != nil {
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `
-			DELETE FROM one_time_passwords
-			WHERE email_address = (
-				SELECT email_address FROM users WHERE id = $1
-			)
-		`, userId)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "DELETE FROM users WHERE id = $1", userId)
-		return err
+		return nil
 	})
 }
 
@@ -257,7 +252,8 @@ func insertAuthorizationCode(
 		INSERT INTO authorization_codes (
 			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at
-		) VALUES (
+		)
+		VALUES (
 			@id, @code_hash, @grant_id, @user_id, @client_id,
 			@redirect_uri, @code_challenge, false, @expires_at
 		)
@@ -309,10 +305,9 @@ func isClientAllowed(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID, clientId string,
 ) (bool, error) {
 	var one int
-	err := tx.QueryRow(ctx, `
-		SELECT 1 FROM authorized_clients
-		WHERE user_id = $1 AND client_id = $2
-	`, userId, clientId).Scan(&one)
+	err := tx.QueryRow(ctx,
+		"SELECT 1 FROM authorized_clients WHERE user_id = $1 AND client_id = $2",
+		userId, clientId).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -339,9 +334,13 @@ func redeemAuthorizationCode(
 ) (RedeemAuthorizationCodeResult, error) {
 	var grant RedeemAuthorizationCodeResult
 	err := tx.QueryRow(ctx, `
-		UPDATE authorization_codes SET used = true
-		WHERE code_hash = @code_hash AND used = false AND expires_at > now()
-			AND client_id = @client_id AND redirect_uri = @redirect_uri
+		UPDATE authorization_codes
+		SET used = true
+		WHERE code_hash = @code_hash
+			AND used = false
+			AND expires_at > now()
+			AND client_id = @client_id
+			AND redirect_uri = @redirect_uri
 			AND code_challenge = @code_challenge
 		RETURNING grant_id, user_id, client_id
 	`, pgx.NamedArgs{
@@ -396,7 +395,8 @@ func revokeReplayedCode(ctx context.Context, tx pgx.Tx, hash string) error {
 	_, err := tx.Exec(ctx, `
 		DELETE FROM refresh_grants
 		WHERE id = (
-			SELECT grant_id FROM authorization_codes
+			SELECT grant_id
+			FROM authorization_codes
 			WHERE code_hash = $1 AND used = true
 		)
 	`, hash)
@@ -422,7 +422,8 @@ func rotateRefreshGrant(
 ) (RotateRefreshGrantResult, error) {
 	grant := RotateRefreshGrantResult{Id: grantId}
 	err := tx.QueryRow(ctx, `
-		UPDATE refresh_grants SET rotation = rotation + 1
+		UPDATE refresh_grants
+		SET rotation = rotation + 1
 		WHERE id = $1 AND rotation = $2
 		RETURNING user_id, client_id, rotation
 	`, grantId, rotation).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
@@ -550,7 +551,9 @@ func DeleteTopic(
 		}
 		_, err = tx.Exec(ctx, `
 			DELETE FROM attempts
-			WHERE concept_id IN (SELECT id FROM concepts WHERE topic_id = $1)
+			WHERE concept_id IN (
+				SELECT id FROM concepts WHERE topic_id = $1
+			)
 		`, topicId)
 		if err != nil {
 			return err
@@ -572,7 +575,9 @@ func CreateConcept(
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO concepts (id, topic_id)
-			SELECT $1, id FROM topics WHERE id = $2 AND user_id = $3
+			SELECT $1, id
+			FROM topics
+			WHERE id = $2 AND user_id = $3
 		`, conceptId, topicId, userId)
 		if err != nil {
 			return err
@@ -591,7 +596,9 @@ func DeleteConcept(
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx, `
-			SELECT 1 FROM concepts c JOIN topics t ON t.id = c.topic_id
+			SELECT 1
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
 			WHERE c.id = $1 AND t.user_id = $2
 		`, conceptId, userId).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -617,10 +624,12 @@ func CreateAttempt(
 	attemptId := uuid.New()
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO attempts
-				(id, concept_id, created_at, question, answer, score)
+			INSERT INTO attempts (
+				id, concept_id, created_at, question, answer, score
+			)
 			SELECT @id, c.id, @created_at, @question, @answer, @score
-			FROM concepts c JOIN topics t ON t.id = c.topic_id
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
 			WHERE c.id = @concept_id AND t.user_id = @user_id
 		`, pgx.NamedArgs{
 			"id":         attemptId,
@@ -648,9 +657,12 @@ func UpdateAttempt(
 ) error {
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-			UPDATE attempts SET score = $1
+			UPDATE attempts
+			SET score = $1
 			WHERE id = $2 AND concept_id IN (
-				SELECT c.id FROM concepts c JOIN topics t ON t.id = c.topic_id
+				SELECT c.id
+				FROM concepts c
+				JOIN topics t ON t.id = c.topic_id
 				WHERE t.user_id = $3
 			)
 		`, score, attemptId, userId)
@@ -680,7 +692,8 @@ func listAttempts(
 ) (map[uuid.UUID][]GetTopicResultAttempt, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
-		FROM attempts a JOIN concepts c ON c.id = a.concept_id
+		FROM attempts a
+		JOIN concepts c ON c.id = a.concept_id
 		WHERE c.topic_id = $1
 		ORDER BY a.created_at, a.id
 	`, topicId)

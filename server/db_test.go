@@ -226,26 +226,23 @@ func TestDeleteUser(t *testing.T) {
 	}
 
 	counts := []struct {
-		table string
-		sql   string
-		arg   any
+		table  string
+		column string
+		arg    any
 	}{
-		{"users", "SELECT count(*) FROM users WHERE id = $1", userId},
-		{"authorized_clients",
-			"SELECT count(*) FROM authorized_clients WHERE user_id = $1", userId},
-		{"authorization_codes",
-			"SELECT count(*) FROM authorization_codes WHERE user_id = $1", userId},
-		{"refresh_grants",
-			"SELECT count(*) FROM refresh_grants WHERE user_id = $1", userId},
-		{"topics", "SELECT count(*) FROM topics WHERE user_id = $1", userId},
-		{"concepts",
-			"SELECT count(*) FROM concepts WHERE topic_id = $1", topicId},
-		{"attempts",
-			"SELECT count(*) FROM attempts WHERE concept_id = $1", conceptId},
+		{"users", "id", userId},
+		{"authorized_clients", "user_id", userId},
+		{"authorization_codes", "user_id", userId},
+		{"refresh_grants", "user_id", userId},
+		{"topics", "user_id", userId},
+		{"concepts", "topic_id", topicId},
+		{"attempts", "concept_id", conceptId},
 	}
 	for _, c := range counts {
+		sql := fmt.Sprintf(
+			"SELECT count(*) FROM %s WHERE %s = $1", c.table, c.column)
 		var n int
-		if err := pool.QueryRow(ctx, c.sql, c.arg).Scan(&n); err != nil {
+		if err := pool.QueryRow(ctx, sql, c.arg).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n != 0 {

@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -207,7 +208,8 @@ func (s *site) userId() string {
 
 	var userId string
 	err := s.pool.QueryRow(ctx,
-		"SELECT id FROM users WHERE email_address = $1", s.emailAddress).Scan(&userId)
+		"SELECT id FROM users WHERE email_address = $1",
+		s.emailAddress).Scan(&userId)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		s.t.Errorf("cannot read the user: %v", err)
 	}
@@ -218,18 +220,12 @@ func (s *site) wipe() {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	if userId := s.userId(); userId != "" {
-		for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients", "topics"} {
-			if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", userId); err != nil {
-				s.t.Errorf("cannot clean %s: %v", table, err)
-			}
-		}
+	userId, err := uuid.Parse(s.userId())
+	if err != nil {
+		return
 	}
-	if _, err := s.pool.Exec(ctx, "DELETE FROM one_time_passwords WHERE email_address = $1", s.emailAddress); err != nil {
-		s.t.Errorf("cannot clean one_time_passwords: %v", err)
-	}
-	if _, err := s.pool.Exec(ctx, "DELETE FROM users WHERE email_address = $1", s.emailAddress); err != nil {
-		s.t.Errorf("cannot clean users: %v", err)
+	if err := dsql.DeleteUser(ctx, s.pool, userId); err != nil {
+		s.t.Errorf("cannot clean the test user: %v", err)
 	}
 }
 
@@ -530,7 +526,8 @@ func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	defer cancel()
 	var users int
 	err = s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE email_address = $1", s.emailAddress).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = $1",
+		s.emailAddress).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +562,8 @@ func TestANewUserSignsIn(t *testing.T) {
 	defer cancel()
 	var users int
 	err := s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE email_address = $1", s.emailAddress).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = $1",
+		s.emailAddress).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -711,9 +709,11 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	_, err := s.pool.Exec(ctx,
-		"UPDATE one_time_passwords SET expires_at = $1 WHERE email_address = $2",
-		time.Now().Add(-time.Minute), s.emailAddress)
+	_, err := s.pool.Exec(ctx, `
+		UPDATE one_time_passwords
+		SET expires_at = $1
+		WHERE email_address = $2
+	`, time.Now().Add(-time.Minute), s.emailAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,7 +973,8 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 		INSERT INTO authorization_codes (
 			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at
-		) VALUES (
+		)
+		VALUES (
 			@id, @code_hash, @grant_id, @user_id, @client_id,
 			@redirect_uri, @code_challenge, false, @expires_at
 		)
