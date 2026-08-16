@@ -214,14 +214,21 @@ func TestConceptFallsDue(t *testing.T) {
 	cs := connect(t)
 	topicId := callToolTopicCreate(t, cs, "c")
 	conceptId := callToolConceptCreate(t, cs, topicId)
-	attemptId := callToolAttemptCreate(t, cs, conceptId, 40)
+	callToolAttemptCreate(t, cs, conceptId, 40)
 
 	got := callToolTopicGet(t, cs, topicId)
+	if !strings.Contains(got, `"due":true`) {
+		t.Errorf("get topic = %s, want a concept that stays due", got)
+	}
+
+	attemptId := callToolAttemptCreate(t, cs, conceptId, 90)
+
+	got = callToolTopicGet(t, cs, topicId)
 	if !strings.Contains(got, `"due":false`) {
 		t.Errorf("get topic = %s, want a concept that rests", got)
 	}
 
-	moveAttemptBackInTime(t, attemptId, 11*time.Minute)
+	moveAttemptBackInTime(t, attemptId, 25*time.Hour)
 	got = callToolTopicGet(t, cs, topicId)
 	if !strings.Contains(got, `"due":true`) {
 		t.Errorf("get topic = %s, want a due concept", got)

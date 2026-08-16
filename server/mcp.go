@@ -21,15 +21,16 @@ const passScore = 90
 const headChars = 100
 
 var intervals = []time.Duration{
-	10 * time.Minute,
+	0,
+	// SuperMemo's method.
 	24 * time.Hour,
-	3 * 24 * time.Hour,
-	7 * 24 * time.Hour,
-	21 * 24 * time.Hour,
-	60 * 24 * time.Hour,
+	6 * 24 * time.Hour,
+	15 * 24 * time.Hour,
+	37 * 24 * time.Hour,
+	92 * 24 * time.Hour,
 }
 
-var instructions = formatMarkdownConst(`
+var mcpInstructions = formatMarkdownConst(`
 Cram MCP is a service that lets people cram knowledge into their human brain as
 fast as possible via MCP, mastery learning, and spaced repetition.
 
@@ -132,7 +133,7 @@ type topicHeadOut struct {
 	Head    string `json:"head"`
 }
 
-func topicList(
+func handleTopicListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -168,7 +169,7 @@ type conceptOut struct {
 	Attempts  []attemptOut `json:"attempts"`
 }
 
-func topicGet(
+func handleTopicGetToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -208,7 +209,7 @@ type topicCreateIn struct {
 	Content string `json:"content"`
 }
 
-func topicCreate(
+func handleTopicCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -229,7 +230,7 @@ type topicUpdateIn struct {
 	Content string `json:"content"`
 }
 
-func topicUpdate(
+func handleTopicUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -254,7 +255,7 @@ type topicDeleteIn struct {
 	TopicId string `json:"topic_id"`
 }
 
-func topicDelete(
+func handleTopicDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -279,7 +280,7 @@ type conceptCreateIn struct {
 	TopicId string `json:"topic_id"`
 }
 
-func conceptCreate(
+func handleConceptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -306,7 +307,7 @@ type conceptDeleteIn struct {
 	ConceptId string `json:"concept_id"`
 }
 
-func conceptDelete(
+func handleConceptDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -334,7 +335,7 @@ type attemptCreateIn struct {
 	Score     int    `json:"score"`
 }
 
-func attemptCreate(
+func handleAttemptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -368,7 +369,7 @@ type attemptUpdateIn struct {
 	Score     int    `json:"score"`
 }
 
-func attemptUpdate(
+func handleAttemptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -394,14 +395,14 @@ func newServer(log *slog.Logger) *mcp.Server {
 		Name:    "cram",
 		Title:   "Cram MCP",
 		Version: "0.1.0",
-	}, &mcp.ServerOptions{Instructions: instructions})
+	}, &mcp.ServerOptions{Instructions: mcpInstructions})
 
 	server.AddReceivingMiddleware(logMiddleware(log))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
 		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, topicList)
+	}, handleTopicListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_get",
@@ -412,7 +413,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, topicGet)
+	}, handleTopicGetToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_create",
@@ -423,7 +424,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"content"},
 		},
-	}, topicCreate)
+	}, handleTopicCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_update",
@@ -435,7 +436,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id", "content"},
 		},
-	}, topicUpdate)
+	}, handleTopicUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_delete",
@@ -446,7 +447,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, topicDelete)
+	}, handleTopicDeleteToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_create",
@@ -457,7 +458,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, conceptCreate)
+	}, handleConceptCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_delete",
@@ -468,7 +469,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id"},
 		},
-	}, conceptDelete)
+	}, handleConceptDeleteToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_create",
@@ -486,7 +487,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id", "question", "answer", "score"},
 		},
-	}, attemptCreate)
+	}, handleAttemptCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_update",
@@ -502,7 +503,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"attempt_id", "score"},
 		},
-	}, attemptUpdate)
+	}, handleAttemptUpdateToolCall)
 
 	return server
 }
