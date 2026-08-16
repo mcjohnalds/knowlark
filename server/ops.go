@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
 
 func handleOpsPayload(
@@ -23,17 +22,23 @@ func handleOpsPayload(
 	}
 	switch cmd.Command {
 	case "migrate":
-		if err := dsql.Migrate(ctx, pool, log); err != nil {
-			return "", err
-		}
-		return "migrated", nil
+		return handleMigrateOpsPayload(ctx, pool, log)
 	case "delete-user":
-		return deleteUser(ctx, pool, payload)
+		return handleDeleteUserOpsPayload(ctx, pool, payload)
 	}
 	return "", fmt.Errorf("unknown command: %s", cmd.Command)
 }
 
-func deleteUser(
+func handleMigrateOpsPayload(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+) (string, error) {
+	if err := migrateDsql(ctx, pool, log); err != nil {
+		return "", err
+	}
+	return "migrated", nil
+}
+
+func handleDeleteUserOpsPayload(
 	ctx context.Context, pool *pgxpool.Pool, payload json.RawMessage,
 ) (string, error) {
 	var cmd struct {
@@ -46,7 +51,7 @@ func deleteUser(
 	if err != nil {
 		return "", fmt.Errorf("not a user id: %s", cmd.UserId)
 	}
-	if err := dsql.DeleteUser(ctx, pool, userId); err != nil {
+	if err := deleteUser(ctx, pool, userId); err != nil {
 		return "", err
 	}
 	return "deleted the user " + userId.String(), nil

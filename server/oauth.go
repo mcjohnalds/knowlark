@@ -28,8 +28,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	sestypes "github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -54,6 +54,11 @@ const (
 	oneTimePasswordGuesses = 5
 
 	unavailable = "Cram is unavailable. Try again."
+)
+
+var (
+	errInvalidGrant           = errors.New("invalid grant")
+	errInvalidOneTimePassword = errors.New("invalid one-time password")
 )
 
 type config struct {
@@ -481,7 +486,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		}.Encode(), http.StatusFound)
 		return
 	}
-	allowed, err := dsql.IsClientAllowed(r.Context(), a.pool, user, clientId)
+	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
@@ -532,8 +537,8 @@ func (a *authServer) issueAuthorizationCode(
 	ctx context.Context, in issueAuthorizationCodeOptions,
 ) (string, error) {
 	code := token()
-	err := dsql.InsertAuthorizationCode(ctx, a.pool,
-		dsql.InsertAuthorizationCodeOptions{
+	err := insertAuthorizationCode(ctx, a.pool,
+		insertAuthorizationCodeOptions{
 			Hash:      hashAuthorizationCode(code),
 			UserId:    in.user,
 			ClientId:  in.client,
@@ -583,8 +588,8 @@ func (a *authServer) sendOneTimePassword(
 	}
 
 	password := generateOneTimePassword()
-	err := dsql.SaveOneTimePassword(r.Context(), a.pool,
-		dsql.SaveOneTimePasswordOptions{
+	err := saveOneTimePassword(r.Context(), a.pool,
+		saveOneTimePasswordOptions{
 			EmailAddress: emailAddress,
 			Hash:         a.hashOneTimePassword(emailAddress, password),
 			ExpiresAt:    time.Now().Add(oneTimePasswordLife),
@@ -621,14 +626,14 @@ func (a *authServer) verifyOneTimePassword(
 	}
 
 	password := strings.TrimSpace(r.FormValue("one_time_password"))
-	err = dsql.SpendOneTimePassword(r.Context(), a.pool,
-		dsql.SpendOneTimePasswordOptions{
+	err = spendOneTimePassword(r.Context(), a.pool,
+		spendOneTimePasswordOptions{
 			EmailAddress: req.EmailAddress,
 			Hash:         a.hashOneTimePassword(req.EmailAddress, password),
 			MaxAttempts:  oneTimePasswordGuesses,
 			Now:          time.Now(),
 		})
-	if errors.Is(err, dsql.ErrInvalidOneTimePassword) {
+	if errors.Is(err, errInvalidOneTimePassword) {
 		a.failPage(w, r, http.StatusBadRequest,
 			"That one-time password is wrong or too old. Start again.", err)
 		return
@@ -708,7 +713,7 @@ func sameNonce(r *http.Request, want string) bool {
 func (a *authServer) startSession(
 	w http.ResponseWriter, r *http.Request, emailAddress, next string,
 ) {
-	user, err := dsql.EnsureUser(r.Context(), a.pool, emailAddress)
+	user, err := ensureUser(r.Context(), a.pool, emailAddress)
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
@@ -959,7 +964,7 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusOK, "Denied. Close this page.")
 		return
 	}
-	err = dsql.AllowClient(r.Context(), a.pool, user, req.Client)
+	err = allowClient(r.Context(), a.pool, user, req.Client)
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
@@ -994,15 +999,15 @@ func (a *authServer) exchangeAuthorizationCode(
 ) {
 	hash := hashAuthorizationCode(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-	grant, err := dsql.RedeemAuthorizationCode(r.Context(), a.pool,
-		dsql.RedeemAuthorizationCodeOptions{
+	grant, err := redeemAuthorizationCode(r.Context(), a.pool,
+		redeemAuthorizationCodeOptions{
 			Hash:     hash,
 			ClientId: r.FormValue("client_id"),
 			Redirect: r.FormValue("redirect_uri"),
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
 		})
-	if errors.Is(err, dsql.ErrInvalidGrant) {
-		err := dsql.RevokeReplayedCode(r.Context(), a.pool, hash)
+	if errors.Is(err, errInvalidGrant) {
+		err := revokeReplayedCode(r.Context(), a.pool, hash)
 		if err != nil {
 			a.failOAuth(w, r, failOAuthOptions{
 				status:    http.StatusServiceUnavailable,
@@ -1045,10 +1050,10 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	grant, err := dsql.RotateRefreshGrant(r.Context(), a.pool,
+	grant, err := rotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
-	if errors.Is(err, dsql.ErrInvalidGrant) {
-		err := dsql.RevokeGrant(r.Context(), a.pool, grantId)
+	if errors.Is(err, errInvalidGrant) {
+		err := revokeGrant(r.Context(), a.pool, grantId)
 		if err != nil {
 			a.failOAuth(w, r, failOAuthOptions{
 				status:    http.StatusServiceUnavailable,
@@ -1188,4 +1193,339 @@ func (a *authServer) failRedirect(
 	}
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
+}
+
+func ensureUser(
+	ctx context.Context, pool *pgxpool.Pool, emailAddress string,
+) (uuid.UUID, error) {
+	var userId uuid.UUID
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		err := tx.QueryRow(ctx,
+			"SELECT id FROM users WHERE email_address = @email_address",
+			pgx.NamedArgs{"email_address": emailAddress}).Scan(&userId)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		userId = uuid.New()
+		_, err = tx.Exec(ctx, `
+			INSERT INTO users (id, email_address, created_at)
+			VALUES (@id, @email_address, now())
+		`, pgx.NamedArgs{
+			"id":            userId,
+			"email_address": emailAddress,
+		})
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return userId, nil
+}
+
+type saveOneTimePasswordOptions struct {
+	EmailAddress string
+	Hash         string
+	ExpiresAt    time.Time
+}
+
+func saveOneTimePassword(
+	ctx context.Context, pool *pgxpool.Pool, in saveOneTimePasswordOptions,
+) error {
+	return executeDSQLWithRetry(ctx, pool, `
+		INSERT INTO one_time_passwords (
+			id, email_address, hash, attempts, expires_at
+		)
+		VALUES (@id, @email_address, @hash, 0, @expires_at)
+		ON CONFLICT (email_address) DO UPDATE SET
+			hash = EXCLUDED.hash,
+			attempts = 0,
+			expires_at = EXCLUDED.expires_at
+	`, pgx.NamedArgs{
+		"id":            uuid.New(),
+		"email_address": in.EmailAddress,
+		"hash":          in.Hash,
+		"expires_at":    in.ExpiresAt,
+	})
+}
+
+type spendOneTimePasswordOptions struct {
+	EmailAddress string
+	Hash         string
+	MaxAttempts  int
+	Now          time.Time
+}
+
+func spendOneTimePassword(
+	ctx context.Context, pool *pgxpool.Pool, in spendOneTimePasswordOptions,
+) error {
+	var accepted bool
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		accepted = false
+		var hash string
+		var attempts int
+		var expiresAt time.Time
+		err := tx.QueryRow(ctx, `
+			UPDATE one_time_passwords
+			SET attempts = attempts + 1
+			WHERE email_address = @email_address
+			RETURNING hash, attempts, expires_at
+		`, pgx.NamedArgs{"email_address": in.EmailAddress}).
+			Scan(&hash, &attempts, &expiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		live := in.Now.Before(expiresAt) && attempts <= in.MaxAttempts
+		accepted = live && subtle.ConstantTimeCompare(
+			[]byte(hash), []byte(in.Hash)) == 1
+		if !live || accepted || attempts >= in.MaxAttempts {
+			_, err = tx.Exec(ctx, `
+				DELETE FROM one_time_passwords
+				WHERE email_address = @email_address
+			`, pgx.NamedArgs{"email_address": in.EmailAddress})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !accepted {
+		return errInvalidOneTimePassword
+	}
+	return nil
+}
+
+type insertAuthorizationCodeOptions struct {
+	Hash      string
+	UserId    uuid.UUID
+	ClientId  string
+	Redirect  string
+	Challenge string
+	ExpiresAt time.Time
+}
+
+func insertAuthorizationCode(
+	ctx context.Context, pool *pgxpool.Pool,
+	in insertAuthorizationCodeOptions,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO authorization_codes (
+				id, code_hash, grant_id, user_id, client_id,
+				redirect_uri, code_challenge, used, expires_at
+			)
+			VALUES (
+				@id, @code_hash, @grant_id, @user_id, @client_id,
+				@redirect_uri, @code_challenge, false, @expires_at
+			)
+		`, pgx.NamedArgs{
+			"id":             uuid.New(),
+			"code_hash":      in.Hash,
+			"grant_id":       uuid.New(),
+			"user_id":        in.UserId,
+			"client_id":      in.ClientId,
+			"redirect_uri":   in.Redirect,
+			"code_challenge": in.Challenge,
+			"expires_at":     in.ExpiresAt,
+		})
+		return err
+	})
+}
+
+func allowClient(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO authorized_clients (id, user_id, client_id)
+			VALUES (@id, @user_id, @client_id)
+			ON CONFLICT (user_id, client_id) DO NOTHING
+		`, pgx.NamedArgs{
+			"id":        uuid.New(),
+			"user_id":   userId,
+			"client_id": clientId,
+		})
+		return err
+	})
+}
+
+func isClientAuthorized(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
+) (bool, error) {
+	var allowed bool
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1
+			FROM authorized_clients
+			WHERE user_id = @user_id AND client_id = @client_id
+		`, pgx.NamedArgs{
+			"user_id":   userId,
+			"client_id": clientId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		allowed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return allowed, nil
+}
+
+type redeemAuthorizationCodeOptions struct {
+	Hash     string
+	ClientId string
+	Redirect string
+	Verifier string
+}
+
+type redeemAuthorizationCodeResult struct {
+	Id       uuid.UUID
+	UserId   uuid.UUID
+	ClientId string
+}
+
+func redeemAuthorizationCode(
+	ctx context.Context, pool *pgxpool.Pool,
+	in redeemAuthorizationCodeOptions,
+) (redeemAuthorizationCodeResult, error) {
+	var grant redeemAuthorizationCodeResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		grant = redeemAuthorizationCodeResult{}
+		err := tx.QueryRow(ctx, `
+			UPDATE authorization_codes
+			SET used = true
+			WHERE code_hash = @code_hash
+				AND used = false
+				AND expires_at > now()
+				AND client_id = @client_id
+				AND redirect_uri = @redirect_uri
+				AND code_challenge = @code_challenge
+			RETURNING grant_id, user_id, client_id
+		`, pgx.NamedArgs{
+			"code_hash":      in.Hash,
+			"client_id":      in.ClientId,
+			"redirect_uri":   in.Redirect,
+			"code_challenge": in.Verifier,
+		}).Scan(&grant.Id, &grant.UserId, &grant.ClientId)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errInvalidGrant
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
+			VALUES (@id, @user_id, @client_id, 0)
+		`, pgx.NamedArgs{
+			"id":        grant.Id,
+			"user_id":   grant.UserId,
+			"client_id": grant.ClientId,
+		})
+		return err
+	})
+	if err != nil {
+		return redeemAuthorizationCodeResult{}, err
+	}
+	return grant, nil
+}
+
+func revokeGrant(
+	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx,
+			"DELETE FROM refresh_grants WHERE id = @id",
+			pgx.NamedArgs{"id": grantId})
+		return err
+	})
+}
+
+func revokeReplayedCode(
+	ctx context.Context, pool *pgxpool.Pool, hash string,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM refresh_grants
+			WHERE id = (
+				SELECT grant_id
+				FROM authorization_codes
+				WHERE code_hash = @code_hash AND used = true
+			)
+		`, pgx.NamedArgs{"code_hash": hash})
+		return err
+	})
+}
+
+type rotateRefreshGrantResult struct {
+	Id       uuid.UUID
+	UserId   uuid.UUID
+	ClientId string
+	Rotation int
+}
+
+func rotateRefreshGrant(
+	ctx context.Context, pool *pgxpool.Pool,
+	grantId uuid.UUID, clientId string, rotation int,
+) (rotateRefreshGrantResult, error) {
+	var grant rotateRefreshGrantResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		grant = rotateRefreshGrantResult{Id: grantId}
+		err := tx.QueryRow(ctx, `
+			UPDATE refresh_grants
+			SET rotation = rotation + 1
+			WHERE id = @id AND rotation = @rotation
+			RETURNING user_id, client_id, rotation
+		`, pgx.NamedArgs{
+			"id":       grantId,
+			"rotation": rotation,
+		}).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errInvalidGrant
+		}
+		if err != nil {
+			return err
+		}
+		if clientId != "" && clientId != grant.ClientId {
+			return errInvalidGrant
+		}
+		return nil
+	})
+	if err != nil {
+		return rotateRefreshGrantResult{}, err
+	}
+	return grant, nil
 }

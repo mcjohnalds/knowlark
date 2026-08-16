@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -233,7 +232,7 @@ func (s *site) wipe() {
 	if err != nil {
 		return
 	}
-	if err := dsql.DeleteUser(ctx, s.pool, userId); err != nil {
+	if err := deleteUser(ctx, s.pool, userId); err != nil {
 		s.t.Errorf("cannot clean the test user: %v", err)
 	}
 }

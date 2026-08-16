@@ -11,7 +11,8 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -88,7 +89,7 @@ func createErrorResult(format string, a ...any) *mcp.CallToolResult {
 	}
 }
 
-func getPassStreak(attempts []dsql.GetTopicResultAttempt) int {
+func getPassStreak(attempts []listAttemptsResultAttempt) int {
 	n := 0
 	for i := len(attempts) - 1; i >= 0; i-- {
 		if attempts[i].Score < passScore {
@@ -99,7 +100,7 @@ func getPassStreak(attempts []dsql.GetTopicResultAttempt) int {
 	return n
 }
 
-func isConceptDue(attempts []dsql.GetTopicResultAttempt, now time.Time) bool {
+func isConceptDue(attempts []listAttemptsResultAttempt, now time.Time) bool {
 	if len(attempts) == 0 {
 		return true
 	}
@@ -138,7 +139,7 @@ func topicList(
 	if err != nil {
 		return nil, nil, err
 	}
-	topics, err := dsql.ListTopics(ctx, db, userId)
+	topics, err := listTopics(ctx, db, userId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
@@ -178,8 +179,8 @@ func topicGet(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	detail, err := dsql.GetTopic(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrNotFound) {
+	detail, err := getTopic(ctx, db, userId, topicId)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -214,7 +215,7 @@ func topicCreate(
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := dsql.CreateTopic(ctx, db, userId, in.Content)
+	topicId, err := createTopic(ctx, db, userId, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
@@ -239,8 +240,8 @@ func topicUpdate(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = dsql.UpdateTopic(ctx, db, userId, topicId, in.Content)
-	if errors.Is(err, dsql.ErrNotFound) {
+	err = updateTopic(ctx, db, userId, topicId, in.Content)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -264,8 +265,8 @@ func topicDelete(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = dsql.DeleteTopic(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrNotFound) {
+	err = deleteTopic(ctx, db, userId, topicId)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -289,8 +290,8 @@ func conceptCreate(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	conceptId, err := dsql.CreateConcept(ctx, db, userId, topicId)
-	if errors.Is(err, dsql.ErrNotFound) {
+	conceptId, err := createConcept(ctx, db, userId, topicId)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
@@ -316,8 +317,8 @@ func conceptDelete(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	err = dsql.DeleteConcept(ctx, db, userId, conceptId)
-	if errors.Is(err, dsql.ErrNotFound) {
+	err = deleteConcept(ctx, db, userId, conceptId)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
@@ -344,14 +345,14 @@ func attemptCreate(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attemptId, err := dsql.CreateAttempt(ctx, db, dsql.CreateAttemptOptions{
+	attemptId, err := createAttempt(ctx, db, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
 		Answer:    in.Answer,
 		Score:     in.Score,
 	}, time.Now())
-	if errors.Is(err, dsql.ErrNotFound) {
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
 	if err != nil {
@@ -378,8 +379,8 @@ func attemptUpdate(
 	if err != nil {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
-	err = dsql.UpdateAttempt(ctx, db, userId, attemptId, in.Score)
-	if errors.Is(err, dsql.ErrNotFound) {
+	err = updateAttempt(ctx, db, userId, attemptId, in.Score)
+	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
 	if err != nil {
@@ -548,4 +549,330 @@ func mcpHandler(log *slog.Logger) http.Handler {
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	)
+}
+
+type listTopicsResult struct {
+	Id      uuid.UUID
+	Content string
+}
+
+func listTopics(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+) ([]listTopicsResult, error) {
+	var topics []listTopicsResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, content FROM topics WHERE user_id = @user_id
+			ORDER BY id
+		`, pgx.NamedArgs{"user_id": userId})
+		if err != nil {
+			return err
+		}
+		topics, err = pgx.CollectRows(
+			rows, pgx.RowToStructByPos[listTopicsResult])
+		return err
+	})
+	return topics, err
+}
+
+type getTopicResult struct {
+	Content    string
+	ConceptIds []uuid.UUID
+	Attempts   map[uuid.UUID][]listAttemptsResultAttempt
+}
+
+type listAttemptsResultAttempt struct {
+	CreatedAt time.Time
+	Question  string
+	Answer    string
+	Score     int
+}
+
+func getTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+) (getTopicResult, error) {
+	var detail getTopicResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		err := tx.QueryRow(ctx, `
+			SELECT content FROM topics
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"topic_id": topicId,
+			"user_id":  userId,
+		}).Scan(&detail.Content)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		detail.ConceptIds, err = listConceptIds(ctx, tx, topicId)
+		if err != nil {
+			return err
+		}
+		detail.Attempts, err = listAttempts(ctx, tx, topicId)
+		return err
+	})
+	return detail, err
+}
+
+func createTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, content string,
+) (uuid.UUID, error) {
+	topicId := uuid.New()
+	err := executeDSQLWithRetry(ctx, pool, `
+		INSERT INTO topics (id, user_id, content)
+		VALUES (@id, @user_id, @content)
+	`, pgx.NamedArgs{
+		"id":      topicId,
+		"user_id": userId,
+		"content": content,
+	})
+	return topicId, err
+}
+
+func updateTopic(
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, topicId uuid.UUID, content string,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE topics SET content = @content
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"content":  content,
+			"topic_id": topicId,
+			"user_id":  userId,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+}
+
+func deleteTopic(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1 FROM topics WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"topic_id": topicId,
+			"user_id":  userId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		args := pgx.NamedArgs{"topic_id": topicId}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM attempts
+			WHERE concept_id IN (
+				SELECT id FROM concepts WHERE topic_id = @topic_id
+			)
+		`, args)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM concepts WHERE topic_id = @topic_id", args)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM topics WHERE id = @topic_id", args)
+		return err
+	})
+}
+
+func createConcept(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+) (uuid.UUID, error) {
+	conceptId := uuid.New()
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO concepts (id, topic_id)
+			SELECT @id, id
+			FROM topics
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"id":       conceptId,
+			"topic_id": topicId,
+			"user_id":  userId,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+	return conceptId, err
+}
+
+func deleteConcept(
+	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"concept_id": conceptId,
+			"user_id":    userId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		args := pgx.NamedArgs{"concept_id": conceptId}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM attempts WHERE concept_id = @concept_id", args)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM concepts WHERE id = @concept_id", args)
+		return err
+	})
+}
+
+type createAttemptOptions struct {
+	UserId    uuid.UUID
+	ConceptId uuid.UUID
+	Question  string
+	Answer    string
+	Score     int
+}
+
+func createAttempt(
+	ctx context.Context, pool *pgxpool.Pool,
+	in createAttemptOptions, now time.Time,
+) (uuid.UUID, error) {
+	attemptId := uuid.New()
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO attempts (
+				id, concept_id, created_at, question, answer, score
+			)
+			SELECT @id, c.id, @created_at, @question, @answer, @score
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"id":         attemptId,
+			"concept_id": in.ConceptId,
+			"user_id":    in.UserId,
+			"created_at": now,
+			"question":   in.Question,
+			"answer":     in.Answer,
+			"score":      in.Score,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+	return attemptId, err
+}
+
+func updateAttempt(
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, attemptId uuid.UUID, score int,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE attempts
+			SET score = @score
+			WHERE id = @attempt_id AND concept_id IN (
+				SELECT c.id
+				FROM concepts c
+				JOIN topics t ON t.id = c.topic_id
+				WHERE t.user_id = @user_id
+			)
+		`, pgx.NamedArgs{
+			"score":      score,
+			"attempt_id": attemptId,
+			"user_id":    userId,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+}
+
+func listConceptIds(
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM concepts WHERE topic_id = @topic_id ORDER BY id
+	`, pgx.NamedArgs{"topic_id": topicId})
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func listAttempts(
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) (map[uuid.UUID][]listAttemptsResultAttempt, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
+		FROM attempts a
+		JOIN concepts c ON c.id = a.concept_id
+		WHERE c.topic_id = @topic_id
+		ORDER BY a.created_at, a.id
+	`, pgx.NamedArgs{"topic_id": topicId})
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	attempts := map[uuid.UUID][]listAttemptsResultAttempt{}
+	for rows.Next() {
+		var conceptId uuid.UUID
+		var a listAttemptsResultAttempt
+		if err := rows.Scan(&conceptId, &a.CreatedAt,
+			&a.Question, &a.Answer, &a.Score); err != nil {
+			return nil, err
+		}
+		attempts[conceptId] = append(attempts[conceptId], a)
+	}
+	return attempts, rows.Err()
 }

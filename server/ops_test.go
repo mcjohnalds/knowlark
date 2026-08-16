@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
 
 func ops(
@@ -40,7 +39,7 @@ func TestOpsDeleteUser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 
-	userId, err := dsql.EnsureUser(ctx, pool, uuid.NewString()+"@example.com")
+	userId, err := ensureUser(ctx, pool, uuid.NewString()+"@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +54,8 @@ func TestOpsDeleteUser(t *testing.T) {
 		t.Errorf("unexpected result %q", out)
 	}
 
-	err = dsql.DeleteUser(ctx, pool, userId)
-	if !errors.Is(err, dsql.ErrNotFound) {
+	err = deleteUser(ctx, pool, userId)
+	if !errors.Is(err, errNotFound) {
 		t.Errorf("want not found, got %v", err)
 	}
 }

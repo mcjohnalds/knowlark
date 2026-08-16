@@ -107,19 +107,23 @@ func id(t *testing.T, res *mcp.CallToolResult, key string) string {
 	return s
 }
 
-func createTopic(t *testing.T, cs *mcp.ClientSession, content string) string {
+func callToolTopicCreate(
+	t *testing.T, cs *mcp.ClientSession, content string,
+) string {
 	t.Helper()
 	return id(t, call(t, cs, "topic_create",
 		map[string]any{"content": content}), "topic_id")
 }
 
-func createConcept(t *testing.T, cs *mcp.ClientSession, topicId string) string {
+func callToolConceptCreate(
+	t *testing.T, cs *mcp.ClientSession, topicId string,
+) string {
 	t.Helper()
 	return id(t, call(t, cs, "concept_create",
 		map[string]any{"topic_id": topicId}), "concept_id")
 }
 
-func createAttempt(
+func callToolAttemptCreate(
 	t *testing.T, cs *mcp.ClientSession, conceptId string, score int,
 ) string {
 	t.Helper()
@@ -131,7 +135,9 @@ func createAttempt(
 	}), "attempt_id")
 }
 
-func getTopic(t *testing.T, cs *mcp.ClientSession, topicId string) string {
+func callToolTopicGet(
+	t *testing.T, cs *mcp.ClientSession, topicId string,
+) string {
 	t.Helper()
 	return text(t, call(t, cs, "topic_get",
 		map[string]any{"topic_id": topicId}))
@@ -154,7 +160,8 @@ func TestQuizSession(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
 
-	topicId := createTopic(t, cs, "# Interchange fees\n\nIssuers charge...")
+	topicId := callToolTopicCreate(
+		t, cs, "# Interchange fees\n\nIssuers charge...")
 
 	want := fmt.Sprintf(
 		`{"topics":[{"topic_id":%q,`+
@@ -165,21 +172,21 @@ func TestQuizSession(t *testing.T) {
 	}
 
 	want = `{"content":"# Interchange fees\n\nIssuers charge...","concepts":[]}`
-	if got := getTopic(t, cs, topicId); got != want {
+	if got := callToolTopicGet(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
 	}
 
-	conceptId := createConcept(t, cs, topicId)
+	conceptId := callToolConceptCreate(t, cs, topicId)
 	want = fmt.Sprintf(
 		`{"content":"# Interchange fees\n\nIssuers charge...",`+
 			`"concepts":[{"concept_id":%q,"due":true,"attempts":[]}]}`,
 		conceptId)
-	if got := getTopic(t, cs, topicId); got != want {
+	if got := callToolTopicGet(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
 	}
 
-	createAttempt(t, cs, conceptId, 40)
-	attemptId := createAttempt(t, cs, conceptId, 90)
+	callToolAttemptCreate(t, cs, conceptId, 40)
+	attemptId := callToolAttemptCreate(t, cs, conceptId, 90)
 
 	want = fmt.Sprintf(
 		`{"content":"# Interchange fees\n\nIssuers charge...",`+
@@ -187,7 +194,7 @@ func TestQuizSession(t *testing.T) {
 			`{"question":"q40","answer":"a","score":40},`+
 			`{"question":"q90","answer":"a","score":90}]}]}`,
 		conceptId)
-	if got := getTopic(t, cs, topicId); got != want {
+	if got := callToolTopicGet(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
 	}
 
@@ -196,7 +203,8 @@ func TestQuizSession(t *testing.T) {
 	})); got != "Updated." {
 		t.Errorf("update attempt = %q", got)
 	}
-	if got := getTopic(t, cs, topicId); !strings.Contains(got, `"score":30`) {
+	got := callToolTopicGet(t, cs, topicId)
+	if !strings.Contains(got, `"score":30`) {
 		t.Errorf("get topic = %s, want the new score", got)
 	}
 }
@@ -204,16 +212,18 @@ func TestQuizSession(t *testing.T) {
 func TestConceptFallsDue(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	topicId := createTopic(t, cs, "c")
-	conceptId := createConcept(t, cs, topicId)
-	attemptId := createAttempt(t, cs, conceptId, 40)
+	topicId := callToolTopicCreate(t, cs, "c")
+	conceptId := callToolConceptCreate(t, cs, topicId)
+	attemptId := callToolAttemptCreate(t, cs, conceptId, 40)
 
-	if got := getTopic(t, cs, topicId); !strings.Contains(got, `"due":false`) {
+	got := callToolTopicGet(t, cs, topicId)
+	if !strings.Contains(got, `"due":false`) {
 		t.Errorf("get topic = %s, want a concept that rests", got)
 	}
 
 	moveAttemptBackInTime(t, attemptId, 11*time.Minute)
-	if got := getTopic(t, cs, topicId); !strings.Contains(got, `"due":true`) {
+	got = callToolTopicGet(t, cs, topicId)
+	if !strings.Contains(got, `"due":true`) {
 		t.Errorf("get topic = %s, want a due concept", got)
 	}
 }
@@ -221,7 +231,7 @@ func TestConceptFallsDue(t *testing.T) {
 func TestTopicListShowsTheFirst100Characters(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	createTopic(t, cs, strings.Repeat("x", 150))
+	callToolTopicCreate(t, cs, strings.Repeat("x", 150))
 
 	want := strings.Repeat("x", 100)
 	if got := text(t, call(t, cs, "topic_list", nil)); !strings.Contains(
@@ -233,7 +243,7 @@ func TestTopicListShowsTheFirst100Characters(t *testing.T) {
 func TestTopicUpdate(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	topicId := createTopic(t, cs, "old")
+	topicId := callToolTopicCreate(t, cs, "old")
 
 	if got := text(t, call(t, cs, "topic_update", map[string]any{
 		"topic_id": topicId, "content": "new",
@@ -241,7 +251,7 @@ func TestTopicUpdate(t *testing.T) {
 		t.Errorf("update topic = %q", got)
 	}
 	want := `{"content":"new","concepts":[]}`
-	if got := getTopic(t, cs, topicId); got != want {
+	if got := callToolTopicGet(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
 	}
 }
@@ -249,8 +259,8 @@ func TestTopicUpdate(t *testing.T) {
 func TestTopicDelete(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	topicId := createTopic(t, cs, "c")
-	createAttempt(t, cs, createConcept(t, cs, topicId), 90)
+	topicId := callToolTopicCreate(t, cs, "c")
+	callToolAttemptCreate(t, cs, callToolConceptCreate(t, cs, topicId), 90)
 
 	if got := text(t, call(t, cs, "topic_delete",
 		map[string]any{"topic_id": topicId})); got != "Deleted." {
@@ -269,15 +279,16 @@ func TestTopicDelete(t *testing.T) {
 func TestConceptDelete(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
-	topicId := createTopic(t, cs, "c")
-	conceptId := createConcept(t, cs, topicId)
-	createAttempt(t, cs, conceptId, 90)
+	topicId := callToolTopicCreate(t, cs, "c")
+	conceptId := callToolConceptCreate(t, cs, topicId)
+	callToolAttemptCreate(t, cs, conceptId, 90)
 
 	if got := text(t, call(t, cs, "concept_delete",
 		map[string]any{"concept_id": conceptId})); got != "Deleted." {
 		t.Errorf("delete concept = %q", got)
 	}
-	if got := getTopic(t, cs, topicId); got != `{"content":"c","concepts":[]}` {
+	want := `{"content":"c","concepts":[]}`
+	if got := callToolTopicGet(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s", got)
 	}
 

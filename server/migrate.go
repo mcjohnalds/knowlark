@@ -1,4 +1,4 @@
-package dsql
+package main
 
 import (
 	"context"
@@ -9,81 +9,18 @@ import (
 
 	"github.com/awslabs/aurora-dsql-connectors/go/pgx/occretry"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	migrateTimeout = 5 * time.Minute
-	ddlAttempts    = 5
-)
+const dsqlMigrateTimeout = 5 * time.Minute
 
-// ExecDDL runs every statement in one round trip. This is faster than
-// executing DDL statements over multiple trips.
-func ExecDDL(ctx context.Context, pool *pgxpool.Pool, stmts []string) error {
-	var err error
-	for range ddlAttempts {
-		if err = execDDL(ctx, pool, stmts); err == nil {
-			return nil
-		}
-		if !occretry.IsOCCError(err) {
-			return err
-		}
-	}
-	return err
-}
-
-func execDDL(ctx context.Context, pool *pgxpool.Pool, stmts []string) error {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-
-	p := conn.Conn().PgConn().StartPipeline(ctx)
-	for _, sql := range stmts {
-		p.SendQueryParams(sql, nil, nil, nil, nil)
-		p.SendPipelineSync()
-	}
-	if err := p.Flush(); err != nil {
-		p.Close()
-		return err
-	}
-
-	var failure error
-	for {
-		result, err := p.GetResults()
-		if err != nil {
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) {
-				p.Close()
-				return err
-			}
-			if failure == nil {
-				failure = err
-			}
-			continue
-		}
-		if result == nil {
-			break
-		}
-		if reader, ok := result.(*pgconn.ResultReader); ok {
-			if _, err := reader.Close(); err != nil && failure == nil {
-				failure = err
-			}
-		}
-	}
-	if err := p.Close(); err != nil {
-		return err
-	}
-	return failure
-}
-
-func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
-	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
+func migrateDsql(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, dsqlMigrateTimeout)
 	defer cancel()
 
-	err := execWithRetry(ctx, pool, `
+	err := executeDSQLWithRetry(ctx, pool, `
 		CREATE TABLE IF NOT EXISTS schema_version (
 			id      integer NOT NULL,
 			version integer NOT NULL,
@@ -93,37 +30,37 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("create schema_version: %w", err)
 	}
-	current, err := readVersion(ctx, pool)
+	current, err := readDsqlVersion(ctx, pool)
 	if err != nil {
 		return err
 	}
 
-	ms := []migration{
-		{8, runMigration8},
+	ms := []dsqlMigration{
+		{8, runDsqlMigration8},
 	}
 	for _, m := range ms {
 		if m.version <= current {
 			continue
 		}
 		if err := m.run(ctx, pool, log); err != nil {
-			return fmt.Errorf("migration %d: %w", m.version, err)
+			return fmt.Errorf("dsqlMigration %d: %w", m.version, err)
 		}
-		if err := writeVersion(ctx, pool, log, m.version); err != nil {
+		if err := writeDsqlVersion(ctx, pool, log, m.version); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type migration struct {
+type dsqlMigration struct {
 	version int
 	run     func(context.Context, *pgxpool.Pool, *slog.Logger) error
 }
 
-func runMigration8(
+func runDsqlMigration8(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	err := ExecDDL(ctx, pool, []string{
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{
 		"DROP TABLE IF EXISTS users",
 		"DROP TABLE IF EXISTS login_codes",
 		"DROP TABLE IF EXISTS one_time_passwords",
@@ -137,7 +74,7 @@ func runMigration8(
 	if err != nil {
 		return err
 	}
-	err = ExecDDL(ctx, pool, []string{`
+	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
 			id            uuid        NOT NULL,
 			email_address text        NOT NULL,
@@ -212,21 +149,21 @@ func runMigration8(
 	if err != nil {
 		return err
 	}
-	err = createIndex(
+	err = createDsqlIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
 		return err
 	}
-	err = createIndex(
+	err = createDsqlIndex(
 		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
 	}
-	return createIndex(
+	return createDsqlIndex(
 		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
-func createIndex(
+func createDsqlIndex(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 	name string, target string,
 ) error {
@@ -261,7 +198,7 @@ func createIndex(
 		return nil
 	}
 	drop := "DROP INDEX " + pgx.Identifier{name}.Sanitize()
-	if err := execWithRetry(ctx, pool, drop); err != nil {
+	if err := executeDSQLWithRetry(ctx, pool, drop); err != nil {
 		return fmt.Errorf(
 			"drop invalid index %s: %w",
 			name, err)
@@ -269,7 +206,7 @@ func createIndex(
 	return fmt.Errorf("index %s build failed", name)
 }
 
-func readVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+func readDsqlVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	var version int
 	err := pool.QueryRow(
 		ctx, "SELECT version FROM schema_version WHERE id = 1").Scan(&version)
@@ -282,10 +219,10 @@ func readVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	return version, nil
 }
 
-func writeVersion(
+func writeDsqlVersion(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, version int,
 ) error {
-	err := execWithRetry(ctx, pool, `
+	err := executeDSQLWithRetry(ctx, pool, `
 		INSERT INTO schema_version (id, version)
 		VALUES (1, @version)
 		ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version
@@ -293,6 +230,6 @@ func writeVersion(
 	if err != nil {
 		return fmt.Errorf("write schema_version %d: %w", version, err)
 	}
-	log.InfoContext(ctx, "applied a migration", "version", version)
+	log.InfoContext(ctx, "applied a dsqlMigration", "version", version)
 	return nil
 }

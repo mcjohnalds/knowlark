@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
 
 const (
@@ -67,7 +66,7 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
-	if err := dsql.Migrate(ctx, pool, newLogger(io.Discard)); err != nil {
+	if err := migrateDsql(ctx, pool, newLogger(io.Discard)); err != nil {
 		pool.Close()
 		return nil, err
 	}
@@ -103,7 +102,7 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 		drops = append(drops,
 			"DROP TABLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	}
-	if err := dsql.ExecDDL(ctx, pool, drops); err != nil {
+	if err := executeDSQLDDLWithRetry(ctx, pool, drops); err != nil {
 		return fmt.Errorf("drop test tables: %w", err)
 	}
 	return nil
@@ -161,7 +160,7 @@ func TestMigrateRunsTwice(t *testing.T) {
 	pool := testDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
-	if err := dsql.Migrate(ctx, pool, newLogger(io.Discard)); err != nil {
+	if err := migrateDsql(ctx, pool, newLogger(io.Discard)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,15 +172,15 @@ func TestDeleteUser(t *testing.T) {
 	defer cancel()
 
 	emailAddress := uuid.NewString() + "@example.com"
-	userId, err := dsql.EnsureUser(ctx, pool, emailAddress)
+	userId, err := ensureUser(ctx, pool, emailAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dsql.AllowClient(ctx, pool, userId, "client"); err != nil {
+	if err := allowClient(ctx, pool, userId, "client"); err != nil {
 		t.Fatal(err)
 	}
-	err = dsql.InsertAuthorizationCode(ctx, pool,
-		dsql.InsertAuthorizationCodeOptions{
+	err = insertAuthorizationCode(ctx, pool,
+		insertAuthorizationCodeOptions{
 			Hash:      emailAddress,
 			UserId:    userId,
 			ClientId:  "client",
@@ -192,8 +191,8 @@ func TestDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = dsql.RedeemAuthorizationCode(ctx, pool,
-		dsql.RedeemAuthorizationCodeOptions{
+	_, err = redeemAuthorizationCode(ctx, pool,
+		redeemAuthorizationCodeOptions{
 			Hash:     emailAddress,
 			ClientId: "client",
 			Redirect: "http://127.0.0.1:1/",
@@ -202,15 +201,15 @@ func TestDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicId, err := dsql.CreateTopic(ctx, pool, userId, "content")
+	topicId, err := createTopic(ctx, pool, userId, "content")
 	if err != nil {
 		t.Fatal(err)
 	}
-	conceptId, err := dsql.CreateConcept(ctx, pool, userId, topicId)
+	conceptId, err := createConcept(ctx, pool, userId, topicId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = dsql.CreateAttempt(ctx, pool, dsql.CreateAttemptOptions{
+	_, err = createAttempt(ctx, pool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  "q",
@@ -221,7 +220,7 @@ func TestDeleteUser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := dsql.DeleteUser(ctx, pool, userId); err != nil {
+	if err := deleteUser(ctx, pool, userId); err != nil {
 		t.Fatal(err)
 	}
 
@@ -251,8 +250,8 @@ func TestDeleteUser(t *testing.T) {
 		}
 	}
 
-	err = dsql.DeleteUser(ctx, pool, userId)
-	if !errors.Is(err, dsql.ErrNotFound) {
+	err = deleteUser(ctx, pool, userId)
+	if !errors.Is(err, errNotFound) {
 		t.Errorf("want not found, got %v", err)
 	}
 }

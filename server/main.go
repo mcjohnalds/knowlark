@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mcjohnalds/cram-mcp/server/dsql"
 )
 
 var db *pgxpool.Pool
@@ -113,7 +112,7 @@ func main() {
 	}
 
 	if os.Getenv("HANDLER") == "ops" {
-		pool, err := dsql.Open(ctx, dsqlHost)
+		pool, err := openDSQL(ctx, dsqlHost)
 		if err != nil {
 			log.Error(err.Error())
 			os.Exit(1)
@@ -132,7 +131,7 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	db, err = dsql.Open(ctx, dsqlHost)
+	db, err = openDSQL(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
