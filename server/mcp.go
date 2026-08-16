@@ -82,7 +82,9 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 func createErrorResult(format string, a ...any) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: true,
-		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, a...)}},
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: fmt.Sprintf(format, a...)},
+		},
 	}
 }
 

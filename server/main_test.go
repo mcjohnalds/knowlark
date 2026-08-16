@@ -240,8 +240,9 @@ func TestTopicUpdate(t *testing.T) {
 	})); got != "Updated." {
 		t.Errorf("update topic = %q", got)
 	}
-	if got := getTopic(t, cs, topicId); got != `{"content":"new","concepts":[]}` {
-		t.Errorf("get topic = %s", got)
+	want := `{"content":"new","concepts":[]}`
+	if got := getTopic(t, cs, topicId); got != want {
+		t.Errorf("get topic = %s, want %s", got, want)
 	}
 }
 
@@ -296,7 +297,11 @@ func TestUnknownIds(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"topic_get", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{
+			"topic_get",
+			map[string]any{"topic_id": uuid.NewString()},
+			"unknown topic",
+		},
 		{"topic_get", map[string]any{"topic_id": "nope"}, "unknown topic"},
 		{
 			"topic_update",
@@ -309,7 +314,11 @@ func TestUnknownIds(t *testing.T) {
 			map[string]any{"topic_id": uuid.NewString()},
 			"unknown topic",
 		},
-		{"concept_delete", map[string]any{"concept_id": "nope"}, "unknown concept"},
+		{
+			"concept_delete",
+			map[string]any{"concept_id": "nope"},
+			"unknown concept",
+		},
 		{
 			"attempt_create",
 			map[string]any{
@@ -338,7 +347,10 @@ func TestScoreOutOfRange(t *testing.T) {
 	t.Parallel()
 	cs := connect(t)
 	res := call(t, cs, "attempt_create", map[string]any{
-		"concept_id": uuid.NewString(), "question": "q", "answer": "a", "score": 101,
+		"concept_id": uuid.NewString(),
+		"question":   "q",
+		"answer":     "a",
+		"score":      101,
 	})
 	if !res.IsError || !strings.Contains(text(t, res), "greater than 100") {
 		t.Errorf("want score range error, got %q", text(t, res))

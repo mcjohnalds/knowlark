@@ -38,7 +38,9 @@ func newMux(
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			log.ErrorContext(r.Context(), "error", "err", "no route for "+r.URL.Path)
+			log.ErrorContext(
+				r.Context(), "error", "err", "no route for "+r.URL.Path,
+			)
 			http.NotFound(w, r)
 			return
 		}
@@ -67,7 +69,9 @@ func forwardedAuth(next http.Handler) http.Handler {
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set(
+			"Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS",
+		)
 		w.Header().Set(
 			"Access-Control-Allow-Headers",
 			"Authorization, Content-Type, Mcp-Session-Id, "+

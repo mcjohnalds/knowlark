@@ -198,7 +198,9 @@ func newSite(t *testing.T) *site {
 	}
 	s.browser = server.Client()
 	s.browser.Jar = jar
-	s.browser.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+	s.browser.CheckRedirect = func(
+		req *http.Request, via []*http.Request,
+	) error {
 		if strings.HasPrefix(req.URL.String(), "http://127.0.0.1:1/") {
 			s.clientRedirect = req.URL
 			return http.ErrUseLastResponse
@@ -671,7 +673,8 @@ func TestGuessingStopsAfterFiveTries(t *testing.T) {
 
 	for range oneTimePasswordGuesses {
 		res := s.postForm("/login/verify", url.Values{
-			"request": {request}, "one_time_password": {differentPassword(password)},
+			"request":           {request},
+			"one_time_password": {differentPassword(password)},
 		})
 		body(t, res)
 		if res.StatusCode != http.StatusBadRequest {
@@ -789,7 +792,9 @@ func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 		"one_time_password": {password},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a sign in from another browser = %d, want 400", res.StatusCode)
+		t.Errorf(
+			"a sign in from another browser = %d, want 400", res.StatusCode,
+		)
 	}
 	body(t, res)
 	if s.hasSession() {
@@ -806,7 +811,9 @@ func TestResendReplacesTheOneTimePassword(t *testing.T) {
 	fresh := s.askForOneTimePassword("/")
 	second := s.mail.readOneTimePassword(s.emailAddress)
 	if s.mail.countSends(s.emailAddress) != 2 {
-		t.Fatalf("Cram sent %d emails, want 2", s.mail.countSends(s.emailAddress))
+		t.Fatalf(
+			"Cram sent %d emails, want 2", s.mail.countSends(s.emailAddress),
+		)
 	}
 	if second == first {
 		t.Fatal("the resent one-time password matches the first one")
@@ -920,7 +927,9 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 		t.Error("an unregistered redirect URI was followed")
 	}
 
-	s.browser.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+	s.browser.CheckRedirect = func(
+		req *http.Request, via []*http.Request,
+	) error {
 		s.clientRedirect = req.URL
 		return http.ErrUseLastResponse
 	}
@@ -998,7 +1007,9 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 
 	res = s.exchange(clientId, code, verifier)
 	if res.StatusCode != http.StatusOK {
-		t.Errorf("retry after a wrong code_verifier = %d, want 200", res.StatusCode)
+		t.Errorf(
+			"retry after a wrong code_verifier = %d, want 200", res.StatusCode,
+		)
 	}
 	body(t, res)
 }
@@ -1034,7 +1045,10 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 		"refresh_token": {next},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("refresh token from a revoked family = %d, want 400", res.StatusCode)
+		t.Errorf(
+			"refresh token from a revoked family = %d, want 400",
+			res.StatusCode,
+		)
 	}
 	body(t, res)
 }
@@ -1088,13 +1102,17 @@ func TestAnAuthorizationCodeIsBoundToItsClient(t *testing.T) {
 
 	res := s.exchange(thief, code, verifier)
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("another client redeemed the code = %d, want 400", res.StatusCode)
+		t.Errorf(
+			"another client redeemed the code = %d, want 400", res.StatusCode,
+		)
 	}
 	body(t, res)
 
 	res = s.exchange(clientId, code, verifier)
 	if res.StatusCode != http.StatusOK {
-		t.Errorf("the client that earned the code = %d, want 200", res.StatusCode)
+		t.Errorf(
+			"the client that earned the code = %d, want 200", res.StatusCode,
+		)
 	}
 	body(t, res)
 }
@@ -1115,7 +1133,10 @@ func TestAnAuthorizationCodeIsBoundToOneRedirectURI(t *testing.T) {
 		"code_verifier": {verifier},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a different registered redirect_uri = %d, want 400", res.StatusCode)
+		t.Errorf(
+			"a different registered redirect_uri = %d, want 400",
+			res.StatusCode,
+		)
 	}
 	body(t, res)
 }
@@ -1125,7 +1146,8 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 	s := newSite(t)
 	signedIn := s.signIn()
 
-	if got := s.mcpStatus(signedIn.refreshToken); got != http.StatusUnauthorized {
+	got := s.mcpStatus(signedIn.refreshToken)
+	if got != http.StatusUnauthorized {
 		t.Errorf("a refresh token at /mcp = %d, want 401", got)
 	}
 
@@ -1134,7 +1156,8 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 		Sub: uuid.NewString(),
 		Exp: time.Now().Add(sessionLife).Unix(),
 	})
-	if got := s.mcpStatus(session); got != http.StatusUnauthorized {
+	got = s.mcpStatus(session)
+	if got != http.StatusUnauthorized {
 		t.Errorf("a session token at /mcp = %d, want 401", got)
 	}
 
@@ -1143,7 +1166,9 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 		"refresh_token": {signedIn.accessToken},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("an access token used to refresh = %d, want 400", res.StatusCode)
+		t.Errorf(
+			"an access token used to refresh = %d, want 400", res.StatusCode,
+		)
 	}
 	body(t, res)
 }
@@ -1164,7 +1189,8 @@ func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 	}
 	c.Sub = uuid.NewString()
 	forged := parts[0] + "." +
-		base64.RawURLEncoding.EncodeToString([]byte(marshal(&c))) + "." + parts[2]
+		base64.RawURLEncoding.EncodeToString([]byte(marshal(&c))) +
+		"." + parts[2]
 
 	if got := s.mcpStatus(forged); got != http.StatusUnauthorized {
 		t.Errorf("a token with someone else's subject = %d, want 401", got)
@@ -1222,7 +1248,9 @@ func TestGrantsSurviveARestart(t *testing.T) {
 		"refresh_token": {signedIn.refreshToken},
 	})
 	if res.StatusCode != http.StatusOK {
-		t.Fatalf("refresh after a restart = %d %s", res.StatusCode, body(t, res))
+		t.Fatalf(
+			"refresh after a restart = %d %s", res.StatusCode, body(t, res),
+		)
 	}
 	body(t, res)
 
@@ -1328,7 +1356,9 @@ func TestBlockedAddresses(t *testing.T) {
 		{"224.0.0.1:443", false},
 	} {
 		if err := blockPrivate("tcp", tc.address, nil); (err == nil) != tc.ok {
-			t.Errorf("blockPrivate(%q) = %v, want ok=%v", tc.address, err, tc.ok)
+			t.Errorf(
+				"blockPrivate(%q) = %v, want ok=%v", tc.address, err, tc.ok,
+			)
 		}
 	}
 }
@@ -1357,7 +1387,9 @@ func TestMetadata(t *testing.T) {
 		}
 	}
 	if got["client_id_metadata_document_supported"] != true {
-		t.Error("metadata does not advertise Client Id Metadata Document support")
+		t.Error(
+			"metadata does not advertise Client Id Metadata Document support",
+		)
 	}
 	if _, ok := got["registration_endpoint"]; ok {
 		t.Error("metadata still advertises a registration endpoint")

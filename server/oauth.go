@@ -126,7 +126,9 @@ func newAuthServer(
 
 func (a *authServer) routes(mux *http.ServeMux) {
 	mux.Handle("/.well-known/oauth-protected-resource", a.resourceMetadata())
-	mux.Handle("/.well-known/oauth-protected-resource/mcp", a.resourceMetadata())
+	mux.Handle(
+		"/.well-known/oauth-protected-resource/mcp", a.resourceMetadata(),
+	)
 	mux.Handle(
 		"/.well-known/oauth-authorization-server",
 		cors(http.HandlerFunc(a.serverMetadata)),
@@ -228,8 +230,13 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 		fields := strings.Fields(r.Header.Get("Authorization"))
 		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
 			a.fail(r.Context(), errors.New("no bearer token"))
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer resource_metadata=%q",
-				a.url("/.well-known/oauth-protected-resource")))
+			w.Header().Set(
+				"WWW-Authenticate",
+				fmt.Sprintf(
+					"Bearer resource_metadata=%q",
+					a.url("/.well-known/oauth-protected-resource"),
+				),
+			)
 			http.Error(w, "no bearer token", http.StatusUnauthorized)
 			return
 		}
@@ -250,7 +257,9 @@ func (a *authServer) resourceMetadata() http.Handler {
 
 func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
+		a.failPage(
+			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
+		)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -405,7 +414,8 @@ func matchRedirect(registered []string, want string) bool {
 		if err != nil || g.Scheme != "http" || !isLoopback(g.Hostname()) {
 			continue
 		}
-		if w.Scheme == g.Scheme && w.Hostname() == g.Hostname() && w.Path == g.Path {
+		if w.Scheme == g.Scheme && w.Hostname() == g.Hostname() &&
+			w.Path == g.Path {
 			return true
 		}
 	}
@@ -424,8 +434,12 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirect(client.RedirectURIs, redirect) {
-		a.failPage(w, r, http.StatusBadRequest, "Unlisted redirect_uri.",
-			fmt.Errorf("redirect_uri %q is not listed for %s", redirect, clientId))
+		a.failPage(
+			w, r, http.StatusBadRequest, "Unlisted redirect_uri.",
+			fmt.Errorf(
+				"redirect_uri %q is not listed for %s", redirect, clientId,
+			),
+		)
 		return
 	}
 
@@ -439,7 +453,8 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+	if q.Get("code_challenge") == "" ||
+		q.Get("code_challenge_method") != "S256" {
 		a.failRedirect(w, r, failRedirectOptions{
 			redirect:  redirect,
 			state:     state,
@@ -594,7 +609,9 @@ func (a *authServer) verifyOneTimePassword(
 ) {
 	req, err := a.unsign(r.FormValue("request"), "login")
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest, "Sign in expired. Start again.", err)
+		a.failPage(
+			w, r, http.StatusBadRequest, "Sign in expired. Start again.", err,
+		)
 		return
 	}
 	if !sameNonce(r, req.Nonce) {
@@ -933,14 +950,17 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
-		a.failPage(w, r, http.StatusBadRequest, "Form expired. Start again.", nil)
+		a.failPage(
+			w, r, http.StatusBadRequest, "Form expired. Start again.", nil,
+		)
 		return
 	}
 	if r.FormValue("action") != "approve" {
 		page(w, http.StatusOK, "Denied. Close this page.")
 		return
 	}
-	if err := dsql.AllowClient(r.Context(), a.pool, user, req.Client); err != nil {
+	err = dsql.AllowClient(r.Context(), a.pool, user, req.Client)
+	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
@@ -949,7 +969,9 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 
 func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		a.failPage(w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil)
+		a.failPage(
+			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
+		)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
