@@ -61,63 +61,6 @@ var (
 	errInvalidOneTimePassword = errors.New("invalid one-time password")
 )
 
-type serverConfig struct {
-	baseURL     string
-	fromAddress string
-	signingKey  []byte
-	fetch       *http.Client
-}
-
-func loadServerConfig(
-	ctx context.Context, awsCfg aws.Config,
-) (*serverConfig, error) {
-	cfg := &serverConfig{
-		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
-		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
-		fetch:       newSafeHTTPClient(),
-	}
-	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
-	if cfg.baseURL == "" || cfg.fromAddress == "" || blob == "" {
-		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
-			"SIGNING_KEY_CIPHERTEXT must be set")
-	}
-	key, err := fetchSigningKey(ctx, awsCfg, blob)
-	if err != nil {
-		return nil, err
-	}
-	cfg.signingKey = key
-	return cfg, nil
-}
-
-func fetchSigningKey(
-	ctx context.Context, awsCfg aws.Config, blob string,
-) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
-	defer cancel()
-
-	ciphertext, err := base64.StdEncoding.DecodeString(blob)
-	if err != nil {
-		return nil, fmt.Errorf("decode SIGNING_KEY_CIPHERTEXT: %w", err)
-	}
-	out, err := kms.NewFromConfig(awsCfg).Decrypt(ctx,
-		&kms.DecryptInput{CiphertextBlob: ciphertext})
-	if err != nil {
-		return nil, fmt.Errorf("decrypt signing key: %w", err)
-	}
-	if len(out.Plaintext) == 0 {
-		return nil, errors.New("signing key is empty")
-	}
-	return out.Plaintext, nil
-}
-
-type mailer interface {
-	SendEmail(
-		ctx context.Context,
-		in *sesv2.SendEmailInput,
-		opts ...func(*sesv2.Options),
-	) (*sesv2.SendEmailOutput, error)
-}
-
 type authServer struct {
 	cfg  *serverConfig
 	pool *pgxpool.Pool
@@ -151,83 +94,6 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /logout", a.handleLogout)
 }
 
-func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
-
-func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
-
-type claims struct {
-	Typ          string `json:"typ"`
-	Exp          int64  `json:"exp,omitempty"`
-	Aud          string `json:"aud,omitempty"`
-	Sub          string `json:"sub,omitempty"`
-	Client       string `json:"client,omitempty"`
-	Nonce        string `json:"nonce,omitempty"`
-	Return       string `json:"return,omitempty"`
-	EmailAddress string `json:"email_address,omitempty"`
-	Grant        string `json:"grant,omitempty"`
-	Rotation     int    `json:"rotation,omitempty"`
-}
-
-func (a *authServer) signClaims(c *claims) string {
-	header := base64.RawURLEncoding.EncodeToString(
-		[]byte(`{"alg":"HS256","typ":"JWT"}`))
-	payload := base64.RawURLEncoding.EncodeToString([]byte(marshal(c)))
-	body := header + "." + payload
-	return body + "." + base64.RawURLEncoding.EncodeToString(a.computeMac(body))
-}
-
-func (a *authServer) parseClaims(token, typ string) (*claims, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, errors.New("malformed token")
-	}
-	want, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil {
-		return nil, errors.New("malformed signature")
-	}
-	if !hmac.Equal(want, a.computeMac(parts[0]+"."+parts[1])) {
-		return nil, errors.New("bad signature")
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, errors.New("malformed payload")
-	}
-	var c claims
-	if err := json.Unmarshal(payload, &c); err != nil {
-		return nil, errors.New("malformed payload")
-	}
-	if c.Typ != typ {
-		return nil, fmt.Errorf("want %s token, got %s", typ, c.Typ)
-	}
-	if c.Exp != 0 && time.Now().After(time.Unix(c.Exp, 0)) {
-		return nil, errors.New("expired")
-	}
-	return &c, nil
-}
-
-func (a *authServer) computeMac(body string) []byte {
-	h := hmac.New(sha256.New, a.cfg.signingKey)
-	h.Write([]byte(body))
-	return h.Sum(nil)
-}
-
-func (a *authServer) verifyToken(
-	ctx context.Context, token string, _ *http.Request,
-) (*sdkauth.TokenInfo, error) {
-	c, err := a.parseClaims(token, "access")
-	if err == nil && c.Aud != a.resource() {
-		err = fmt.Errorf("wrong audience %q", c.Aud)
-	}
-	if err != nil {
-		a.logError(ctx, err)
-		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
-	}
-	return &sdkauth.TokenInfo{
-		Expiration: time.Unix(c.Exp, 0),
-		UserID:     c.Sub,
-	}, nil
-}
-
 func (a *authServer) requireToken(next http.Handler) http.Handler {
 	verified := sdkauth.RequireBearerToken(
 		a.verifyToken,
@@ -251,6 +117,23 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 		}
 		verified.ServeHTTP(w, r)
 	})
+}
+
+func (a *authServer) verifyToken(
+	ctx context.Context, token string, _ *http.Request,
+) (*sdkauth.TokenInfo, error) {
+	c, err := a.parseClaims(token, "access")
+	if err == nil && c.Aud != a.resource() {
+		err = fmt.Errorf("wrong audience %q", c.Aud)
+	}
+	if err != nil {
+		a.logError(ctx, err)
+		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
+	}
+	return &sdkauth.TokenInfo{
+		Expiration: time.Unix(c.Exp, 0),
+		UserID:     c.Sub,
+	}, nil
 }
 
 func (a *authServer) resourceMetadataHandler() http.Handler {
@@ -285,152 +168,6 @@ func (a *authServer) handleServerMetadata(
 		"code_challenge_methods_supported":      []string{"S256"},
 		"client_id_metadata_document_supported": true,
 	})
-}
-
-type clientDoc struct {
-	ClientId     string   `json:"client_id"`
-	ClientName   string   `json:"client_name"`
-	RedirectURIs []string `json:"redirect_uris"`
-}
-
-func checkClientId(id string) error {
-	u, err := url.Parse(id)
-	if err != nil {
-		return errors.New("client_id is not a URL")
-	}
-	if u.Scheme != "https" {
-		return errors.New("client_id must use https")
-	}
-	if u.Host == "" || u.User != nil {
-		return errors.New("client_id must have a host and no userinfo")
-	}
-	if u.Path == "" || u.Path == "/" {
-		return errors.New("client_id must have a path")
-	}
-	if u.Fragment != "" {
-		return errors.New("client_id must not have a fragment")
-	}
-	return nil
-}
-
-func (a *authServer) fetchClientDoc(
-	ctx context.Context, id string,
-) (*clientDoc, error) {
-	if err := checkClientId(id); err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, clientDocTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	res, err := a.cfg.fetch.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("client_id document: status %d", res.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, clientDocMaxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > clientDocMaxBytes {
-		return nil, errors.New("client_id document too large")
-	}
-
-	var doc clientDoc
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, errors.New("client_id document is not JSON")
-	}
-	if doc.ClientId != id {
-		return nil, errors.New("client_id document has the wrong client_id")
-	}
-	if len(doc.RedirectURIs) == 0 {
-		return nil, errors.New("client_id document has no redirect_uris")
-	}
-	for _, u := range doc.RedirectURIs {
-		if err := checkRedirectURI(u); err != nil {
-			return nil, err
-		}
-	}
-	if doc.ClientName == "" {
-		doc.ClientName = "An unnamed MCP client"
-	}
-	return &doc, nil
-}
-
-func newSafeHTTPClient() *http.Client {
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control:   blockPrivateAddress,
-	}
-	return &http.Client{
-		Transport: &http.Transport{DialContext: dialer.DialContext},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("client_id document must not redirect")
-		},
-	}
-}
-
-func blockPrivateAddress(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return fmt.Errorf("bad address %q", address)
-	}
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-		return fmt.Errorf("address %s is not public", ip)
-	}
-	return nil
-}
-
-func checkRedirectURI(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || !u.IsAbs() {
-		return fmt.Errorf("redirect_uri %q is not absolute", raw)
-	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
-		return fmt.Errorf("redirect_uri %q must not have a fragment", raw)
-	}
-	if strings.EqualFold(u.Scheme, "http") && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("redirect_uri %q must use https", raw)
-	}
-	return nil
-}
-
-func isLoopback(host string) bool {
-	return host == "127.0.0.1" || host == "::1" || host == "localhost"
-}
-
-func matchRedirectURI(registered []string, want string) bool {
-	w, err := url.Parse(want)
-	if err != nil {
-		return false
-	}
-	for _, raw := range registered {
-		if raw == want {
-			return true
-		}
-		g, err := url.Parse(raw)
-		if err != nil || g.Scheme != "http" || !isLoopback(g.Hostname()) {
-			continue
-		}
-		if w.Scheme == g.Scheme && w.Hostname() == g.Hostname() &&
-			w.Path == g.Path {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -556,400 +293,6 @@ func (a *authServer) issueAuthorizationCode(
 		return "", err
 	}
 	return code, nil
-}
-
-func hashAuthorizationCode(code string) string {
-	sum := sha256.Sum256([]byte(code))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-func safeNextPath(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		return "/"
-	}
-	return next
-}
-
-func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	a.renderEmailAddressPage(w, r, safeNextPath(r.URL.Query().Get("next")))
-}
-
-func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	http.Redirect(w, r, "/", http.StatusFound)
-}
-
-func (a *authServer) handleSendOneTimePassword(
-	w http.ResponseWriter, r *http.Request,
-) {
-	next := safeNextPath(r.FormValue("next"))
-	emailAddress := strings.ToLower(
-		strings.TrimSpace(r.FormValue("email_address")))
-	if err := checkEmailAddress(emailAddress); err != nil {
-		a.renderEmailAddressPage(w, r, next)
-		return
-	}
-
-	password := generateOneTimePassword()
-	err := saveOneTimePassword(r.Context(), a.pool,
-		saveOneTimePasswordOptions{
-			EmailAddress: emailAddress,
-			Hash:         a.hashOneTimePassword(emailAddress, password),
-			ExpiresAt:    time.Now().Add(oneTimePasswordLifetime),
-		})
-	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
-		return
-	}
-	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
-	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
-		return
-	}
-	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
-		emailAddress: emailAddress,
-		next:         next,
-	})
-}
-
-func (a *authServer) handleVerifyOneTimePassword(
-	w http.ResponseWriter, r *http.Request,
-) {
-	req, err := a.parseClaims(r.FormValue("request"), "login")
-	if err != nil {
-		a.failPage(
-			w, r, http.StatusBadRequest, "Sign in expired. Start again.", err,
-		)
-		return
-	}
-	if !sameNonce(r, req.Nonce) {
-		a.failPage(w, r, http.StatusBadRequest,
-			"Sign in did not start in this browser. Start again.", nil)
-		return
-	}
-
-	password := strings.TrimSpace(r.FormValue("one_time_password"))
-	err = redeemOneTimePassword(r.Context(), a.pool,
-		redeemOneTimePasswordOptions{
-			EmailAddress: req.EmailAddress,
-			Hash:         a.hashOneTimePassword(req.EmailAddress, password),
-			MaxAttempts:  maxOneTimePasswordAttempts,
-			Now:          time.Now(),
-		})
-	if errors.Is(err, errInvalidOneTimePassword) {
-		a.failPage(w, r, http.StatusBadRequest,
-			"That one-time password is wrong or too old. Start again.", err)
-		return
-	}
-	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
-		return
-	}
-	a.startSession(w, r, req.EmailAddress, req.Return)
-}
-
-func generateOneTimePassword() string {
-	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
-	if err != nil {
-		panic(err)
-	}
-	return fmt.Sprintf("%06d", n)
-}
-
-func (a *authServer) hashOneTimePassword(
-	emailAddress, password string,
-) string {
-	return base64.RawURLEncoding.EncodeToString(
-		a.computeMac("one-time-password:" + emailAddress + ":" + password))
-}
-
-func checkEmailAddress(address string) error {
-	if address == "" || len(address) > 254 {
-		return errors.New("an email address is 1 to 254 characters")
-	}
-	parsed, err := mail.ParseAddress(address)
-	if err != nil {
-		return err
-	}
-	if parsed.Address != address {
-		return errors.New("an email address carries no display name")
-	}
-	return nil
-}
-
-func (a *authServer) mailOneTimePassword(
-	ctx context.Context, to, password string,
-) error {
-	ctx, cancel := context.WithTimeout(ctx, sendEmailTimeout)
-	defer cancel()
-
-	body := fmt.Sprintf("Your Cram one-time password is %s.\n\n"+
-		"The password expires in %d minutes.\n\n"+
-		"If you did not ask to sign in, ignore this message.\n",
-		password, int(oneTimePasswordLifetime.Minutes()))
-	_, err := a.mail.SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(a.cfg.fromAddress),
-		Destination:      &sestypes.Destination{ToAddresses: []string{to}},
-		Content: &sestypes.EmailContent{
-			Simple: &sestypes.Message{
-				Subject: &sestypes.Content{
-					Data: aws.String("Your Cram one-time password"),
-				},
-				Body: &sestypes.Body{
-					Text: &sestypes.Content{Data: aws.String(body)},
-				},
-			},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("send the one-time password: %w", err)
-	}
-	return nil
-}
-
-func sameNonce(r *http.Request, want string) bool {
-	c, err := r.Cookie(nonceCookieName)
-	return err == nil &&
-		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
-}
-
-func (a *authServer) startSession(
-	w http.ResponseWriter, r *http.Request, emailAddress, next string,
-) {
-	user, err := ensureUser(r.Context(), a.pool, emailAddress)
-	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
-		return
-	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName,
-		Value: a.signClaims(&claims{
-			Typ: "session",
-			Sub: user.String(),
-			Exp: time.Now().Add(sessionLifetime).Unix(),
-		}),
-		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
-}
-
-func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil {
-		return uuid.Nil, false
-	}
-	s, err := a.parseClaims(c.Value, "session")
-	if err != nil {
-		return uuid.Nil, false
-	}
-	user, err := uuid.Parse(s.Sub)
-	if err != nil {
-		return uuid.Nil, false
-	}
-	return user, true
-}
-
-const pageStyle = `
-body {
-  font: 16px/1.5 system-ui, sans-serif;
-  margin: 0 auto;
-  max-width: 32rem;
-  padding: 3rem 1rem;
-}
-dt {
-  font-weight: 600;
-  margin-top: 1rem;
-}
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-button {
-  font: inherit;
-  padding: .5rem 1.25rem;
-  margin-right: .5rem;
-}
-input {
-  font: inherit;
-  padding: .5rem;
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 1rem;
-}
-`
-
-var emailAddressTmpl = template.Must(
-	template.New("address").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in to Cram MCP</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Sign in to Cram MCP</h1>
-<p>Enter your email address. Cram emails you a six digit one-time password.</p>
-<form method="post" action="/login">
-<input type="hidden" name="next" value="{{.Next}}">
-<label for="email_address">Email address</label>
-<input
-  id="email_address"
-  type="email"
-  name="email_address"
-  autocomplete="email"
-  autofocus
-  required>
-<button>Send the one-time password</button>
-</form>
-</body>
-</html>`),
-)
-
-var oneTimePasswordTmpl = template.Must(
-	template.New("password").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Enter your one-time password</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Enter your one-time password</h1>
-<p>Cram emailed a six digit one-time password to
-<strong>{{.EmailAddress}}</strong>.</p>
-<form method="post" action="/login/verify">
-<input type="hidden" name="request" value="{{.Request}}">
-<label for="one_time_password">One-time password</label>
-<input
-  id="one_time_password"
-  type="text"
-  name="one_time_password"
-  inputmode="numeric"
-  autocomplete="one-time-code"
-  autofocus
-  required>
-<button>Sign in</button>
-</form>
-<form method="post" action="/login">
-<input type="hidden" name="next" value="{{.Next}}">
-<input type="hidden" name="email_address" value="{{.EmailAddress}}">
-<button>Send another one-time password</button>
-</form>
-</body>
-</html>`),
-)
-
-func (a *authServer) renderEmailAddressPage(
-	w http.ResponseWriter, r *http.Request, next string,
-) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
-	data := struct{ Next string }{next}
-	if err := emailAddressTmpl.Execute(w, data); err != nil {
-		a.logError(r.Context(), err)
-	}
-}
-
-type renderOneTimePasswordPageOptions struct {
-	emailAddress string
-	next         string
-}
-
-func (a *authServer) renderOneTimePasswordPage(
-	w http.ResponseWriter, r *http.Request, in renderOneTimePasswordPageOptions,
-) {
-	nonce := randomToken()
-	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookieName, Value: nonce, Path: "/",
-		MaxAge: int(oneTimePasswordLifetime.Seconds()),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	request := a.signClaims(&claims{
-		Typ:          "login",
-		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
-		Nonce:        nonce,
-		Return:       in.next,
-		EmailAddress: in.emailAddress,
-	})
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
-	data := struct{ EmailAddress, Next, Request string }{
-		in.emailAddress, in.next, request,
-	}
-	if err := oneTimePasswordTmpl.Execute(w, data); err != nil {
-		a.logError(r.Context(), err)
-	}
-}
-
-var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize {{.Client}}</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Authorize {{.Client}}</h1>
-<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
-<dl>
-<dt>It will be able to</dt>
-<dd>Read, add, change, and delete your topics, and record your quiz
-attempts.</dd>
-<dt>It will not be able to</dt>
-<dd>See your email address, or reach anything else in your account.</dd>
-<dt>It identifies itself as</dt>
-<dd><code>{{.ClientId}}</code></dd>
-<dt>After you approve, you go to</dt>
-<dd><code>{{.Redirect}}</code></dd>
-</dl>
-<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
-<form method="post" action="/consent">
-<input type="hidden" name="request" value="{{.Request}}">
-<button name="action" value="approve">Approve</button>
-<button name="action" value="deny">Deny</button>
-</form>
-</body>
-</html>`))
-
-type renderConsentPageOptions struct {
-	user     uuid.UUID
-	name     string
-	client   string
-	redirect string
-	returnTo string
-}
-
-func (a *authServer) renderConsentPage(
-	w http.ResponseWriter, r *http.Request, in renderConsentPageOptions,
-) {
-	req := a.signClaims(&claims{
-		Typ:    "consent",
-		Exp:    time.Now().Add(consentFormLifetime).Unix(),
-		Sub:    in.user.String(),
-		Client: in.client,
-		Return: in.returnTo,
-	})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
-	data := struct{ Client, ClientId, Redirect, Request string }{
-		in.name, in.client, in.redirect, req,
-	}
-	if err := consentTmpl.Execute(w, data); err != nil {
-		a.logError(r.Context(), err)
-	}
 }
 
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
@@ -1112,18 +455,321 @@ func (a *authServer) issueTokens(
 	})
 }
 
-func randomToken() string {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
+func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+	a.renderEmailAddressPage(w, r, safeNextPath(r.URL.Query().Get("next")))
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+func (a *authServer) handleSendOneTimePassword(
+	w http.ResponseWriter, r *http.Request,
+) {
+	next := safeNextPath(r.FormValue("next"))
+	emailAddress := strings.ToLower(
+		strings.TrimSpace(r.FormValue("email_address")))
+	if err := checkEmailAddress(emailAddress); err != nil {
+		a.renderEmailAddressPage(w, r, next)
+		return
+	}
+
+	password := generateOneTimePassword()
+	err := saveOneTimePassword(r.Context(), a.pool,
+		saveOneTimePasswordOptions{
+			EmailAddress: emailAddress,
+			Hash:         a.hashOneTimePassword(emailAddress, password),
+			ExpiresAt:    time.Now().Add(oneTimePasswordLifetime),
+		})
+	if err != nil {
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		return
+	}
+	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
+	if err != nil {
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		return
+	}
+	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
+		emailAddress: emailAddress,
+		next:         next,
+	})
+}
+
+func (a *authServer) handleVerifyOneTimePassword(
+	w http.ResponseWriter, r *http.Request,
+) {
+	req, err := a.parseClaims(r.FormValue("request"), "login")
+	if err != nil {
+		a.failPage(
+			w, r, http.StatusBadRequest, "Sign in expired. Start again.", err,
+		)
+		return
+	}
+	if !sameNonce(r, req.Nonce) {
+		a.failPage(w, r, http.StatusBadRequest,
+			"Sign in did not start in this browser. Start again.", nil)
+		return
+	}
+
+	password := strings.TrimSpace(r.FormValue("one_time_password"))
+	err = redeemOneTimePassword(r.Context(), a.pool,
+		redeemOneTimePasswordOptions{
+			EmailAddress: req.EmailAddress,
+			Hash:         a.hashOneTimePassword(req.EmailAddress, password),
+			MaxAttempts:  maxOneTimePasswordAttempts,
+			Now:          time.Now(),
+		})
+	if errors.Is(err, errInvalidOneTimePassword) {
+		a.failPage(w, r, http.StatusBadRequest,
+			"That one-time password is wrong or too old. Start again.", err)
+		return
+	}
+	if err != nil {
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		return
+	}
+	a.startSession(w, r, req.EmailAddress, req.Return)
+}
+
+func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (a *authServer) startSession(
+	w http.ResponseWriter, r *http.Request, emailAddress, next string,
+) {
+	user, err := ensureUser(r.Context(), a.pool, emailAddress)
+	if err != nil {
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName,
+		Value: a.signClaims(&claims{
+			Typ: "session",
+			Sub: user.String(),
+			Exp: time.Now().Add(sessionLifetime).Unix(),
+		}),
+		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
+}
+
+func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	s, err := a.parseClaims(c.Value, "session")
+	if err != nil {
+		return uuid.Nil, false
+	}
+	user, err := uuid.Parse(s.Sub)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return user, true
+}
+
+const pageStyle = `
+body {
+  font: 16px/1.5 system-ui, sans-serif;
+  margin: 0 auto;
+  max-width: 32rem;
+  padding: 3rem 1rem;
+}
+dt {
+  font-weight: 600;
+  margin-top: 1rem;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+button {
+  font: inherit;
+  padding: .5rem 1.25rem;
+  margin-right: .5rem;
+}
+input {
+  font: inherit;
+  padding: .5rem;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 1rem;
+}
+`
+
+var emailAddressTmpl = template.Must(
+	template.New("address").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Cram MCP</title>
+<style>` + pageStyle + `</style>
+</head>
+<body>
+<h1>Sign in to Cram MCP</h1>
+<p>Enter your email address. Cram emails you a six digit one-time password.</p>
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="email_address">Email address</label>
+<input
+  id="email_address"
+  type="email"
+  name="email_address"
+  autocomplete="email"
+  autofocus
+  required>
+<button>Send the one-time password</button>
+</form>
+</body>
+</html>`),
+)
+
+func (a *authServer) renderEmailAddressPage(
+	w http.ResponseWriter, r *http.Request, next string,
+) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	data := struct{ Next string }{next}
+	if err := emailAddressTmpl.Execute(w, data); err != nil {
+		a.logError(r.Context(), err)
+	}
+}
+
+var oneTimePasswordTmpl = template.Must(
+	template.New("password").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enter your one-time password</title>
+<style>` + pageStyle + `</style>
+</head>
+<body>
+<h1>Enter your one-time password</h1>
+<p>Cram emailed a six digit one-time password to
+<strong>{{.EmailAddress}}</strong>.</p>
+<form method="post" action="/login/verify">
+<input type="hidden" name="request" value="{{.Request}}">
+<label for="one_time_password">One-time password</label>
+<input
+  id="one_time_password"
+  type="text"
+  name="one_time_password"
+  inputmode="numeric"
+  autocomplete="one-time-code"
+  autofocus
+  required>
+<button>Sign in</button>
+</form>
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="email_address" value="{{.EmailAddress}}">
+<button>Send another one-time password</button>
+</form>
+</body>
+</html>`),
+)
+
+type renderOneTimePasswordPageOptions struct {
+	emailAddress string
+	next         string
+}
+
+func (a *authServer) renderOneTimePasswordPage(
+	w http.ResponseWriter, r *http.Request, in renderOneTimePasswordPageOptions,
+) {
+	nonce := randomToken()
+	http.SetCookie(w, &http.Cookie{
+		Name: nonceCookieName, Value: nonce, Path: "/",
+		MaxAge: int(oneTimePasswordLifetime.Seconds()),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	request := a.signClaims(&claims{
+		Typ:          "login",
+		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
+		Nonce:        nonce,
+		Return:       in.next,
+		EmailAddress: in.emailAddress,
+	})
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	data := struct{ EmailAddress, Next, Request string }{
+		in.emailAddress, in.next, request,
+	}
+	if err := oneTimePasswordTmpl.Execute(w, data); err != nil {
+		a.logError(r.Context(), err)
+	}
+}
+
+var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorize {{.Client}}</title>
+<style>` + pageStyle + `</style>
+</head>
+<body>
+<h1>Authorize {{.Client}}</h1>
+<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
+<dl>
+<dt>It will be able to</dt>
+<dd>Read, add, change, and delete your topics, and record your quiz
+attempts.</dd>
+<dt>It will not be able to</dt>
+<dd>See your email address, or reach anything else in your account.</dd>
+<dt>It identifies itself as</dt>
+<dd><code>{{.ClientId}}</code></dd>
+<dt>After you approve, you go to</dt>
+<dd><code>{{.Redirect}}</code></dd>
+</dl>
+<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
+<form method="post" action="/consent">
+<input type="hidden" name="request" value="{{.Request}}">
+<button name="action" value="approve">Approve</button>
+<button name="action" value="deny">Deny</button>
+</form>
+</body>
+</html>`))
+
+type renderConsentPageOptions struct {
+	user     uuid.UUID
+	name     string
+	client   string
+	redirect string
+	returnTo string
+}
+
+func (a *authServer) renderConsentPage(
+	w http.ResponseWriter, r *http.Request, in renderConsentPageOptions,
+) {
+	req := a.signClaims(&claims{
+		Typ:    "consent",
+		Exp:    time.Now().Add(consentFormLifetime).Unix(),
+		Sub:    in.user.String(),
+		Client: in.client,
+		Return: in.returnTo,
+	})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	data := struct{ Client, ClientId, Redirect, Request string }{
+		in.name, in.client, in.redirect, req,
+	}
+	if err := consentTmpl.Execute(w, data); err != nil {
+		a.logError(r.Context(), err)
+	}
 }
 
 func renderMessagePage(w http.ResponseWriter, status int, msg string) {
@@ -1173,10 +819,6 @@ func (a *authServer) failOAuth(
 	})
 }
 
-func (a *authServer) logError(ctx context.Context, cause error) {
-	a.log.ErrorContext(ctx, "error", "err", cause.Error())
-}
-
 type failRedirectOptions struct {
 	redirect  string
 	state     string
@@ -1201,6 +843,364 @@ func (a *authServer) failRedirect(
 	}
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
+}
+
+func (a *authServer) logError(ctx context.Context, cause error) {
+	a.log.ErrorContext(ctx, "error", "err", cause.Error())
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+type clientDoc struct {
+	ClientId     string   `json:"client_id"`
+	ClientName   string   `json:"client_name"`
+	RedirectURIs []string `json:"redirect_uris"`
+}
+
+func (a *authServer) fetchClientDoc(
+	ctx context.Context, id string,
+) (*clientDoc, error) {
+	if err := checkClientId(id); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, clientDocTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := a.cfg.fetch.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("client_id document: status %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, clientDocMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > clientDocMaxBytes {
+		return nil, errors.New("client_id document too large")
+	}
+
+	var doc clientDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, errors.New("client_id document is not JSON")
+	}
+	if doc.ClientId != id {
+		return nil, errors.New("client_id document has the wrong client_id")
+	}
+	if len(doc.RedirectURIs) == 0 {
+		return nil, errors.New("client_id document has no redirect_uris")
+	}
+	for _, u := range doc.RedirectURIs {
+		if err := checkRedirectURI(u); err != nil {
+			return nil, err
+		}
+	}
+	if doc.ClientName == "" {
+		doc.ClientName = "An unnamed MCP client"
+	}
+	return &doc, nil
+}
+
+func checkClientId(id string) error {
+	u, err := url.Parse(id)
+	if err != nil {
+		return errors.New("client_id is not a URL")
+	}
+	if u.Scheme != "https" {
+		return errors.New("client_id must use https")
+	}
+	if u.Host == "" || u.User != nil {
+		return errors.New("client_id must have a host and no userinfo")
+	}
+	if u.Path == "" || u.Path == "/" {
+		return errors.New("client_id must have a path")
+	}
+	if u.Fragment != "" {
+		return errors.New("client_id must not have a fragment")
+	}
+	return nil
+}
+
+func checkRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || !u.IsAbs() {
+		return fmt.Errorf("redirect_uri %q is not absolute", raw)
+	}
+	if u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("redirect_uri %q must not have a fragment", raw)
+	}
+	if strings.EqualFold(u.Scheme, "http") && !isLoopback(u.Hostname()) {
+		return fmt.Errorf("redirect_uri %q must use https", raw)
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+func matchRedirectURI(registered []string, want string) bool {
+	w, err := url.Parse(want)
+	if err != nil {
+		return false
+	}
+	for _, raw := range registered {
+		if raw == want {
+			return true
+		}
+		g, err := url.Parse(raw)
+		if err != nil || g.Scheme != "http" || !isLoopback(g.Hostname()) {
+			continue
+		}
+		if w.Scheme == g.Scheme && w.Hostname() == g.Hostname() &&
+			w.Path == g.Path {
+			return true
+		}
+	}
+	return false
+}
+
+func newSafeHTTPClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   blockPrivateAddress,
+	}
+	return &http.Client{
+		Transport: &http.Transport{DialContext: dialer.DialContext},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("client_id document must not redirect")
+		},
+	}
+}
+
+func blockPrivateAddress(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("bad address %q", address)
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return fmt.Errorf("address %s is not public", ip)
+	}
+	return nil
+}
+
+type mailer interface {
+	SendEmail(
+		ctx context.Context,
+		in *sesv2.SendEmailInput,
+		opts ...func(*sesv2.Options),
+	) (*sesv2.SendEmailOutput, error)
+}
+
+func (a *authServer) mailOneTimePassword(
+	ctx context.Context, to, password string,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, sendEmailTimeout)
+	defer cancel()
+
+	body := fmt.Sprintf("Your Cram one-time password is %s.\n\n"+
+		"The password expires in %d minutes.\n\n"+
+		"If you did not ask to sign in, ignore this message.\n",
+		password, int(oneTimePasswordLifetime.Minutes()))
+	_, err := a.mail.SendEmail(ctx, &sesv2.SendEmailInput{
+		FromEmailAddress: aws.String(a.cfg.fromAddress),
+		Destination:      &sestypes.Destination{ToAddresses: []string{to}},
+		Content: &sestypes.EmailContent{
+			Simple: &sestypes.Message{
+				Subject: &sestypes.Content{
+					Data: aws.String("Your Cram one-time password"),
+				},
+				Body: &sestypes.Body{
+					Text: &sestypes.Content{Data: aws.String(body)},
+				},
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("send the one-time password: %w", err)
+	}
+	return nil
+}
+
+func generateOneTimePassword() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%06d", n)
+}
+
+func (a *authServer) hashOneTimePassword(
+	emailAddress, password string,
+) string {
+	return base64.RawURLEncoding.EncodeToString(
+		a.computeMac("one-time-password:" + emailAddress + ":" + password))
+}
+
+func checkEmailAddress(address string) error {
+	if address == "" || len(address) > 254 {
+		return errors.New("an email address is 1 to 254 characters")
+	}
+	parsed, err := mail.ParseAddress(address)
+	if err != nil {
+		return err
+	}
+	if parsed.Address != address {
+		return errors.New("an email address carries no display name")
+	}
+	return nil
+}
+
+func hashAuthorizationCode(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+type claims struct {
+	Typ          string `json:"typ"`
+	Exp          int64  `json:"exp,omitempty"`
+	Aud          string `json:"aud,omitempty"`
+	Sub          string `json:"sub,omitempty"`
+	Client       string `json:"client,omitempty"`
+	Nonce        string `json:"nonce,omitempty"`
+	Return       string `json:"return,omitempty"`
+	EmailAddress string `json:"email_address,omitempty"`
+	Grant        string `json:"grant,omitempty"`
+	Rotation     int    `json:"rotation,omitempty"`
+}
+
+func (a *authServer) signClaims(c *claims) string {
+	header := base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(marshal(c)))
+	body := header + "." + payload
+	return body + "." + base64.RawURLEncoding.EncodeToString(a.computeMac(body))
+}
+
+func (a *authServer) parseClaims(token, typ string) (*claims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("malformed token")
+	}
+	want, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, errors.New("malformed signature")
+	}
+	if !hmac.Equal(want, a.computeMac(parts[0]+"."+parts[1])) {
+		return nil, errors.New("bad signature")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, errors.New("malformed payload")
+	}
+	var c claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return nil, errors.New("malformed payload")
+	}
+	if c.Typ != typ {
+		return nil, fmt.Errorf("want %s token, got %s", typ, c.Typ)
+	}
+	if c.Exp != 0 && time.Now().After(time.Unix(c.Exp, 0)) {
+		return nil, errors.New("expired")
+	}
+	return &c, nil
+}
+
+func (a *authServer) computeMac(body string) []byte {
+	h := hmac.New(sha256.New, a.cfg.signingKey)
+	h.Write([]byte(body))
+	return h.Sum(nil)
+}
+
+func sameNonce(r *http.Request, want string) bool {
+	c, err := r.Cookie(nonceCookieName)
+	return err == nil &&
+		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
+}
+
+func safeNextPath(next string) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		return "/"
+	}
+	return next
+}
+
+func randomToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
+
+func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
+
+type serverConfig struct {
+	baseURL     string
+	fromAddress string
+	signingKey  []byte
+	fetch       *http.Client
+}
+
+func loadServerConfig(
+	ctx context.Context, awsCfg aws.Config,
+) (*serverConfig, error) {
+	cfg := &serverConfig{
+		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
+		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
+		fetch:       newSafeHTTPClient(),
+	}
+	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
+	if cfg.baseURL == "" || cfg.fromAddress == "" || blob == "" {
+		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
+			"SIGNING_KEY_CIPHERTEXT must be set")
+	}
+	key, err := fetchSigningKey(ctx, awsCfg, blob)
+	if err != nil {
+		return nil, err
+	}
+	cfg.signingKey = key
+	return cfg, nil
+}
+
+func fetchSigningKey(
+	ctx context.Context, awsCfg aws.Config, blob string,
+) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
+	defer cancel()
+
+	ciphertext, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		return nil, fmt.Errorf("decode SIGNING_KEY_CIPHERTEXT: %w", err)
+	}
+	out, err := kms.NewFromConfig(awsCfg).Decrypt(ctx,
+		&kms.DecryptInput{CiphertextBlob: ciphertext})
+	if err != nil {
+		return nil, fmt.Errorf("decrypt signing key: %w", err)
+	}
+	if len(out.Plaintext) == 0 {
+		return nil, errors.New("signing key is empty")
+	}
+	return out.Plaintext, nil
 }
 
 func ensureUser(
@@ -1355,56 +1355,6 @@ func createAuthorizationCode(
 	})
 }
 
-func authorizeClient(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO authorized_clients (id, user_id, client_id)
-			VALUES (@id, @user_id, @client_id)
-			ON CONFLICT (user_id, client_id) DO NOTHING
-		`, pgx.NamedArgs{
-			"id":        uuid.New(),
-			"user_id":   userId,
-			"client_id": clientId,
-		})
-		return err
-	})
-}
-
-func isClientAuthorized(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
-) (bool, error) {
-	var allowed bool
-	err := withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		var one int
-		err := tx.QueryRow(ctx, `
-			SELECT 1
-			FROM authorized_clients
-			WHERE user_id = @user_id AND client_id = @client_id
-		`, pgx.NamedArgs{
-			"user_id":   userId,
-			"client_id": clientId,
-		}).Scan(&one)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		allowed = true
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return allowed, nil
-}
-
 type redeemAuthorizationCodeOptions struct {
 	Hash     string
 	ClientId string
@@ -1465,19 +1415,6 @@ func redeemAuthorizationCode(
 	return grant, nil
 }
 
-func revokeGrant(
-	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		_, err := tx.Exec(ctx,
-			"DELETE FROM refresh_grants WHERE id = @id",
-			pgx.NamedArgs{"id": grantId})
-		return err
-	})
-}
-
 func revokeGrantForCode(
 	ctx context.Context, pool *pgxpool.Pool, hash string,
 ) error {
@@ -1536,4 +1473,67 @@ func rotateRefreshGrant(
 		return rotateRefreshGrantResult{}, err
 	}
 	return grant, nil
+}
+
+func revokeGrant(
+	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx,
+			"DELETE FROM refresh_grants WHERE id = @id",
+			pgx.NamedArgs{"id": grantId})
+		return err
+	})
+}
+
+func authorizeClient(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO authorized_clients (id, user_id, client_id)
+			VALUES (@id, @user_id, @client_id)
+			ON CONFLICT (user_id, client_id) DO NOTHING
+		`, pgx.NamedArgs{
+			"id":        uuid.New(),
+			"user_id":   userId,
+			"client_id": clientId,
+		})
+		return err
+	})
+}
+
+func isClientAuthorized(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
+) (bool, error) {
+	var allowed bool
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1
+			FROM authorized_clients
+			WHERE user_id = @user_id AND client_id = @client_id
+		`, pgx.NamedArgs{
+			"user_id":   userId,
+			"client_id": clientId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		allowed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return allowed, nil
 }

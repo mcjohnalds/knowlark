@@ -69,61 +69,166 @@ When the user wants to add learning material to Cram, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
 `)
 
-func formatMarkdownConst(s string) string {
-	return strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
-}
+func newServer(log *slog.Logger) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "cram",
+		Title:   "Cram MCP",
+		Version: "0.1.0",
+	}, &mcp.ServerOptions{Instructions: mcpInstructions})
 
-func createTextResult(texts ...string) *mcp.CallToolResult {
-	res := &mcp.CallToolResult{}
-	for _, t := range texts {
-		res.Content = append(res.Content, &mcp.TextContent{Text: t})
-	}
-	return res
-}
+	server.AddReceivingMiddleware(logMiddleware(log))
 
-func createErrorResult(format string, a ...any) *mcp.CallToolResult {
-	return &mcp.CallToolResult{
-		IsError: true,
-		Content: []mcp.Content{
-			&mcp.TextContent{Text: fmt.Sprintf(format, a...)},
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "topic_list",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+	}, handleTopicListToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "topic_get",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+			},
+			Required: []string{"topic_id"},
 		},
-	}
+	}, handleTopicGetToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "topic_create",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"content": {Type: "string"},
+			},
+			Required: []string{"content"},
+		},
+	}, handleTopicCreateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "topic_update",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+				"content":  {Type: "string"},
+			},
+			Required: []string{"topic_id", "content"},
+		},
+	}, handleTopicUpdateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "topic_delete",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+			},
+			Required: []string{"topic_id"},
+		},
+	}, handleTopicDeleteToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_create",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
+			},
+			Required: []string{"topic_id"},
+		},
+	}, handleConceptCreateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_delete",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+			},
+			Required: []string{"concept_id"},
+		},
+	}, handleConceptDeleteToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "attempt_create",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+				"question":   {Type: "string"},
+				"answer":     {Type: "string"},
+				"score": {
+					Type:    "integer",
+					Minimum: jsonschema.Ptr(0.0),
+					Maximum: jsonschema.Ptr(100.0),
+				},
+			},
+			Required: []string{"concept_id", "question", "answer", "score"},
+		},
+	}, handleAttemptCreateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "attempt_update",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"attempt_id": {Type: "string"},
+				"score": {
+					Type:    "integer",
+					Minimum: jsonschema.Ptr(0.0),
+					Maximum: jsonschema.Ptr(100.0),
+				},
+			},
+			Required: []string{"attempt_id", "score"},
+		},
+	}, handleAttemptUpdateToolCall)
+
+	return server
 }
 
-func getPassStreak(attempts []listAttemptsResultAttempt) int {
-	n := 0
-	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].Score < passScore {
-			break
+func mcpHandler(log *slog.Logger) http.Handler {
+	server := newServer(log)
+	return mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
+	)
+}
+
+func logMiddleware(log *slog.Logger) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(
+			ctx context.Context, method string, req mcp.Request,
+		) (mcp.Result, error) {
+			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+			if !ok {
+				return next(ctx, method, req)
+			}
+			log.InfoContext(ctx, "tool call start", "tool", p.Name)
+			res, err := next(ctx, method, req)
+			if text := describeError(res, err); text != "" {
+				log.ErrorContext(ctx, "error", "err", text)
+			}
+			log.InfoContext(ctx, "tool call end")
+			return res, err
 		}
-		n++
 	}
-	return n
 }
 
-func isConceptDue(attempts []listAttemptsResultAttempt, now time.Time) bool {
-	if len(attempts) == 0 {
-		return true
-	}
-	i := min(getPassStreak(attempts), len(intervals)-1)
-	dueAt := attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
-	return !now.Before(dueAt)
-}
-
-func getHead(s string) string {
-	r := []rune(s)
-	if len(r) <= headChars {
-		return s
-	}
-	return string(r[:headChars])
-}
-
-func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
-	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
+func describeError(res mcp.Result, err error) string {
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
+		return err.Error()
 	}
-	return userId, nil
+	ctr, ok := res.(*mcp.CallToolResult)
+	if !ok || !ctr.IsError {
+		return ""
+	}
+	for _, c := range ctr.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			return t.Text
+		}
+	}
+	return "tool failed"
 }
 
 type topicListIn struct{}
@@ -390,168 +495,6 @@ func handleAttemptUpdateToolCall(
 	return createTextResult("Updated."), nil, nil
 }
 
-func newServer(log *slog.Logger) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{
-		Name:    "cram",
-		Title:   "Cram MCP",
-		Version: "0.1.0",
-	}, &mcp.ServerOptions{Instructions: mcpInstructions})
-
-	server.AddReceivingMiddleware(logMiddleware(log))
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "topic_list",
-		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, handleTopicListToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_get",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-			},
-			Required: []string{"topic_id"},
-		},
-	}, handleTopicGetToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_create",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"content": {Type: "string"},
-			},
-			Required: []string{"content"},
-		},
-	}, handleTopicCreateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_update",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-				"content":  {Type: "string"},
-			},
-			Required: []string{"topic_id", "content"},
-		},
-	}, handleTopicUpdateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_delete",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-			},
-			Required: []string{"topic_id"},
-		},
-	}, handleTopicDeleteToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_create",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-			},
-			Required: []string{"topic_id"},
-		},
-	}, handleConceptCreateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_delete",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
-			},
-			Required: []string{"concept_id"},
-		},
-	}, handleConceptDeleteToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "attempt_create",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
-				"question":   {Type: "string"},
-				"answer":     {Type: "string"},
-				"score": {
-					Type:    "integer",
-					Minimum: jsonschema.Ptr(0.0),
-					Maximum: jsonschema.Ptr(100.0),
-				},
-			},
-			Required: []string{"concept_id", "question", "answer", "score"},
-		},
-	}, handleAttemptCreateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "attempt_update",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"attempt_id": {Type: "string"},
-				"score": {
-					Type:    "integer",
-					Minimum: jsonschema.Ptr(0.0),
-					Maximum: jsonschema.Ptr(100.0),
-				},
-			},
-			Required: []string{"attempt_id", "score"},
-		},
-	}, handleAttemptUpdateToolCall)
-
-	return server
-}
-
-func logMiddleware(log *slog.Logger) mcp.Middleware {
-	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(
-			ctx context.Context, method string, req mcp.Request,
-		) (mcp.Result, error) {
-			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
-			if !ok {
-				return next(ctx, method, req)
-			}
-			log.InfoContext(ctx, "tool call start", "tool", p.Name)
-			res, err := next(ctx, method, req)
-			if text := describeError(res, err); text != "" {
-				log.ErrorContext(ctx, "error", "err", text)
-			}
-			log.InfoContext(ctx, "tool call end")
-			return res, err
-		}
-	}
-}
-
-func describeError(res mcp.Result, err error) string {
-	if err != nil {
-		return err.Error()
-	}
-	ctr, ok := res.(*mcp.CallToolResult)
-	if !ok || !ctr.IsError {
-		return ""
-	}
-	for _, c := range ctr.Content {
-		if t, ok := c.(*mcp.TextContent); ok {
-			return t.Text
-		}
-	}
-	return "tool failed"
-}
-
-func mcpHandler(log *slog.Logger) http.Handler {
-	server := newServer(log)
-	return mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-	)
-}
-
 type listTopicsResult struct {
 	Id      uuid.UUID
 	Content string
@@ -619,6 +562,46 @@ func getTopic(
 		return err
 	})
 	return detail, err
+}
+
+func listConceptIds(
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM concepts WHERE topic_id = @topic_id ORDER BY id
+	`, pgx.NamedArgs{"topic_id": topicId})
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func listAttempts(
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) (map[uuid.UUID][]listAttemptsResultAttempt, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
+		FROM attempts a
+		JOIN concepts c ON c.id = a.concept_id
+		WHERE c.topic_id = @topic_id
+		ORDER BY a.created_at, a.id
+	`, pgx.NamedArgs{"topic_id": topicId})
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	attempts := map[uuid.UUID][]listAttemptsResultAttempt{}
+	for rows.Next() {
+		var conceptId uuid.UUID
+		var a listAttemptsResultAttempt
+		if err := rows.Scan(&conceptId, &a.CreatedAt,
+			&a.Question, &a.Answer, &a.Score); err != nil {
+			return nil, err
+		}
+		attempts[conceptId] = append(attempts[conceptId], a)
+	}
+	return attempts, rows.Err()
 }
 
 func createTopic(
@@ -838,42 +821,59 @@ func updateAttempt(
 	})
 }
 
-func listConceptIds(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) ([]uuid.UUID, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id FROM concepts WHERE topic_id = @topic_id ORDER BY id
-	`, pgx.NamedArgs{"topic_id": topicId})
+func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
+	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
 	if err != nil {
-		return nil, err
+		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	return userId, nil
 }
 
-func listAttempts(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) (map[uuid.UUID][]listAttemptsResultAttempt, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
-		FROM attempts a
-		JOIN concepts c ON c.id = a.concept_id
-		WHERE c.topic_id = @topic_id
-		ORDER BY a.created_at, a.id
-	`, pgx.NamedArgs{"topic_id": topicId})
-	if err != nil {
-		return nil, err
+func getHead(s string) string {
+	r := []rune(s)
+	if len(r) <= headChars {
+		return s
 	}
-	defer rows.Close()
+	return string(r[:headChars])
+}
 
-	attempts := map[uuid.UUID][]listAttemptsResultAttempt{}
-	for rows.Next() {
-		var conceptId uuid.UUID
-		var a listAttemptsResultAttempt
-		if err := rows.Scan(&conceptId, &a.CreatedAt,
-			&a.Question, &a.Answer, &a.Score); err != nil {
-			return nil, err
-		}
-		attempts[conceptId] = append(attempts[conceptId], a)
+func isConceptDue(attempts []listAttemptsResultAttempt, now time.Time) bool {
+	if len(attempts) == 0 {
+		return true
 	}
-	return attempts, rows.Err()
+	i := min(getPassStreak(attempts), len(intervals)-1)
+	dueAt := attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
+	return !now.Before(dueAt)
+}
+
+func getPassStreak(attempts []listAttemptsResultAttempt) int {
+	n := 0
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].Score < passScore {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+func createTextResult(texts ...string) *mcp.CallToolResult {
+	res := &mcp.CallToolResult{}
+	for _, t := range texts {
+		res.Content = append(res.Content, &mcp.TextContent{Text: t})
+	}
+	return res
+}
+
+func createErrorResult(format string, a ...any) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: fmt.Sprintf(format, a...)},
+		},
+	}
+}
+
+func formatMarkdownConst(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
 }

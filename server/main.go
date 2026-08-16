@@ -18,76 +18,6 @@ import (
 
 var db *pgxpool.Pool
 
-func marshal(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return string(b)
-}
-
-func newMux(
-	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
-) http.Handler {
-	mux := http.NewServeMux()
-
-	a := newAuthServer(cfg, pool, mail, log)
-	a.routes(mux)
-	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
-
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			log.ErrorContext(
-				r.Context(), "error", "err", "no route for "+r.URL.Path,
-			)
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "private, no-store")
-		fmt.Fprintf(
-			w,
-			"Cram MCP lets you cram knowledge into your human brain as "+
-				"fast as possible.\n\n"+
-				"MCP endpoint: %s/mcp\n",
-			cfg.baseURL,
-		)
-	})
-	return logRequests(log, mux)
-}
-
-func forwardedAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
-			r.Header.Set("Authorization", v)
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set(
-			"Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS",
-		)
-		w.Header().Set(
-			"Access-Control-Allow-Headers",
-			"Authorization, Content-Type, Mcp-Session-Id, "+
-				"Mcp-Protocol-Version, Last-Event-Id",
-		)
-		w.Header().Set(
-			"Access-Control-Expose-Headers",
-			"Mcp-Session-Id, WWW-Authenticate",
-		)
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func main() {
 	log := newLogger(os.Stdout)
 	ctx := context.Background()
@@ -153,4 +83,74 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
+}
+
+func newMux(
+	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
+) http.Handler {
+	mux := http.NewServeMux()
+
+	a := newAuthServer(cfg, pool, mail, log)
+	a.routes(mux)
+	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			log.ErrorContext(
+				r.Context(), "error", "err", "no route for "+r.URL.Path,
+			)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-store")
+		fmt.Fprintf(
+			w,
+			"Cram MCP lets you cram knowledge into your human brain as "+
+				"fast as possible.\n\n"+
+				"MCP endpoint: %s/mcp\n",
+			cfg.baseURL,
+		)
+	})
+	return logRequests(log, mux)
+}
+
+func forwardedAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
+			r.Header.Set("Authorization", v)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set(
+			"Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS",
+		)
+		w.Header().Set(
+			"Access-Control-Allow-Headers",
+			"Authorization, Content-Type, Mcp-Session-Id, "+
+				"Mcp-Protocol-Version, Last-Event-Id",
+		)
+		w.Header().Set(
+			"Access-Control-Expose-Headers",
+			"Mcp-Session-Id, WWW-Authenticate",
+		)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func marshal(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
