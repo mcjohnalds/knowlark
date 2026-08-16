@@ -2,6 +2,7 @@ package dsql
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"time"
@@ -19,8 +20,9 @@ const (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrInvalidGrant = errors.New("invalid grant")
+	ErrNotFound               = errors.New("not found")
+	ErrInvalidGrant           = errors.New("invalid grant")
+	ErrInvalidOneTimePassword = errors.New("invalid one-time password")
 )
 
 func Open(ctx context.Context, host string) (*pgxpool.Pool, error) {
@@ -84,23 +86,24 @@ type RotateRefreshGrantResult struct {
 }
 
 func EnsureUser(
-	ctx context.Context, pool *pgxpool.Pool, cognitoSub string,
+	ctx context.Context, pool *pgxpool.Pool, emailAddress string,
 ) (uuid.UUID, error) {
 	var userId uuid.UUID
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		userId, err = ensureUser(ctx, tx, cognitoSub)
+		userId, err = ensureUser(ctx, tx, emailAddress)
 		return err
 	})
 	return userId, err
 }
 
 func ensureUser(
-	ctx context.Context, tx pgx.Tx, cognitoSub string,
+	ctx context.Context, tx pgx.Tx, emailAddress string,
 ) (uuid.UUID, error) {
 	var userId uuid.UUID
 	err := tx.QueryRow(ctx,
-		"SELECT id FROM users WHERE cognito_sub = $1", cognitoSub).Scan(&userId)
+		"SELECT id FROM users WHERE email_address = $1",
+		emailAddress).Scan(&userId)
 	if err == nil {
 		return userId, nil
 	}
@@ -109,25 +112,80 @@ func ensureUser(
 	}
 	userId = uuid.New()
 	_, err = tx.Exec(ctx, `
-		INSERT INTO users (id, cognito_sub, created_at)
+		INSERT INTO users (id, email_address, created_at)
 		VALUES ($1, $2, now())
-	`, userId, cognitoSub)
+	`, userId, emailAddress)
 	return userId, err
 }
 
-func GetCognitoSub(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
-) (string, error) {
-	var sub string
+type SaveOneTimePasswordOptions struct {
+	EmailAddress string
+	Hash         string
+	ExpiresAt    time.Time
+}
+
+func SaveOneTimePassword(
+	ctx context.Context, pool *pgxpool.Pool, in SaveOneTimePasswordOptions,
+) error {
+	return execWithRetry(ctx, pool, `
+		INSERT INTO one_time_passwords
+			(id, email_address, hash, attempts, expires_at)
+		VALUES ($1, $2, $3, 0, $4)
+		ON CONFLICT (email_address) DO UPDATE SET
+			hash = EXCLUDED.hash,
+			attempts = 0,
+			expires_at = EXCLUDED.expires_at
+	`, uuid.New(), in.EmailAddress, in.Hash, in.ExpiresAt)
+}
+
+type SpendOneTimePasswordOptions struct {
+	EmailAddress string
+	Hash         string
+	MaxAttempts  int
+	Now          time.Time
+}
+
+func SpendOneTimePassword(
+	ctx context.Context, pool *pgxpool.Pool, in SpendOneTimePasswordOptions,
+) error {
+	var accepted bool
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		err := tx.QueryRow(ctx,
-			"SELECT cognito_sub FROM users WHERE id = $1", userId).Scan(&sub)
+		accepted = false
+		var hash string
+		var attempts int
+		var expiresAt time.Time
+		err := tx.QueryRow(ctx, `
+			UPDATE one_time_passwords SET attempts = attempts + 1
+			WHERE email_address = $1
+			RETURNING hash, attempts, expires_at
+		`, in.EmailAddress).Scan(&hash, &attempts, &expiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+
+		live := in.Now.Before(expiresAt) && attempts <= in.MaxAttempts
+		accepted = live && subtle.ConstantTimeCompare(
+			[]byte(hash), []byte(in.Hash)) == 1
+		if !live || accepted || attempts >= in.MaxAttempts {
+			_, err = tx.Exec(ctx,
+				"DELETE FROM one_time_passwords WHERE email_address = $1",
+				in.EmailAddress)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	return sub, err
+	if err != nil {
+		return err
+	}
+	if !accepted {
+		return ErrInvalidOneTimePassword
+	}
+	return nil
 }
 
 func DeleteUser(
@@ -169,6 +227,15 @@ func DeleteUser(
 			if err != nil {
 				return err
 			}
+		}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM one_time_passwords
+			WHERE email_address = (
+				SELECT email_address FROM users WHERE id = $1
+			)
+		`, userId)
+		if err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM users WHERE id = $1", userId)
 		return err

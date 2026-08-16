@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -19,155 +18,67 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
-	idptypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// fakeIdp stands in for the Cognito user pool. It keeps one code and one
-// session per user, and spends both when the user signs in.
-type fakeIdp struct {
-	mu      sync.Mutex
-	users   map[string]*fakeUser
-	nextSub string
-	sends   int
+type fakeMailer struct {
+	mu   sync.Mutex
+	sent map[string][]string
+	err  error
 }
 
-type fakeUser struct {
-	sub       string
-	confirmed bool
-	code      string
-	session   string
+func newFakeMailer() *fakeMailer {
+	return &fakeMailer{sent: map[string][]string{}}
 }
 
-// newFakeIdp hands the given subject to the first user that signs up.
-func newFakeIdp(sub string) *fakeIdp {
-	return &fakeIdp{users: map[string]*fakeUser{}, nextSub: sub}
-}
-
-// code returns the last code that the pool emailed to an address.
-func (f *fakeIdp) code(email string) string {
+func (f *fakeMailer) SendEmail(
+	_ context.Context, in *sesv2.SendEmailInput,
+	_ ...func(*sesv2.Options),
+) (*sesv2.SendEmailOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if u := f.users[email]; u != nil {
-		return u.code
+	if f.err != nil {
+		return nil, f.err
 	}
-	return ""
+	body := aws.ToString(in.Content.Simple.Body.Text.Data)
+	for _, to := range in.Destination.ToAddresses {
+		f.sent[to] = append(f.sent[to], body)
+	}
+	return &sesv2.SendEmailOutput{}, nil
 }
 
-// sub returns the Cognito subject of a user, or an empty string.
-func (f *fakeIdp) sub(email string) string {
+func (f *fakeMailer) failEverySend(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if u := f.users[email]; u != nil {
-		return u.sub
-	}
-	return ""
+	f.err = err
 }
 
-// send stores a fresh code and session. The caller holds the lock.
-func (f *fakeIdp) send(u *fakeUser, kind string) string {
-	f.sends++
-	u.code = fmt.Sprintf("%06d", f.sends)
-	u.session = kind + "-" + token()
-	return u.session
-}
+var sixDigits = regexp.MustCompile(`\b\d{6}\b`)
 
-func (f *fakeIdp) tokens(u *fakeUser) *idptypes.AuthenticationResultType {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"` + u.sub + `"}`))
-	return &idptypes.AuthenticationResultType{IdToken: aws.String("h." + payload + ".sig")}
-}
-
-func (f *fakeIdp) SignUp(
-	_ context.Context, in *cognitoidentityprovider.SignUpInput,
-	_ ...func(*cognitoidentityprovider.Options),
-) (*cognitoidentityprovider.SignUpOutput, error) {
+func (f *fakeMailer) readOneTimePassword(emailAddress string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	email := aws.ToString(in.Username)
-	u := f.users[email]
-	if u != nil && u.confirmed {
-		return nil, &idptypes.UsernameExistsException{}
+	sent := f.sent[emailAddress]
+	if len(sent) == 0 {
+		return ""
 	}
-	if u == nil {
-		u = &fakeUser{sub: f.nextSub}
-		if u.sub == "" {
-			u.sub = uuid.NewString()
-		}
-		f.nextSub = ""
-		f.users[email] = u
-	}
-	return &cognitoidentityprovider.SignUpOutput{
-		UserSub: aws.String(u.sub),
-		Session: aws.String(f.send(u, "signup")),
-	}, nil
+	return sixDigits.FindString(sent[len(sent)-1])
 }
 
-func (f *fakeIdp) ConfirmSignUp(
-	_ context.Context, in *cognitoidentityprovider.ConfirmSignUpInput,
-	_ ...func(*cognitoidentityprovider.Options),
-) (*cognitoidentityprovider.ConfirmSignUpOutput, error) {
+func (f *fakeMailer) countSends(emailAddress string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	u := f.users[aws.ToString(in.Username)]
-	if u == nil || u.session == "" || aws.ToString(in.Session) != u.session {
-		return nil, &idptypes.NotAuthorizedException{}
-	}
-	if aws.ToString(in.ConfirmationCode) != u.code {
-		return nil, &idptypes.CodeMismatchException{}
-	}
-	u.confirmed = true
-	u.session = "confirmed-" + token()
-	return &cognitoidentityprovider.ConfirmSignUpOutput{
-		Session: aws.String(u.session),
-	}, nil
+	return len(f.sent[emailAddress])
 }
 
-func (f *fakeIdp) InitiateAuth(
-	_ context.Context, in *cognitoidentityprovider.InitiateAuthInput,
-	_ ...func(*cognitoidentityprovider.Options),
-) (*cognitoidentityprovider.InitiateAuthOutput, error) {
+func (f *fakeMailer) countAddresses() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	u := f.users[in.AuthParameters["USERNAME"]]
-	if u == nil {
-		return nil, &idptypes.UserNotFoundException{}
-	}
-	if in.Session != nil {
-		if u.session == "" || aws.ToString(in.Session) != u.session {
-			return nil, &idptypes.NotAuthorizedException{}
-		}
-		u.session = ""
-		return &cognitoidentityprovider.InitiateAuthOutput{
-			AuthenticationResult: f.tokens(u),
-		}, nil
-	}
-	return &cognitoidentityprovider.InitiateAuthOutput{
-		ChallengeName: idptypes.ChallengeNameTypeEmailOtp,
-		Session:       aws.String(f.send(u, "signin")),
-	}, nil
-}
-
-func (f *fakeIdp) RespondToAuthChallenge(
-	_ context.Context, in *cognitoidentityprovider.RespondToAuthChallengeInput,
-	_ ...func(*cognitoidentityprovider.Options),
-) (*cognitoidentityprovider.RespondToAuthChallengeOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	u := f.users[in.ChallengeResponses["USERNAME"]]
-	if u == nil || u.session == "" || aws.ToString(in.Session) != u.session {
-		return nil, &idptypes.NotAuthorizedException{}
-	}
-	if in.ChallengeResponses["EMAIL_OTP_CODE"] != u.code {
-		return nil, &idptypes.CodeMismatchException{}
-	}
-	u.session = ""
-	return &cognitoidentityprovider.RespondToAuthChallengeOutput{
-		AuthenticationResult: f.tokens(u),
-	}, nil
+	return len(f.sent)
 }
 
 type docHost struct {
@@ -229,9 +140,8 @@ func (h *docHost) client(name string, redirects ...string) string {
 type site struct {
 	t              *testing.T
 	url            string
-	sub            string
-	email          string
-	idp            *fakeIdp
+	emailAddress   string
+	mail           *fakeMailer
 	cfg            *config
 	pool           *pgxpool.Pool
 	browser        *http.Client
@@ -244,7 +154,6 @@ type site struct {
 func newSite(t *testing.T) *site {
 	t.Helper()
 	pool := testDB(t)
-	sub := uuid.NewString()
 
 	var s site
 	var mux http.Handler
@@ -254,17 +163,16 @@ func newSite(t *testing.T) *site {
 	t.Cleanup(server.Close)
 	s.t = t
 	s.url = server.URL
-	s.sub = sub
-	s.email = uuid.NewString() + "@example.com"
-	s.idp = newFakeIdp(sub)
+	s.emailAddress = uuid.NewString() + "@example.com"
+	s.mail = newFakeMailer()
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
 	cfg := &config{
-		baseURL:       server.URL,
-		cognitoClient: "cognito-client",
-		signingKey:    []byte(token()),
-		fetch:         s.docs.fetch,
+		baseURL:     server.URL,
+		fromAddress: "cram@example.com",
+		signingKey:  []byte(token()),
+		fetch:       s.docs.fetch,
 	}
 	s.cfg = cfg
 	t.Cleanup(func() {
@@ -272,7 +180,7 @@ func newSite(t *testing.T) *site {
 			t.Logf("logs: %v", s.logs.lines(t))
 		}
 	})
-	s.start = func() { mux = newMux(cfg, pool, s.idp, newLogger(s.logs)) }
+	s.start = func() { mux = newMux(cfg, pool, s.mail, newLogger(s.logs)) }
 	s.start()
 	t.Cleanup(s.wipe)
 
@@ -292,28 +200,35 @@ func newSite(t *testing.T) *site {
 	return &s
 }
 
+func (s *site) userId() string {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	var userId string
+	err := s.pool.QueryRow(ctx,
+		"SELECT id FROM users WHERE email_address = $1", s.emailAddress).Scan(&userId)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.t.Errorf("cannot read the user: %v", err)
+	}
+	return userId
+}
+
 func (s *site) wipe() {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	ids := []string{s.sub}
-	var userId string
-	err := s.pool.QueryRow(ctx,
-		"SELECT id FROM users WHERE cognito_sub = $1", s.sub).Scan(&userId)
-	if err == nil {
-		ids = append(ids, userId)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		s.t.Errorf("cannot read the user: %v", err)
-	}
-
-	for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients", "topics"} {
-		for _, id := range ids {
-			if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", id); err != nil {
+	if userId := s.userId(); userId != "" {
+		for _, table := range []string{"authorization_codes", "refresh_grants", "authorized_clients", "topics"} {
+			if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", userId); err != nil {
 				s.t.Errorf("cannot clean %s: %v", table, err)
 			}
 		}
 	}
-	if _, err := s.pool.Exec(ctx, "DELETE FROM users WHERE cognito_sub = $1", s.sub); err != nil {
+	if _, err := s.pool.Exec(ctx, "DELETE FROM one_time_passwords WHERE email_address = $1", s.emailAddress); err != nil {
+		s.t.Errorf("cannot clean one_time_passwords: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, "DELETE FROM users WHERE email_address = $1", s.emailAddress); err != nil {
 		s.t.Errorf("cannot clean users: %v", err)
 	}
 }
@@ -376,36 +291,29 @@ func (s *site) authorizeURL(clientId, challenge string) string {
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
-var codeFormRe = regexp.MustCompile(
-	`action="(/login/[^"]+)">\s*<input type="hidden" name="request" value="([^"]+)"`)
-
-// sendCode asks for a code. It returns where the code page posts, and the
-// hidden field that carries the Cognito session there.
-func (s *site) sendCode(next string) (action, request string) {
+func (s *site) askForOneTimePassword(next string) string {
 	s.t.Helper()
-	res := s.postForm("/login", url.Values{"email": {s.email}, "next": {next}})
+	res := s.postForm("/login", url.Values{"email_address": {s.emailAddress}, "next": {next}})
 	page := body(s.t, res)
 	if res.StatusCode != http.StatusOK {
 		s.t.Fatalf("POST /login = %d %s", res.StatusCode, page)
 	}
-	m := codeFormRe.FindStringSubmatch(page)
+	m := requestField.FindStringSubmatch(page)
 	if m == nil {
-		s.t.Fatalf("the code page has no code form: %s", page)
+		s.t.Fatalf("the page has no sign in form: %s", page)
 	}
-	return m[1], m[2]
+	return m[1]
 }
 
-// signInBrowser walks the two sign in pages and leaves a session cookie in the
-// jar.
 func (s *site) signInBrowser() {
 	s.t.Helper()
-	action, request := s.sendCode("/")
-	res := s.postForm(action, url.Values{
-		"request": {request}, "code": {s.idp.code(s.email)},
+	request := s.askForOneTimePassword("/")
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	page := body(s.t, res)
 	if res.StatusCode != http.StatusOK {
-		s.t.Fatalf("POST %s = %d %s", action, res.StatusCode, page)
+		s.t.Fatalf("POST /login/verify = %d %s", res.StatusCode, page)
 	}
 	if !s.hasSession() {
 		s.t.Fatalf("sign in set no session cookie: %s", page)
@@ -489,7 +397,7 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 
 func (s *site) signer() *authServer {
 	s.t.Helper()
-	return newAuthServer(s.cfg, s.pool, s.idp, newLogger(io.Discard))
+	return newAuthServer(s.cfg, s.pool, s.mail, newLogger(io.Discard))
 }
 
 func (s *site) accessTokenFor(user string) string {
@@ -600,7 +508,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	}
 }
 
-func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
+func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	access := s.signIn().accessToken
@@ -610,26 +518,19 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Sub == s.sub {
-		t.Error("the access token carries the cognito sub")
+	if c.Sub == s.emailAddress {
+		t.Error("the access token carries the email address")
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-	var userId string
-	err = s.pool.QueryRow(ctx,
-		"SELECT id FROM users WHERE cognito_sub = $1", s.sub).Scan(&userId)
-	if err != nil {
-		t.Fatalf("sign in stored no user: %v", err)
-	}
-	if c.Sub != userId {
+	if userId := s.userId(); c.Sub != userId {
 		t.Errorf("token subject = %q, want the user id %q", c.Sub, userId)
 	}
 
 	s.signInBrowser()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
 	var users int
 	err = s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE cognito_sub = $1", s.sub).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = $1", s.emailAddress).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,24 +539,22 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 	}
 }
 
-func TestANewUserSignsUpAndSignsIn(t *testing.T) {
+func TestANewUserSignsIn(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 
 	page := body(t, s.get("/login"))
-	if !strings.Contains(page, `name="email"`) {
-		t.Fatalf("want an email form, got %s", page)
+	if !strings.Contains(page, `name="email_address"`) {
+		t.Fatalf("want an email address form, got %s", page)
 	}
 
-	action, request := s.sendCode("/")
-	if action != "/login/signup" {
-		t.Errorf("a new user posts to %q, want /login/signup", action)
+	request := s.askForOneTimePassword("/")
+	password := s.mail.readOneTimePassword(s.emailAddress)
+	if password == "" {
+		t.Fatal("Cram emailed no one-time password")
 	}
-	if s.idp.code(s.email) == "" {
-		t.Fatal("the pool emailed no code")
-	}
-	res := s.postForm(action, url.Values{
-		"request": {request}, "code": {s.idp.code(s.email)},
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {password},
 	})
 	body(t, res)
 	if !s.hasSession() {
@@ -666,7 +565,7 @@ func TestANewUserSignsUpAndSignsIn(t *testing.T) {
 	defer cancel()
 	var users int
 	err := s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE cognito_sub = $1", s.sub).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = $1", s.emailAddress).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,68 +574,126 @@ func TestANewUserSignsUpAndSignsIn(t *testing.T) {
 	}
 }
 
-func TestAReturningUserSignsInWithASecondCode(t *testing.T) {
+func TestAReturningUserSignsInWithASecondPassword(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	s.signInBrowser()
-	first := s.idp.code(s.email)
+	first := s.mail.readOneTimePassword(s.emailAddress)
+	userId := s.userId()
 
 	body(t, s.get("/logout"))
 	if s.hasSession() {
 		t.Fatal("logout kept the session cookie")
 	}
 
-	action, request := s.sendCode("/")
-	if action != "/login/signin" {
-		t.Errorf("a returning user posts to %q, want /login/signin", action)
-	}
-	second := s.idp.code(s.email)
+	request := s.askForOneTimePassword("/")
+	second := s.mail.readOneTimePassword(s.emailAddress)
 	if second == first {
-		t.Error("the returning user got the same code again")
+		t.Error("the returning user got the same one-time password again")
 	}
-	body(t, s.postForm(action, url.Values{
-		"request": {request}, "code": {second},
+	body(t, s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {second},
 	}))
 	if !s.hasSession() {
 		t.Error("the returning user got no session cookie")
 	}
-	if got := s.idp.sub(s.email); got != s.sub {
-		t.Errorf("the returning user has subject %q, want %q", got, s.sub)
+	if got := s.userId(); got != userId {
+		t.Errorf("the returning user is %q, want %q", got, userId)
 	}
 }
 
-func TestAWrongCodeIsRejected(t *testing.T) {
+func TestAWrongOneTimePasswordIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	action, request := s.sendCode("/")
+	request := s.askForOneTimePassword("/")
 
-	res := s.postForm(action, url.Values{
-		"request": {request}, "code": {"000000"},
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {differentPassword(s.mail.readOneTimePassword(s.emailAddress))},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a wrong code = %d, want 400", res.StatusCode)
+		t.Errorf("a wrong one-time password = %d, want 400", res.StatusCode)
 	}
 	body(t, res)
 	if s.hasSession() {
-		t.Error("a wrong code signed the user in")
+		t.Error("a wrong one-time password signed the user in")
+	}
+
+	body(t, s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+	}))
+	if !s.hasSession() {
+		t.Error("one wrong guess killed the one-time password")
+	}
+}
+
+func differentPassword(password string) string {
+	if password == "000000" {
+		return "111111"
+	}
+	return "000000"
+}
+
+func TestGuessingStopsAfterFiveTries(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	request := s.askForOneTimePassword("/")
+	password := s.mail.readOneTimePassword(s.emailAddress)
+
+	for range oneTimePasswordGuesses {
+		res := s.postForm("/login/verify", url.Values{
+			"request": {request}, "one_time_password": {differentPassword(password)},
+		})
+		body(t, res)
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("a wrong one-time password = %d, want 400", res.StatusCode)
+		}
+	}
+
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {password},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("the right one-time password after %d guesses = %d, want 400",
+			oneTimePasswordGuesses, res.StatusCode)
+	}
+	body(t, res)
+	if s.hasSession() {
+		t.Error("the one-time password outlived the guesses")
+	}
+}
+
+func TestAFailedSendStopsTheSignIn(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.mail.failEverySend(errors.New("SES is down"))
+
+	res := s.postForm("/login", url.Values{"email_address": {s.emailAddress}, "next": {"/"}})
+	page := body(t, res)
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a failed send = %d, want 503", res.StatusCode)
+	}
+	if strings.Contains(page, `name="one_time_password"`) {
+		t.Error("the sign in page came up without a message")
+	}
+	if s.hasSession() {
+		t.Error("a failed send signed the user in")
 	}
 }
 
 func TestAnExpiredSignInIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	s.sendCode("/")
+	s.askForOneTimePassword("/")
 
 	expired := s.signer().sign(&claims{
-		Typ:     "signup",
-		Exp:     time.Now().Add(-time.Minute).Unix(),
-		Nonce:   token(),
-		Return:  "/",
-		Email:   s.email,
-		Session: "stale",
+		Typ:          "login",
+		Exp:          time.Now().Add(-time.Minute).Unix(),
+		Nonce:        token(),
+		Return:       "/",
+		EmailAddress: s.emailAddress,
 	})
-	res := s.postForm("/login/signup", url.Values{
-		"request": {expired}, "code": {s.idp.code(s.email)},
+	res := s.postForm("/login/verify", url.Values{
+		"request": {expired}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("an expired sign in = %d, want 400", res.StatusCode)
@@ -747,11 +704,37 @@ func TestAnExpiredSignInIsRejected(t *testing.T) {
 	}
 }
 
+func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	request := s.askForOneTimePassword("/")
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	_, err := s.pool.Exec(ctx,
+		"UPDATE one_time_passwords SET expires_at = $1 WHERE email_address = $2",
+		time.Now().Add(-time.Minute), s.emailAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("an expired one-time password = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+	if s.hasSession() {
+		t.Error("an expired one-time password signed the user in")
+	}
+}
+
 func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	action, request := s.sendCode("/")
-	code := s.idp.code(s.email)
+	request := s.askForOneTimePassword("/")
+	password := s.mail.readOneTimePassword(s.emailAddress)
 
 	// The nonce lives in a cookie, so a jar without it stands in for another
 	// browser.
@@ -761,7 +744,7 @@ func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 	}
 	s.browser.Jar = jar
 
-	res := s.postForm(action, url.Values{"request": {request}, "code": {code}})
+	res := s.postForm("/login/verify", url.Values{"request": {request}, "one_time_password": {password}})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("a sign in from another browser = %d, want 400", res.StatusCode)
 	}
@@ -771,28 +754,31 @@ func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 	}
 }
 
-func TestResendReplacesTheCode(t *testing.T) {
+func TestResendReplacesTheOneTimePassword(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	staleAction, stale := s.sendCode("/")
-	first := s.idp.code(s.email)
+	stale := s.askForOneTimePassword("/")
+	first := s.mail.readOneTimePassword(s.emailAddress)
 
-	freshAction, fresh := s.sendCode("/")
-	second := s.idp.code(s.email)
+	fresh := s.askForOneTimePassword("/")
+	second := s.mail.readOneTimePassword(s.emailAddress)
+	if s.mail.countSends(s.emailAddress) != 2 {
+		t.Fatalf("Cram sent %d emails, want 2", s.mail.countSends(s.emailAddress))
+	}
 	if second == first {
-		t.Fatal("the resent code matches the first one")
+		t.Fatal("the resent one-time password matches the first one")
 	}
 
-	res := s.postForm(staleAction, url.Values{"request": {stale}, "code": {first}})
+	res := s.postForm("/login/verify", url.Values{"request": {stale}, "one_time_password": {first}})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("the code from before a resend = %d, want 400", res.StatusCode)
+		t.Errorf("the one-time password from before a resend = %d, want 400", res.StatusCode)
 	}
 	body(t, res)
 
-	res = s.postForm(freshAction, url.Values{"request": {fresh}, "code": {second}})
+	res = s.postForm("/login/verify", url.Values{"request": {fresh}, "one_time_password": {second}})
 	body(t, res)
 	if !s.hasSession() {
-		t.Error("the resent code did not sign the user in")
+		t.Error("the resent one-time password did not sign the user in")
 	}
 }
 
@@ -803,9 +789,9 @@ func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 	_, challenge := pkce()
 	next := s.authorizeURL(clientId, challenge)
 
-	action, request := s.sendCode(next)
-	page := body(t, s.postForm(action, url.Values{
-		"request": {request}, "code": {s.idp.code(s.email)},
+	request := s.askForOneTimePassword(next)
+	page := body(t, s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	}))
 	if !strings.Contains(page, "Approve") {
 		t.Errorf("want the consent page after sign in, got %s", page)
@@ -815,14 +801,30 @@ func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	action, request := s.sendCode("//evil.example/")
+	request := s.askForOneTimePassword("//evil.example/")
 
-	res := s.postForm(action, url.Values{
-		"request": {request}, "code": {s.idp.code(s.email)},
+	res := s.postForm("/login/verify", url.Values{
+		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	body(t, res)
 	if got := res.Request.URL.Path; got != "/" {
 		t.Errorf("sign in landed on %q, want /", got)
+	}
+}
+
+func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	for _, address := range []string{"", "   ", "nope", "a@b@c.example",
+		"Someone <someone@example.com>"} {
+		res := s.postForm("/login", url.Values{"email_address": {address}, "next": {"/"}})
+		page := body(t, res)
+		if res.StatusCode != http.StatusOK || !strings.Contains(page, `name="email_address"`) {
+			t.Errorf("%q = %d, want the email address form again", address, res.StatusCode)
+		}
+	}
+	if got := s.mail.countAddresses(); got != 0 {
+		t.Errorf("Cram sent %d emails, want none", got)
 	}
 }
 
@@ -884,7 +886,7 @@ func TestConsentIsPerClient(t *testing.T) {
 	}
 }
 
-func TestCodeIsSingleUse(t *testing.T) {
+func TestAnAuthorizationCodeIsSingleUse(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
@@ -957,9 +959,10 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	body(t, res)
 }
 
-func TestExpiredCodeIsRejected(t *testing.T) {
+func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
+	s.signInBrowser()
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 
@@ -976,9 +979,9 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 		)
 	`, pgx.NamedArgs{
 		"id":             uuid.NewString(),
-		"code_hash":      codeHash(code),
+		"code_hash":      hashAuthorizationCode(code),
 		"grant_id":       uuid.NewString(),
-		"user_id":        s.sub,
+		"user_id":        s.userId(),
 		"client_id":      clientId,
 		"redirect_uri":   redirectURI,
 		"code_challenge": challenge,
@@ -994,7 +997,7 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 	body(t, res)
 }
 
-func TestCodeIsBoundToItsClient(t *testing.T) {
+func TestAnAuthorizationCodeIsBoundToItsClient(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
@@ -1015,7 +1018,7 @@ func TestCodeIsBoundToItsClient(t *testing.T) {
 	body(t, res)
 }
 
-func TestCodeIsBoundToOneRedirectURI(t *testing.T) {
+func TestAnAuthorizationCodeIsBoundToOneRedirectURI(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	const other = "http://127.0.0.1:1/other"

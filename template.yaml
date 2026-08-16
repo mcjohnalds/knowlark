@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Cram MCP server, its database, its CloudFront distribution, and its Cognito user pool.
+Description: Most Cram MCP resources.
 
 Parameters:
   CodeBucket:
@@ -104,13 +104,16 @@ Resources:
               - Effect: Allow
                 Action: dsql:DbConnectAdmin
                 Resource: !GetAtt MainCluster.ResourceArn
-        - PolicyName: delete-cognito-users
+        - PolicyName: send-the-sign-in-code
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
-                Action: cognito-idp:AdminDeleteUser
-                Resource: !GetAtt UserPool.Arn
+                Action: ses:SendEmail
+                Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Sub no-reply@${DomainName}
 
   MainFunction:
     Type: AWS::Lambda::Function
@@ -129,7 +132,7 @@ Resources:
       Environment:
         Variables:
           BASE_URL: !Sub https://${DomainName}
-          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          EMAIL_FROM_ADDRESS: !Sub Cram MCP <no-reply@${DomainName}>
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
           DSQL_HOST: !GetAtt MainCluster.Endpoint
 
@@ -151,7 +154,6 @@ Resources:
         Variables:
           HANDLER: ops
           DSQL_HOST: !GetAtt MainCluster.Endpoint
-          USER_POOL_ID: !Ref UserPool
 
   Url:
     Type: AWS::Lambda::Url
@@ -238,45 +240,25 @@ Resources:
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
             HostedZoneId: Z2FDTNDATAQYW2
+        - Name: !GetAtt EmailIdentity.DkimDNSTokenName1
+          Type: CNAME
+          TTL: 300
+          ResourceRecords: [!GetAtt EmailIdentity.DkimDNSTokenValue1]
+        - Name: !GetAtt EmailIdentity.DkimDNSTokenName2
+          Type: CNAME
+          TTL: 300
+          ResourceRecords: [!GetAtt EmailIdentity.DkimDNSTokenValue2]
+        - Name: !GetAtt EmailIdentity.DkimDNSTokenName3
+          Type: CNAME
+          TTL: 300
+          ResourceRecords: [!GetAtt EmailIdentity.DkimDNSTokenValue3]
 
-  UserPool:
-    Type: AWS::Cognito::UserPool
+  EmailIdentity:
+    Type: AWS::SES::EmailIdentity
     Properties:
-      UserPoolName: !Ref AWS::StackName
-      UserPoolTier: ESSENTIALS
-      UsernameAttributes: [email]
-      AutoVerifiedAttributes: [email]
-      MfaConfiguration: "OFF"
-      Policies:
-        SignInPolicy:
-          # Cognito insists that PASSWORD stays on the list. The app never
-          # offers it, and a user that signs up here has no password.
-          AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]
-      # The code that confirms a new user.
-      VerificationMessageTemplate:
-        DefaultEmailOption: CONFIRM_WITH_CODE
-        EmailSubject: Your Cram sign in code
-        EmailMessage: "Your Cram sign in code is {####}."
-      # The code that signs a returning user in.
-      EmailAuthenticationSubject: Your Cram sign in code
-      EmailAuthenticationMessage: "Your Cram sign in code is {####}."
-      AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: false
-      AccountRecoverySetting:
-        RecoveryMechanisms:
-          - Name: verified_email
-            Priority: 1
-      DeletionProtection: INACTIVE
-
-  UserPoolClient:
-    Type: AWS::Cognito::UserPoolClient
-    Properties:
-      UserPoolId: !Ref UserPool
-      ClientName: !Ref AWS::StackName
-      GenerateSecret: false
-      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
-      PreventUserExistenceErrors: ENABLED
-      EnableTokenRevocation: true
+      EmailIdentity: !Ref DomainName
+      DkimAttributes:
+        SigningEnabled: true
 
 Outputs:
   SiteUrl:
@@ -285,8 +267,8 @@ Outputs:
     Value: !Sub https://${DomainName}/mcp
   SignInUrl:
     Value: !Sub https://${DomainName}/login
-  UserPoolId:
-    Value: !Ref UserPool
+  EmailFromAddress:
+    Value: !Sub no-reply@${DomainName}
   MainClusterEndpoint:
     Value: !GetAtt MainCluster.Endpoint
   TestClusterEndpoint:

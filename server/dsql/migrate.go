@@ -99,7 +99,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	}
 
 	ms := []migration{
-		{6, runMigration6},
+		{8, runMigration8},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -120,16 +120,40 @@ type migration struct {
 	run     func(context.Context, *pgxpool.Pool, *slog.Logger) error
 }
 
-func runMigration6(
+func runMigration8(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) error {
-	err := ExecDDL(ctx, pool, []string{`
+	err := ExecDDL(ctx, pool, []string{
+		"DROP TABLE IF EXISTS users",
+		"DROP TABLE IF EXISTS login_codes",
+		"DROP TABLE IF EXISTS one_time_passwords",
+		"DROP TABLE IF EXISTS authorization_codes",
+		"DROP TABLE IF EXISTS refresh_grants",
+		"DROP TABLE IF EXISTS authorized_clients",
+		"DROP TABLE IF EXISTS topics",
+		"DROP TABLE IF EXISTS concepts",
+		"DROP TABLE IF EXISTS attempts",
+	})
+	if err != nil {
+		return err
+	}
+	err = ExecDDL(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
-			id          uuid        NOT NULL,
-			cognito_sub text        NOT NULL,
-			created_at  timestamptz NOT NULL,
+			id            uuid        NOT NULL,
+			email_address text        NOT NULL,
+			created_at    timestamptz NOT NULL,
 			PRIMARY KEY (id),
-			UNIQUE (cognito_sub)
+			UNIQUE (email_address)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS one_time_passwords (
+			id            uuid        NOT NULL,
+			email_address text        NOT NULL,
+			hash          text        NOT NULL,
+			attempts      integer     NOT NULL,
+			expires_at    timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (email_address)
 		)
 	`, `
 		CREATE TABLE IF NOT EXISTS authorization_codes (

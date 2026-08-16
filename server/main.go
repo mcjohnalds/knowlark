@@ -10,7 +10,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/lambda"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mcjohnalds/cram-mcp/server/dsql"
@@ -27,11 +27,11 @@ func marshal(v any) string {
 }
 
 func newMux(
-	cfg *config, pool *pgxpool.Pool, idp cognito, log *slog.Logger,
+	cfg *config, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	a := newAuthServer(cfg, pool, idp, log)
+	a := newAuthServer(cfg, pool, mail, log)
 	a.routes(mux)
 	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
 
@@ -87,14 +87,8 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	idp := cognitoidentityprovider.NewFromConfig(awsCfg)
 
 	if os.Getenv("HANDLER") == "ops" {
-		userPoolId := os.Getenv("USER_POOL_ID")
-		if userPoolId == "" {
-			log.Error("USER_POOL_ID not set")
-			os.Exit(1)
-		}
 		pool, err := dsql.Open(ctx, dsqlHost)
 		if err != nil {
 			log.Error(err.Error())
@@ -104,9 +98,7 @@ func main() {
 		lambda.Start(func(
 			ctx context.Context, payload json.RawMessage,
 		) (string, error) {
-			return handleOpsPayload(
-				ctx, pool, log, idp, userPoolId, payload,
-			)
+			return handleOpsPayload(ctx, pool, log, payload)
 		})
 		return
 	}
@@ -123,7 +115,7 @@ func main() {
 	}
 	defer db.Close()
 
-	handler := newMux(cfg, db, idp, log)
+	handler := newMux(cfg, db, sesv2.NewFromConfig(awsCfg), log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)

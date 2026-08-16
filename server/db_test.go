@@ -172,8 +172,8 @@ func TestDeleteUser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 
-	sub := uuid.NewString()
-	userId, err := dsql.EnsureUser(ctx, pool, sub)
+	emailAddress := uuid.NewString() + "@example.com"
+	userId, err := dsql.EnsureUser(ctx, pool, emailAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestDeleteUser(t *testing.T) {
 	}
 	err = dsql.InsertAuthorizationCode(ctx, pool,
 		dsql.InsertAuthorizationCodeOptions{
-			Hash:      sub,
+			Hash:      emailAddress,
 			UserId:    userId,
 			ClientId:  "client",
 			Redirect:  "http://127.0.0.1:1/",
@@ -194,7 +194,7 @@ func TestDeleteUser(t *testing.T) {
 	}
 	_, err = dsql.RedeemAuthorizationCode(ctx, pool,
 		dsql.RedeemAuthorizationCodeOptions{
-			Hash:     sub,
+			Hash:     emailAddress,
 			ClientId: "client",
 			Redirect: "http://127.0.0.1:1/",
 			Verifier: "challenge",

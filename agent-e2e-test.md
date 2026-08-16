@@ -3,8 +3,8 @@
 These instructions drive the deployed server through the full OAuth flow, then
 call every tool.
 
-A human must read an OTP code out of the inbox and give it to the agent. Every
-other step runs without a human.
+A human must read a one-time password out of the inbox and give it to the agent.
+Every other step runs without a human.
 
 Use `agent-browser --headless`. Never open a page in the user's browser.
 
@@ -17,7 +17,7 @@ will open in a web browser.
 export AWS_PROFILE=sandbox
 region=us-west-2
 base=https://cram-mcp.sandbox.adowen.com
-user=cram-test@adowen.com
+user=john@adowen.com
 cid=$(aws cloudformation describe-stacks --region $region --stack-name cram \
   --output text --query "Stacks[0].Outputs[?OutputKey=='InspectorClientId'].OutputValue")
 ```
@@ -47,10 +47,10 @@ agent-browser snapshot -i
 
 Then work through these pages:
 
-1. "Sign in to Cram MCP": fill the email box with `$user`, click "Send the
-   code".
-2. "Enter your code": ask the human for the six digit code, fill the code box,
-   click "Sign in".
+1. "Sign in to Cram MCP": fill the email address box with `$user`. Click "Send
+   the one-time password".
+2. "Enter your one-time password": ask the human for the six digit one-time
+   password that Cram emailed. Fill the box. Click "Sign in".
 3. "Authorize MCP Inspector": click "Approve".
 
 The heading on the last page proves the server read `client_name` from the
@@ -73,7 +73,7 @@ sleep 3
 code=$(sed -n 's/.*[?&]code=\([^&]*\).*/\1/p' /tmp/cb.txt | head -1)
 ```
 
-## 5. Exchange the code
+## 5. Exchange the authorization code
 
 ```
 tokens=$(curl -s -X POST "$base/token" -d grant_type=authorization_code \

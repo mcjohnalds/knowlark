@@ -17,6 +17,19 @@ AWS_PROFILE=sandbox aws route53 create-hosted-zone \
 
 Add name servers to `adowen.com` DNS.
 
+## Email
+
+Verify the address that the end to end test signs in with, run this command:
+
+```
+AWS_PROFILE=sandbox aws sesv2 create-email-identity \
+  --region us-west-2 --email-identity john@adowen.com
+```
+
+Then click the link that AWS emails.
+
+Before real users sign in, request production access for SES.
+
 ## Deploy
 
 ```
