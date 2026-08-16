@@ -35,25 +35,25 @@ import (
 )
 
 const (
-	accessLife            = time.Hour
-	authorizationCodeLife = time.Minute
-	sessionLife           = 30 * 24 * time.Hour
-	redirectLife          = 10 * time.Minute
+	accessTokenLifetime       = time.Hour
+	authorizationCodeLifetime = time.Minute
+	sessionLifetime           = 30 * 24 * time.Hour
+	consentFormLifetime       = 10 * time.Minute
 
-	sessionCookie = "__Host-cram-session"
-	nonceCookie   = "__Host-cram-nonce"
+	sessionCookieName = "__Host-cram-session"
+	nonceCookieName   = "__Host-cram-nonce"
 
-	secretTimeout = 3 * time.Second
+	signingKeyTimeout = 3 * time.Second
 
-	docTimeout  = 3 * time.Second
-	docMaxBytes = 64 << 10
+	clientDocTimeout  = 3 * time.Second
+	clientDocMaxBytes = 64 << 10
 
-	sendTimeout = 5 * time.Second
+	sendEmailTimeout = 5 * time.Second
 
-	oneTimePasswordLife    = 10 * time.Minute
-	oneTimePasswordGuesses = 5
+	oneTimePasswordLifetime    = 10 * time.Minute
+	maxOneTimePasswordAttempts = 5
 
-	unavailable = "Cram is unavailable. Try again."
+	unavailableMessage = "Cram is unavailable. Try again."
 )
 
 var (
@@ -61,18 +61,20 @@ var (
 	errInvalidOneTimePassword = errors.New("invalid one-time password")
 )
 
-type config struct {
+type serverConfig struct {
 	baseURL     string
 	fromAddress string
 	signingKey  []byte
 	fetch       *http.Client
 }
 
-func configFromEnv(ctx context.Context, awsCfg aws.Config) (*config, error) {
-	cfg := &config{
+func loadServerConfig(
+	ctx context.Context, awsCfg aws.Config,
+) (*serverConfig, error) {
+	cfg := &serverConfig{
 		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
-		fetch:       safeClient(),
+		fetch:       newSafeHTTPClient(),
 	}
 	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
 	if cfg.baseURL == "" || cfg.fromAddress == "" || blob == "" {
@@ -90,7 +92,7 @@ func configFromEnv(ctx context.Context, awsCfg aws.Config) (*config, error) {
 func fetchSigningKey(
 	ctx context.Context, awsCfg aws.Config, blob string,
 ) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
+	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
 	defer cancel()
 
 	ciphertext, err := base64.StdEncoding.DecodeString(blob)
@@ -117,34 +119,36 @@ type mailer interface {
 }
 
 type authServer struct {
-	cfg  *config
+	cfg  *serverConfig
 	pool *pgxpool.Pool
 	mail mailer
 	log  *slog.Logger
 }
 
 func newAuthServer(
-	cfg *config, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
+	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
 ) *authServer {
 	return &authServer{cfg: cfg, pool: pool, mail: mail, log: log}
 }
 
 func (a *authServer) routes(mux *http.ServeMux) {
-	mux.Handle("/.well-known/oauth-protected-resource", a.resourceMetadata())
 	mux.Handle(
-		"/.well-known/oauth-protected-resource/mcp", a.resourceMetadata(),
+		"/.well-known/oauth-protected-resource", a.resourceMetadataHandler(),
+	)
+	mux.Handle(
+		"/.well-known/oauth-protected-resource/mcp", a.resourceMetadataHandler(),
 	)
 	mux.Handle(
 		"/.well-known/oauth-authorization-server",
-		cors(http.HandlerFunc(a.serverMetadata)),
+		cors(http.HandlerFunc(a.handleServerMetadata)),
 	)
-	mux.Handle("/token", cors(http.HandlerFunc(a.token)))
-	mux.HandleFunc("GET /authorize", a.authorize)
-	mux.HandleFunc("POST /consent", a.consent)
-	mux.HandleFunc("GET /login", a.login)
-	mux.HandleFunc("POST /login", a.sendOneTimePassword)
-	mux.HandleFunc("POST /login/verify", a.verifyOneTimePassword)
-	mux.HandleFunc("GET /logout", a.logout)
+	mux.Handle("/token", cors(http.HandlerFunc(a.handleToken)))
+	mux.HandleFunc("GET /authorize", a.handleAuthorize)
+	mux.HandleFunc("POST /consent", a.handleConsent)
+	mux.HandleFunc("GET /login", a.handleLogin)
+	mux.HandleFunc("POST /login", a.handleSendOneTimePassword)
+	mux.HandleFunc("POST /login/verify", a.handleVerifyOneTimePassword)
+	mux.HandleFunc("GET /logout", a.handleLogout)
 }
 
 func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
@@ -164,15 +168,15 @@ type claims struct {
 	Rotation     int    `json:"rotation,omitempty"`
 }
 
-func (a *authServer) sign(c *claims) string {
+func (a *authServer) signClaims(c *claims) string {
 	header := base64.RawURLEncoding.EncodeToString(
 		[]byte(`{"alg":"HS256","typ":"JWT"}`))
 	payload := base64.RawURLEncoding.EncodeToString([]byte(marshal(c)))
 	body := header + "." + payload
-	return body + "." + base64.RawURLEncoding.EncodeToString(a.mac(body))
+	return body + "." + base64.RawURLEncoding.EncodeToString(a.computeMac(body))
 }
 
-func (a *authServer) unsign(token, typ string) (*claims, error) {
+func (a *authServer) parseClaims(token, typ string) (*claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("malformed token")
@@ -181,7 +185,7 @@ func (a *authServer) unsign(token, typ string) (*claims, error) {
 	if err != nil {
 		return nil, errors.New("malformed signature")
 	}
-	if !hmac.Equal(want, a.mac(parts[0]+"."+parts[1])) {
+	if !hmac.Equal(want, a.computeMac(parts[0]+"."+parts[1])) {
 		return nil, errors.New("bad signature")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -201,7 +205,7 @@ func (a *authServer) unsign(token, typ string) (*claims, error) {
 	return &c, nil
 }
 
-func (a *authServer) mac(body string) []byte {
+func (a *authServer) computeMac(body string) []byte {
 	h := hmac.New(sha256.New, a.cfg.signingKey)
 	h.Write([]byte(body))
 	return h.Sum(nil)
@@ -210,12 +214,12 @@ func (a *authServer) mac(body string) []byte {
 func (a *authServer) verifyToken(
 	ctx context.Context, token string, _ *http.Request,
 ) (*sdkauth.TokenInfo, error) {
-	c, err := a.unsign(token, "access")
+	c, err := a.parseClaims(token, "access")
 	if err == nil && c.Aud != a.resource() {
 		err = fmt.Errorf("wrong audience %q", c.Aud)
 	}
 	if err != nil {
-		a.fail(ctx, err)
+		a.logError(ctx, err)
 		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
 	}
 	return &sdkauth.TokenInfo{
@@ -234,7 +238,7 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := strings.Fields(r.Header.Get("Authorization"))
 		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
-			a.fail(r.Context(), errors.New("no bearer token"))
+			a.logError(r.Context(), errors.New("no bearer token"))
 			w.Header().Set(
 				"WWW-Authenticate",
 				fmt.Sprintf(
@@ -249,7 +253,7 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 	})
 }
 
-func (a *authServer) resourceMetadata() http.Handler {
+func (a *authServer) resourceMetadataHandler() http.Handler {
 	return sdkauth.ProtectedResourceMetadataHandler(
 		&oauthex.ProtectedResourceMetadata{
 			Resource:               a.resource(),
@@ -260,7 +264,9 @@ func (a *authServer) resourceMetadata() http.Handler {
 	)
 }
 
-func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleServerMetadata(
+	w http.ResponseWriter, r *http.Request,
+) {
 	if r.Method != http.MethodGet {
 		a.failPage(
 			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
@@ -307,14 +313,14 @@ func checkClientId(id string) error {
 	return nil
 }
 
-func (a *authServer) client(
+func (a *authServer) fetchClientDoc(
 	ctx context.Context, id string,
 ) (*clientDoc, error) {
 	if err := checkClientId(id); err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, docTimeout)
+	ctx, cancel := context.WithTimeout(ctx, clientDocTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
@@ -330,11 +336,11 @@ func (a *authServer) client(
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("client_id document: status %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, docMaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(res.Body, clientDocMaxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > docMaxBytes {
+	if len(body) > clientDocMaxBytes {
 		return nil, errors.New("client_id document too large")
 	}
 
@@ -349,7 +355,7 @@ func (a *authServer) client(
 		return nil, errors.New("client_id document has no redirect_uris")
 	}
 	for _, u := range doc.RedirectURIs {
-		if err := checkRedirect(u); err != nil {
+		if err := checkRedirectURI(u); err != nil {
 			return nil, err
 		}
 	}
@@ -359,11 +365,11 @@ func (a *authServer) client(
 	return &doc, nil
 }
 
-func safeClient() *http.Client {
+func newSafeHTTPClient() *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   5 * time.Second,
 		KeepAlive: 30 * time.Second,
-		Control:   blockPrivate,
+		Control:   blockPrivateAddress,
 	}
 	return &http.Client{
 		Transport: &http.Transport{DialContext: dialer.DialContext},
@@ -373,7 +379,7 @@ func safeClient() *http.Client {
 	}
 }
 
-func blockPrivate(_, address string, _ syscall.RawConn) error {
+func blockPrivateAddress(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return err
@@ -388,7 +394,7 @@ func blockPrivate(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-func checkRedirect(raw string) error {
+func checkRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || !u.IsAbs() {
 		return fmt.Errorf("redirect_uri %q is not absolute", raw)
@@ -406,7 +412,7 @@ func isLoopback(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || host == "localhost"
 }
 
-func matchRedirect(registered []string, want string) bool {
+func matchRedirectURI(registered []string, want string) bool {
 	w, err := url.Parse(want)
 	if err != nil {
 		return false
@@ -427,18 +433,18 @@ func matchRedirect(registered []string, want string) bool {
 	return false
 }
 
-func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
 	clientId := q.Get("client_id")
-	client, err := a.client(r.Context(), clientId)
+	client, err := a.fetchClientDoc(r.Context(), clientId)
 	if err != nil {
 		a.failPage(w, r, http.StatusBadRequest,
 			"Cannot read the client metadata document.", err)
 		return
 	}
 	redirect := q.Get("redirect_uri")
-	if !matchRedirect(client.RedirectURIs, redirect) {
+	if !matchRedirectURI(client.RedirectURIs, redirect) {
 		a.failPage(
 			w, r, http.StatusBadRequest, "Unlisted redirect_uri.",
 			fmt.Errorf(
@@ -479,7 +485,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, ok := a.session(r)
+	user, ok := a.sessionUserId(r)
 	if !ok {
 		http.Redirect(w, r, "/login?"+url.Values{
 			"next": {"/authorize?" + r.URL.RawQuery},
@@ -488,11 +494,11 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 	if !allowed {
-		a.consentPage(w, r, consentPageOptions{
+		a.renderConsentPage(w, r, renderConsentPageOptions{
 			user:     user,
 			name:     client.ClientName,
 			client:   clientId,
@@ -512,7 +518,7 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 	to, _ := url.Parse(redirect)
@@ -536,15 +542,15 @@ type issueAuthorizationCodeOptions struct {
 func (a *authServer) issueAuthorizationCode(
 	ctx context.Context, in issueAuthorizationCodeOptions,
 ) (string, error) {
-	code := token()
-	err := insertAuthorizationCode(ctx, a.pool,
-		insertAuthorizationCodeOptions{
+	code := randomToken()
+	err := createAuthorizationCode(ctx, a.pool,
+		createAuthorizationCodeOptions{
 			Hash:      hashAuthorizationCode(code),
 			UserId:    in.user,
 			ClientId:  in.client,
 			Redirect:  in.redirect,
 			Challenge: in.challenge,
-			ExpiresAt: time.Now().Add(authorizationCodeLife),
+			ExpiresAt: time.Now().Add(authorizationCodeLifetime),
 		})
 	if err != nil {
 		return "", err
@@ -557,33 +563,33 @@ func hashAuthorizationCode(code string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func safeNext(next string) string {
+func safeNextPath(next string) string {
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
 		return "/"
 	}
 	return next
 }
 
-func (a *authServer) login(w http.ResponseWriter, r *http.Request) {
-	a.emailAddressPage(w, r, safeNext(r.URL.Query().Get("next")))
+func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+	a.renderEmailAddressPage(w, r, safeNextPath(r.URL.Query().Get("next")))
 }
 
-func (a *authServer) logout(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-func (a *authServer) sendOneTimePassword(
+func (a *authServer) handleSendOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	next := safeNext(r.FormValue("next"))
+	next := safeNextPath(r.FormValue("next"))
 	emailAddress := strings.ToLower(
 		strings.TrimSpace(r.FormValue("email_address")))
 	if err := checkEmailAddress(emailAddress); err != nil {
-		a.emailAddressPage(w, r, next)
+		a.renderEmailAddressPage(w, r, next)
 		return
 	}
 
@@ -592,27 +598,27 @@ func (a *authServer) sendOneTimePassword(
 		saveOneTimePasswordOptions{
 			EmailAddress: emailAddress,
 			Hash:         a.hashOneTimePassword(emailAddress, password),
-			ExpiresAt:    time.Now().Add(oneTimePasswordLife),
+			ExpiresAt:    time.Now().Add(oneTimePasswordLifetime),
 		})
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
-	a.oneTimePasswordPage(w, r, oneTimePasswordPageOptions{
+	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
 		emailAddress: emailAddress,
 		next:         next,
 	})
 }
 
-func (a *authServer) verifyOneTimePassword(
+func (a *authServer) handleVerifyOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	req, err := a.unsign(r.FormValue("request"), "login")
+	req, err := a.parseClaims(r.FormValue("request"), "login")
 	if err != nil {
 		a.failPage(
 			w, r, http.StatusBadRequest, "Sign in expired. Start again.", err,
@@ -626,11 +632,11 @@ func (a *authServer) verifyOneTimePassword(
 	}
 
 	password := strings.TrimSpace(r.FormValue("one_time_password"))
-	err = spendOneTimePassword(r.Context(), a.pool,
-		spendOneTimePasswordOptions{
+	err = redeemOneTimePassword(r.Context(), a.pool,
+		redeemOneTimePasswordOptions{
 			EmailAddress: req.EmailAddress,
 			Hash:         a.hashOneTimePassword(req.EmailAddress, password),
-			MaxAttempts:  oneTimePasswordGuesses,
+			MaxAttempts:  maxOneTimePasswordAttempts,
 			Now:          time.Now(),
 		})
 	if errors.Is(err, errInvalidOneTimePassword) {
@@ -639,7 +645,7 @@ func (a *authServer) verifyOneTimePassword(
 		return
 	}
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 	a.startSession(w, r, req.EmailAddress, req.Return)
@@ -657,7 +663,7 @@ func (a *authServer) hashOneTimePassword(
 	emailAddress, password string,
 ) string {
 	return base64.RawURLEncoding.EncodeToString(
-		a.mac("one-time-password:" + emailAddress + ":" + password))
+		a.computeMac("one-time-password:" + emailAddress + ":" + password))
 }
 
 func checkEmailAddress(address string) error {
@@ -677,13 +683,13 @@ func checkEmailAddress(address string) error {
 func (a *authServer) mailOneTimePassword(
 	ctx context.Context, to, password string,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sendEmailTimeout)
 	defer cancel()
 
 	body := fmt.Sprintf("Your Cram one-time password is %s.\n\n"+
 		"The password expires in %d minutes.\n\n"+
 		"If you did not ask to sign in, ignore this message.\n",
-		password, int(oneTimePasswordLife.Minutes()))
+		password, int(oneTimePasswordLifetime.Minutes()))
 	_, err := a.mail.SendEmail(ctx, &sesv2.SendEmailInput{
 		FromEmailAddress: aws.String(a.cfg.fromAddress),
 		Destination:      &sestypes.Destination{ToAddresses: []string{to}},
@@ -705,7 +711,7 @@ func (a *authServer) mailOneTimePassword(
 }
 
 func sameNonce(r *http.Request, want string) bool {
-	c, err := r.Cookie(nonceCookie)
+	c, err := r.Cookie(nonceCookieName)
 	return err == nil &&
 		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
 }
@@ -715,33 +721,33 @@ func (a *authServer) startSession(
 ) {
 	user, err := ensureUser(r.Context(), a.pool, emailAddress)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookie, Value: "", Path: "/", MaxAge: -1,
+		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie,
-		Value: a.sign(&claims{
+		Name: sessionCookieName,
+		Value: a.signClaims(&claims{
 			Typ: "session",
 			Sub: user.String(),
-			Exp: time.Now().Add(sessionLife).Unix(),
+			Exp: time.Now().Add(sessionLifetime).Unix(),
 		}),
-		Path: "/", MaxAge: int(sessionLife.Seconds()),
+		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, safeNext(next), http.StatusFound)
+	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
 }
 
-func (a *authServer) session(r *http.Request) (uuid.UUID, bool) {
-	c, err := r.Cookie(sessionCookie)
+func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
+	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return uuid.Nil, false
 	}
-	s, err := a.unsign(c.Value, "session")
+	s, err := a.parseClaims(c.Value, "session")
 	if err != nil {
 		return uuid.Nil, false
 	}
@@ -844,34 +850,34 @@ var oneTimePasswordTmpl = template.Must(
 </html>`),
 )
 
-func (a *authServer) emailAddressPage(
+func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	data := struct{ Next string }{next}
 	if err := emailAddressTmpl.Execute(w, data); err != nil {
-		a.fail(r.Context(), err)
+		a.logError(r.Context(), err)
 	}
 }
 
-type oneTimePasswordPageOptions struct {
+type renderOneTimePasswordPageOptions struct {
 	emailAddress string
 	next         string
 }
 
-func (a *authServer) oneTimePasswordPage(
-	w http.ResponseWriter, r *http.Request, in oneTimePasswordPageOptions,
+func (a *authServer) renderOneTimePasswordPage(
+	w http.ResponseWriter, r *http.Request, in renderOneTimePasswordPageOptions,
 ) {
-	nonce := token()
+	nonce := randomToken()
 	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookie, Value: nonce, Path: "/",
-		MaxAge: int(oneTimePasswordLife.Seconds()),
+		Name: nonceCookieName, Value: nonce, Path: "/",
+		MaxAge: int(oneTimePasswordLifetime.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	request := a.sign(&claims{
+	request := a.signClaims(&claims{
 		Typ:          "login",
-		Exp:          time.Now().Add(oneTimePasswordLife).Unix(),
+		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
 		Nonce:        nonce,
 		Return:       in.next,
 		EmailAddress: in.emailAddress,
@@ -883,7 +889,7 @@ func (a *authServer) oneTimePasswordPage(
 		in.emailAddress, in.next, request,
 	}
 	if err := oneTimePasswordTmpl.Execute(w, data); err != nil {
-		a.fail(r.Context(), err)
+		a.logError(r.Context(), err)
 	}
 }
 
@@ -918,7 +924,7 @@ attempts.</dd>
 </body>
 </html>`))
 
-type consentPageOptions struct {
+type renderConsentPageOptions struct {
 	user     uuid.UUID
 	name     string
 	client   string
@@ -926,12 +932,12 @@ type consentPageOptions struct {
 	returnTo string
 }
 
-func (a *authServer) consentPage(
-	w http.ResponseWriter, r *http.Request, in consentPageOptions,
+func (a *authServer) renderConsentPage(
+	w http.ResponseWriter, r *http.Request, in renderConsentPageOptions,
 ) {
-	req := a.sign(&claims{
+	req := a.signClaims(&claims{
 		Typ:    "consent",
-		Exp:    time.Now().Add(redirectLife).Unix(),
+		Exp:    time.Now().Add(consentFormLifetime).Unix(),
 		Sub:    in.user.String(),
 		Client: in.client,
 		Return: in.returnTo,
@@ -942,18 +948,18 @@ func (a *authServer) consentPage(
 		in.name, in.client, in.redirect, req,
 	}
 	if err := consentTmpl.Execute(w, data); err != nil {
-		a.fail(r.Context(), err)
+		a.logError(r.Context(), err)
 	}
 }
 
-func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
-	user, ok := a.session(r)
+func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
+	user, ok := a.sessionUserId(r)
 	if !ok {
 		a.failPage(w, r, http.StatusUnauthorized,
 			"You are signed out. Start again.", nil)
 		return
 	}
-	req, err := a.unsign(r.FormValue("request"), "consent")
+	req, err := a.parseClaims(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
 		a.failPage(
 			w, r, http.StatusBadRequest, "Form expired. Start again.", nil,
@@ -961,18 +967,18 @@ func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.FormValue("action") != "approve" {
-		page(w, http.StatusOK, "Denied. Close this page.")
+		renderMessagePage(w, http.StatusOK, "Denied. Close this page.")
 		return
 	}
-	err = allowClient(r.Context(), a.pool, user, req.Client)
+	err = authorizeClient(r.Context(), a.pool, user, req.Client)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
+		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
 }
 
-func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		a.failPage(
 			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
@@ -984,7 +990,7 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	case "authorization_code":
 		a.exchangeAuthorizationCode(w, r)
 	case "refresh_token":
-		a.refreshGrant(w, r)
+		a.exchangeRefreshToken(w, r)
 	default:
 		a.failOAuth(w, r, failOAuthOptions{
 			status:    http.StatusBadRequest,
@@ -1007,12 +1013,12 @@ func (a *authServer) exchangeAuthorizationCode(
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
 		})
 	if errors.Is(err, errInvalidGrant) {
-		err := revokeReplayedCode(r.Context(), a.pool, hash)
+		err := revokeGrantForCode(r.Context(), a.pool, hash)
 		if err != nil {
 			a.failOAuth(w, r, failOAuthOptions{
 				status:    http.StatusServiceUnavailable,
 				errorCode: "server_error",
-				desc:      unavailable,
+				desc:      unavailableMessage,
 				cause:     err,
 			})
 			return
@@ -1028,16 +1034,18 @@ func (a *authServer) exchangeAuthorizationCode(
 		a.failOAuth(w, r, failOAuthOptions{
 			status:    http.StatusServiceUnavailable,
 			errorCode: "server_error",
-			desc:      unavailable,
+			desc:      unavailableMessage,
 			cause:     err,
 		})
 		return
 	}
-	a.issue(w, grant.UserId, grant.Id, 0)
+	a.issueTokens(w, grant.UserId, grant.Id, 0)
 }
 
-func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
-	t, err := a.unsign(r.FormValue("refresh_token"), "refresh")
+func (a *authServer) exchangeRefreshToken(
+	w http.ResponseWriter, r *http.Request,
+) {
+	t, err := a.parseClaims(r.FormValue("refresh_token"), "refresh")
 	var grantId uuid.UUID
 	if err == nil {
 		grantId, err = uuid.Parse(t.Grant)
@@ -1058,7 +1066,7 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 			a.failOAuth(w, r, failOAuthOptions{
 				status:    http.StatusServiceUnavailable,
 				errorCode: "server_error",
-				desc:      unavailable,
+				desc:      unavailableMessage,
 				cause:     err,
 			})
 			return
@@ -1074,24 +1082,24 @@ func (a *authServer) refreshGrant(w http.ResponseWriter, r *http.Request) {
 		a.failOAuth(w, r, failOAuthOptions{
 			status:    http.StatusServiceUnavailable,
 			errorCode: "server_error",
-			desc:      unavailable,
+			desc:      unavailableMessage,
 			cause:     err,
 		})
 		return
 	}
-	a.issue(w, grant.UserId, grant.Id, grant.Rotation)
+	a.issueTokens(w, grant.UserId, grant.Id, grant.Rotation)
 }
 
-func (a *authServer) issue(
+func (a *authServer) issueTokens(
 	w http.ResponseWriter, user, grant uuid.UUID, rotation int,
 ) {
-	access := a.sign(&claims{
+	access := a.signClaims(&claims{
 		Typ: "access",
 		Aud: a.resource(),
 		Sub: user.String(),
-		Exp: time.Now().Add(accessLife).Unix(),
+		Exp: time.Now().Add(accessTokenLifetime).Unix(),
 	})
-	refresh := a.sign(&claims{
+	refresh := a.signClaims(&claims{
 		Typ:      "refresh",
 		Grant:    grant.String(),
 		Rotation: rotation,
@@ -1099,12 +1107,12 @@ func (a *authServer) issue(
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  access,
 		"token_type":    "Bearer",
-		"expires_in":    int(accessLife.Seconds()),
+		"expires_in":    int(accessTokenLifetime.Seconds()),
 		"refresh_token": refresh,
 	})
 }
 
-func token() string {
+func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
@@ -1118,7 +1126,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func page(w http.ResponseWriter, status int, msg string) {
+func renderMessagePage(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(status)
@@ -1141,8 +1149,8 @@ func (a *authServer) failPage(
 	if cause == nil {
 		cause = errors.New(msg)
 	}
-	a.fail(r.Context(), cause)
-	page(w, status, msg)
+	a.logError(r.Context(), cause)
+	renderMessagePage(w, status, msg)
 }
 
 type failOAuthOptions struct {
@@ -1159,13 +1167,13 @@ func (a *authServer) failOAuth(
 	if cause == nil {
 		cause = errors.New(in.errorCode + ": " + in.desc)
 	}
-	a.fail(r.Context(), cause)
+	a.logError(r.Context(), cause)
 	writeJSON(w, in.status, map[string]string{
 		"error": in.errorCode, "error_description": in.desc,
 	})
 }
 
-func (a *authServer) fail(ctx context.Context, cause error) {
+func (a *authServer) logError(ctx context.Context, cause error) {
 	a.log.ErrorContext(ctx, "error", "err", cause.Error())
 }
 
@@ -1179,10 +1187,10 @@ type failRedirectOptions struct {
 func (a *authServer) failRedirect(
 	w http.ResponseWriter, r *http.Request, in failRedirectOptions,
 ) {
-	a.fail(r.Context(), errors.New(in.errorCode+": "+in.desc))
+	a.logError(r.Context(), errors.New(in.errorCode+": "+in.desc))
 	to, err := url.Parse(in.redirect)
 	if err != nil {
-		page(w, http.StatusBadRequest, in.desc)
+		renderMessagePage(w, http.StatusBadRequest, in.desc)
 		return
 	}
 	v := to.Query()
@@ -1253,15 +1261,15 @@ func saveOneTimePassword(
 	})
 }
 
-type spendOneTimePasswordOptions struct {
+type redeemOneTimePasswordOptions struct {
 	EmailAddress string
 	Hash         string
 	MaxAttempts  int
 	Now          time.Time
 }
 
-func spendOneTimePassword(
-	ctx context.Context, pool *pgxpool.Pool, in spendOneTimePasswordOptions,
+func redeemOneTimePassword(
+	ctx context.Context, pool *pgxpool.Pool, in redeemOneTimePasswordOptions,
 ) error {
 	var accepted bool
 	err := withDSQLTransaction(ctx, pool, func(
@@ -1308,7 +1316,7 @@ func spendOneTimePassword(
 	return nil
 }
 
-type insertAuthorizationCodeOptions struct {
+type createAuthorizationCodeOptions struct {
 	Hash      string
 	UserId    uuid.UUID
 	ClientId  string
@@ -1317,9 +1325,9 @@ type insertAuthorizationCodeOptions struct {
 	ExpiresAt time.Time
 }
 
-func insertAuthorizationCode(
+func createAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool,
-	in insertAuthorizationCodeOptions,
+	in createAuthorizationCodeOptions,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
@@ -1347,7 +1355,7 @@ func insertAuthorizationCode(
 	})
 }
 
-func allowClient(
+func authorizeClient(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
@@ -1470,7 +1478,7 @@ func revokeGrant(
 	})
 }
 
-func revokeReplayedCode(
+func revokeGrantForCode(
 	ctx context.Context, pool *pgxpool.Pool, hash string,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(

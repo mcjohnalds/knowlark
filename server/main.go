@@ -27,7 +27,7 @@ func marshal(v any) string {
 }
 
 func newMux(
-	cfg *config, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
+	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -126,7 +126,7 @@ func main() {
 		return
 	}
 
-	cfg, err := configFromEnv(ctx, awsCfg)
+	cfg, err := loadServerConfig(ctx, awsCfg)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

@@ -176,11 +176,11 @@ func TestDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := allowClient(ctx, pool, userId, "client"); err != nil {
+	if err := authorizeClient(ctx, pool, userId, "client"); err != nil {
 		t.Fatal(err)
 	}
-	err = insertAuthorizationCode(ctx, pool,
-		insertAuthorizationCodeOptions{
+	err = createAuthorizationCode(ctx, pool,
+		createAuthorizationCodeOptions{
 			Hash:      emailAddress,
 			UserId:    userId,
 			ClientId:  "client",

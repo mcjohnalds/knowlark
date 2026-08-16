@@ -147,7 +147,7 @@ type site struct {
 	url            string
 	emailAddress   string
 	mail           *fakeMailer
-	cfg            *config
+	cfg            *serverConfig
 	pool           *pgxpool.Pool
 	browser        *http.Client
 	docs           *docHost
@@ -175,10 +175,10 @@ func newSite(t *testing.T) *site {
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
-	cfg := &config{
+	cfg := &serverConfig{
 		baseURL:     server.URL,
 		fromAddress: "cram@example.com",
-		signingKey:  []byte(token()),
+		signingKey:  []byte(randomToken()),
 		fetch:       s.docs.fetch,
 	}
 	s.cfg = cfg
@@ -277,7 +277,7 @@ func decode(t *testing.T, res *http.Response) map[string]any {
 const redirectURI = "http://127.0.0.1:1/callback"
 
 func pkce() (verifier, challenge string) {
-	verifier = token()
+	verifier = randomToken()
 	sum := sha256.Sum256([]byte(verifier))
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
@@ -335,7 +335,7 @@ func (s *site) hasSession() bool {
 		s.t.Fatal(err)
 	}
 	for _, c := range s.browser.Jar.Cookies(u) {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookieName {
 			return true
 		}
 	}
@@ -414,11 +414,11 @@ func (s *site) signer() *authServer {
 
 func (s *site) accessTokenFor(user string) string {
 	s.t.Helper()
-	return s.signer().sign(&claims{
+	return s.signer().signClaims(&claims{
 		Typ: "access",
 		Aud: s.url + "/mcp",
 		Sub: user,
-		Exp: time.Now().Add(accessLife).Unix(),
+		Exp: time.Now().Add(accessTokenLifetime).Unix(),
 	})
 }
 
@@ -540,7 +540,7 @@ func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	access := s.signIn().accessToken
 
 	a := s.signer()
-	c, err := a.unsign(access, "access")
+	c, err := a.parseClaims(access, "access")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +670,7 @@ func TestGuessingStopsAfterFiveTries(t *testing.T) {
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
-	for range oneTimePasswordGuesses {
+	for range maxOneTimePasswordAttempts {
 		res := s.postForm("/login/verify", url.Values{
 			"request":           {request},
 			"one_time_password": {differentPassword(password)},
@@ -686,7 +686,7 @@ func TestGuessingStopsAfterFiveTries(t *testing.T) {
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("the right one-time password after %d guesses = %d, want 400",
-			oneTimePasswordGuesses, res.StatusCode)
+			maxOneTimePasswordAttempts, res.StatusCode)
 	}
 	body(t, res)
 	if s.hasSession() {
@@ -720,10 +720,10 @@ func TestAnExpiredSignInIsRejected(t *testing.T) {
 	s := newSite(t)
 	s.askForOneTimePassword("/")
 
-	expired := s.signer().sign(&claims{
+	expired := s.signer().signClaims(&claims{
 		Typ:          "login",
 		Exp:          time.Now().Add(-time.Minute).Unix(),
-		Nonce:        token(),
+		Nonce:        randomToken(),
 		Return:       "/",
 		EmailAddress: s.emailAddress,
 	})
@@ -894,12 +894,12 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(
-		&config{baseURL: "https://cram.example"},
+		&serverConfig{baseURL: "https://cram.example"},
 		nil,
 		nil,
 		newLogger(io.Discard),
 	)
-	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp",
+	other := a.signClaims(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
 		t.Error("want a token addressed elsewhere to be rejected")
@@ -998,7 +998,7 @@ func TestWrongVerifierIsRejected(t *testing.T) {
 	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
 
-	res := s.exchange(clientId, code, token())
+	res := s.exchange(clientId, code, randomToken())
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("wrong code_verifier = %d, want 400", res.StatusCode)
 	}
@@ -1061,7 +1061,7 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	code := token()
+	code := randomToken()
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO authorization_codes (
 			id, code_hash, grant_id, user_id, client_id,
@@ -1150,10 +1150,10 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 		t.Errorf("a refresh token at /mcp = %d, want 401", got)
 	}
 
-	session := s.signer().sign(&claims{
+	session := s.signer().signClaims(&claims{
 		Typ: "session",
 		Sub: uuid.NewString(),
-		Exp: time.Now().Add(sessionLife).Unix(),
+		Exp: time.Now().Add(sessionLifetime).Unix(),
 	})
 	got = s.mcpStatus(session)
 	if got != http.StatusUnauthorized {
@@ -1199,7 +1199,7 @@ func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	expired := s.signer().sign(&claims{
+	expired := s.signer().signClaims(&claims{
 		Typ: "access",
 		Aud: s.url + "/mcp",
 		Sub: uuid.NewString(),
@@ -1215,9 +1215,9 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 	s := newSite(t)
 	signedIn := s.signIn()
 
-	forged := s.signer().sign(&claims{
+	forged := s.signer().signClaims(&claims{
 		Typ:    "consent",
-		Exp:    time.Now().Add(redirectLife).Unix(),
+		Exp:    time.Now().Add(consentFormLifetime).Unix(),
 		Sub:    uuid.NewString(),
 		Client: signedIn.clientId,
 		Return: redirectURI,
@@ -1354,7 +1354,7 @@ func TestBlockedAddresses(t *testing.T) {
 		{"[fd00::1]:443", false},
 		{"224.0.0.1:443", false},
 	} {
-		if err := blockPrivate("tcp", tc.address, nil); (err == nil) != tc.ok {
+		if err := blockPrivateAddress("tcp", tc.address, nil); (err == nil) != tc.ok {
 			t.Errorf(
 				"blockPrivate(%q) = %v, want ok=%v", tc.address, err, tc.ok,
 			)
@@ -1411,7 +1411,7 @@ func TestMatchRedirect(t *testing.T) {
 		{"http://127.0.0.1:51234/other", false},
 		{"https://127.0.0.1:51234/callback", false},
 	} {
-		if got := matchRedirect(registered, tc.want); got != tc.ok {
+		if got := matchRedirectURI(registered, tc.want); got != tc.ok {
 			t.Errorf("matchRedirect(%q) = %v, want %v", tc.want, got, tc.ok)
 		}
 	}
