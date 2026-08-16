@@ -15,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const passScore = 85
+const passScore = 90
 
 const headChars = 100
 
