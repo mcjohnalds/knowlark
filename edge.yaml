@@ -5,7 +5,7 @@ Parameters:
   DomainName:
     Type: String
   HostedZoneId:
-    Type: String
+    Type: AWS::Route53::HostedZone::Id
   Code:
     Type: String
   CodeHash:
