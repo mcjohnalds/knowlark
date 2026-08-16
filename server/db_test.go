@@ -240,9 +240,10 @@ func TestDeleteUser(t *testing.T) {
 	}
 	for _, c := range counts {
 		sql := fmt.Sprintf(
-			"SELECT count(*) FROM %s WHERE %s = $1", c.table, c.column)
+			"SELECT count(*) FROM %s WHERE %s = @arg", c.table, c.column)
 		var n int
-		if err := pool.QueryRow(ctx, sql, c.arg).Scan(&n); err != nil {
+		args := pgx.NamedArgs{"arg": c.arg}
+		if err := pool.QueryRow(ctx, sql, args).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n != 0 {

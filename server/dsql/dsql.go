@@ -102,8 +102,8 @@ func ensureUser(
 ) (uuid.UUID, error) {
 	var userId uuid.UUID
 	err := tx.QueryRow(ctx,
-		"SELECT id FROM users WHERE email_address = $1",
-		emailAddress).Scan(&userId)
+		"SELECT id FROM users WHERE email_address = @email_address",
+		pgx.NamedArgs{"email_address": emailAddress}).Scan(&userId)
 	if err == nil {
 		return userId, nil
 	}
@@ -113,8 +113,11 @@ func ensureUser(
 	userId = uuid.New()
 	_, err = tx.Exec(ctx, `
 		INSERT INTO users (id, email_address, created_at)
-		VALUES ($1, $2, now())
-	`, userId, emailAddress)
+		VALUES (@id, @email_address, now())
+	`, pgx.NamedArgs{
+		"id":            userId,
+		"email_address": emailAddress,
+	})
 	return userId, err
 }
 
@@ -131,12 +134,17 @@ func SaveOneTimePassword(
 		INSERT INTO one_time_passwords (
 			id, email_address, hash, attempts, expires_at
 		)
-		VALUES ($1, $2, $3, 0, $4)
+		VALUES (@id, @email_address, @hash, 0, @expires_at)
 		ON CONFLICT (email_address) DO UPDATE SET
 			hash = EXCLUDED.hash,
 			attempts = 0,
 			expires_at = EXCLUDED.expires_at
-	`, uuid.New(), in.EmailAddress, in.Hash, in.ExpiresAt)
+	`, pgx.NamedArgs{
+		"id":            uuid.New(),
+		"email_address": in.EmailAddress,
+		"hash":          in.Hash,
+		"expires_at":    in.ExpiresAt,
+	})
 }
 
 type SpendOneTimePasswordOptions struct {
@@ -158,9 +166,10 @@ func SpendOneTimePassword(
 		err := tx.QueryRow(ctx, `
 			UPDATE one_time_passwords
 			SET attempts = attempts + 1
-			WHERE email_address = $1
+			WHERE email_address = @email_address
 			RETURNING hash, attempts, expires_at
-		`, in.EmailAddress).Scan(&hash, &attempts, &expiresAt)
+		`, pgx.NamedArgs{"email_address": in.EmailAddress}).
+			Scan(&hash, &attempts, &expiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -172,9 +181,10 @@ func SpendOneTimePassword(
 		accepted = live && subtle.ConstantTimeCompare(
 			[]byte(hash), []byte(in.Hash)) == 1
 		if !live || accepted || attempts >= in.MaxAttempts {
-			_, err = tx.Exec(ctx,
-				"DELETE FROM one_time_passwords WHERE email_address = $1",
-				in.EmailAddress)
+			_, err = tx.Exec(ctx, `
+				DELETE FROM one_time_passwords
+				WHERE email_address = @email_address
+			`, pgx.NamedArgs{"email_address": in.EmailAddress})
 			if err != nil {
 				return err
 			}
@@ -196,7 +206,8 @@ func DeleteUser(
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx,
-			"SELECT 1 FROM users WHERE id = $1", userId).Scan(&one)
+			"SELECT 1 FROM users WHERE id = @user_id",
+			pgx.NamedArgs{"user_id": userId}).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -209,27 +220,32 @@ func DeleteUser(
 				SELECT c.id
 				FROM concepts c
 				JOIN topics t ON t.id = c.topic_id
-				WHERE t.user_id = $1
+				WHERE t.user_id = @user_id
 			)
 		`, `
 			DELETE FROM concepts
-			WHERE topic_id IN (SELECT id FROM topics WHERE user_id = $1)
+			WHERE topic_id IN (
+				SELECT id FROM topics WHERE user_id = @user_id
+			)
 		`, `
 			DELETE FROM one_time_passwords
-			WHERE email_address = (SELECT email_address FROM users WHERE id = $1)
+			WHERE email_address = (
+				SELECT email_address FROM users WHERE id = @user_id
+			)
 		`, `
-			DELETE FROM topics WHERE user_id = $1
+			DELETE FROM topics WHERE user_id = @user_id
 		`, `
-			DELETE FROM authorization_codes WHERE user_id = $1
+			DELETE FROM authorization_codes WHERE user_id = @user_id
 		`, `
-			DELETE FROM refresh_grants WHERE user_id = $1
+			DELETE FROM refresh_grants WHERE user_id = @user_id
 		`, `
-			DELETE FROM authorized_clients WHERE user_id = $1
+			DELETE FROM authorized_clients WHERE user_id = @user_id
 		`, `
-			DELETE FROM users WHERE id = $1
+			DELETE FROM users WHERE id = @user_id
 		`}
+		args := pgx.NamedArgs{"user_id": userId}
 		for _, stmt := range stmts {
-			if _, err := tx.Exec(ctx, stmt, userId); err != nil {
+			if _, err := tx.Exec(ctx, stmt, args); err != nil {
 				return err
 			}
 		}
@@ -283,9 +299,13 @@ func allowClient(
 ) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO authorized_clients (id, user_id, client_id)
-		VALUES ($1, $2, $3)
+		VALUES (@id, @user_id, @client_id)
 		ON CONFLICT (user_id, client_id) DO NOTHING
-	`, uuid.New(), userId, clientId)
+	`, pgx.NamedArgs{
+		"id":        uuid.New(),
+		"user_id":   userId,
+		"client_id": clientId,
+	})
 	return err
 }
 
@@ -305,9 +325,14 @@ func isClientAllowed(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID, clientId string,
 ) (bool, error) {
 	var one int
-	err := tx.QueryRow(ctx,
-		"SELECT 1 FROM authorized_clients WHERE user_id = $1 AND client_id = $2",
-		userId, clientId).Scan(&one)
+	err := tx.QueryRow(ctx, `
+		SELECT 1
+		FROM authorized_clients
+		WHERE user_id = @user_id AND client_id = @client_id
+	`, pgx.NamedArgs{
+		"user_id":   userId,
+		"client_id": clientId,
+	}).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -378,8 +403,9 @@ func RevokeGrant(
 }
 
 func revokeGrant(ctx context.Context, tx pgx.Tx, grantId uuid.UUID) error {
-	_, err := tx.Exec(
-		ctx, "DELETE FROM refresh_grants WHERE id = $1", grantId)
+	_, err := tx.Exec(ctx,
+		"DELETE FROM refresh_grants WHERE id = @id",
+		pgx.NamedArgs{"id": grantId})
 	return err
 }
 
@@ -397,9 +423,9 @@ func revokeReplayedCode(ctx context.Context, tx pgx.Tx, hash string) error {
 		WHERE id = (
 			SELECT grant_id
 			FROM authorization_codes
-			WHERE code_hash = $1 AND used = true
+			WHERE code_hash = @code_hash AND used = true
 		)
-	`, hash)
+	`, pgx.NamedArgs{"code_hash": hash})
 	return err
 }
 
@@ -424,9 +450,12 @@ func rotateRefreshGrant(
 	err := tx.QueryRow(ctx, `
 		UPDATE refresh_grants
 		SET rotation = rotation + 1
-		WHERE id = $1 AND rotation = $2
+		WHERE id = @id AND rotation = @rotation
 		RETURNING user_id, client_id, rotation
-	`, grantId, rotation).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
+	`, pgx.NamedArgs{
+		"id":       grantId,
+		"rotation": rotation,
+	}).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RotateRefreshGrantResult{}, ErrInvalidGrant
 	}
@@ -470,9 +499,10 @@ func ListTopics(
 ) ([]ListTopicsResult, error) {
 	var topics []ListTopicsResult
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			"SELECT id, content FROM topics WHERE user_id = $1 ORDER BY id",
-			userId)
+		rows, err := tx.Query(ctx, `
+			SELECT id, content FROM topics WHERE user_id = @user_id
+			ORDER BY id
+		`, pgx.NamedArgs{"user_id": userId})
 		if err != nil {
 			return err
 		}
@@ -488,9 +518,13 @@ func GetTopic(
 ) (GetTopicResult, error) {
 	var detail GetTopicResult
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		err := tx.QueryRow(ctx,
-			"SELECT content FROM topics WHERE id = $1 AND user_id = $2",
-			topicId, userId).Scan(&detail.Content)
+		err := tx.QueryRow(ctx, `
+			SELECT content FROM topics
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"topic_id": topicId,
+			"user_id":  userId,
+		}).Scan(&detail.Content)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -511,9 +545,14 @@ func CreateTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, content string,
 ) (uuid.UUID, error) {
 	topicId := uuid.New()
-	err := execWithRetry(ctx, pool,
-		"INSERT INTO topics (id, user_id, content) VALUES ($1, $2, $3)",
-		topicId, userId, content)
+	err := execWithRetry(ctx, pool, `
+		INSERT INTO topics (id, user_id, content)
+		VALUES (@id, @user_id, @content)
+	`, pgx.NamedArgs{
+		"id":      topicId,
+		"user_id": userId,
+		"content": content,
+	})
 	return topicId, err
 }
 
@@ -522,9 +561,14 @@ func UpdateTopic(
 	userId, topicId uuid.UUID, content string,
 ) error {
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			"UPDATE topics SET content = $1 WHERE id = $2 AND user_id = $3",
-			content, topicId, userId)
+		tag, err := tx.Exec(ctx, `
+			UPDATE topics SET content = @content
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"content":  content,
+			"topic_id": topicId,
+			"user_id":  userId,
+		})
 		if err != nil {
 			return err
 		}
@@ -540,30 +584,35 @@ func DeleteTopic(
 ) error {
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var one int
-		err := tx.QueryRow(ctx,
-			"SELECT 1 FROM topics WHERE id = $1 AND user_id = $2",
-			topicId, userId).Scan(&one)
+		err := tx.QueryRow(ctx, `
+			SELECT 1 FROM topics WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"topic_id": topicId,
+			"user_id":  userId,
+		}).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
+		args := pgx.NamedArgs{"topic_id": topicId}
 		_, err = tx.Exec(ctx, `
 			DELETE FROM attempts
 			WHERE concept_id IN (
-				SELECT id FROM concepts WHERE topic_id = $1
+				SELECT id FROM concepts WHERE topic_id = @topic_id
 			)
-		`, topicId)
+		`, args)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx,
-			"DELETE FROM concepts WHERE topic_id = $1", topicId)
+			"DELETE FROM concepts WHERE topic_id = @topic_id", args)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM topics WHERE id = $1", topicId)
+		_, err = tx.Exec(ctx,
+			"DELETE FROM topics WHERE id = @topic_id", args)
 		return err
 	})
 }
@@ -575,10 +624,14 @@ func CreateConcept(
 	err := withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO concepts (id, topic_id)
-			SELECT $1, id
+			SELECT @id, id
 			FROM topics
-			WHERE id = $2 AND user_id = $3
-		`, conceptId, topicId, userId)
+			WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"id":       conceptId,
+			"topic_id": topicId,
+			"user_id":  userId,
+		})
 		if err != nil {
 			return err
 		}
@@ -599,20 +652,25 @@ func DeleteConcept(
 			SELECT 1
 			FROM concepts c
 			JOIN topics t ON t.id = c.topic_id
-			WHERE c.id = $1 AND t.user_id = $2
-		`, conceptId, userId).Scan(&one)
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"concept_id": conceptId,
+			"user_id":    userId,
+		}).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
+		args := pgx.NamedArgs{"concept_id": conceptId}
 		_, err = tx.Exec(ctx,
-			"DELETE FROM attempts WHERE concept_id = $1", conceptId)
+			"DELETE FROM attempts WHERE concept_id = @concept_id", args)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM concepts WHERE id = $1", conceptId)
+		_, err = tx.Exec(ctx,
+			"DELETE FROM concepts WHERE id = @concept_id", args)
 		return err
 	})
 }
@@ -658,14 +716,18 @@ func UpdateAttempt(
 	return withTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE attempts
-			SET score = $1
-			WHERE id = $2 AND concept_id IN (
+			SET score = @score
+			WHERE id = @attempt_id AND concept_id IN (
 				SELECT c.id
 				FROM concepts c
 				JOIN topics t ON t.id = c.topic_id
-				WHERE t.user_id = $3
+				WHERE t.user_id = @user_id
 			)
-		`, score, attemptId, userId)
+		`, pgx.NamedArgs{
+			"score":      score,
+			"attempt_id": attemptId,
+			"user_id":    userId,
+		})
 		if err != nil {
 			return err
 		}
@@ -679,8 +741,9 @@ func UpdateAttempt(
 func listConceptIds(
 	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
 ) ([]uuid.UUID, error) {
-	rows, err := tx.Query(ctx,
-		"SELECT id FROM concepts WHERE topic_id = $1 ORDER BY id", topicId)
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM concepts WHERE topic_id = @topic_id ORDER BY id
+	`, pgx.NamedArgs{"topic_id": topicId})
 	if err != nil {
 		return nil, err
 	}
@@ -694,9 +757,9 @@ func listAttempts(
 		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
 		FROM attempts a
 		JOIN concepts c ON c.id = a.concept_id
-		WHERE c.topic_id = $1
+		WHERE c.topic_id = @topic_id
 		ORDER BY a.created_at, a.id
-	`, topicId)
+	`, pgx.NamedArgs{"topic_id": topicId})
 	if err != nil {
 		return nil, err
 	}

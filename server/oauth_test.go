@@ -215,8 +215,8 @@ func (s *site) userId() string {
 
 	var userId string
 	err := s.pool.QueryRow(ctx,
-		"SELECT id FROM users WHERE email_address = $1",
-		s.emailAddress).Scan(&userId)
+		"SELECT id FROM users WHERE email_address = @email_address",
+		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&userId)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		s.t.Errorf("cannot read the user: %v", err)
 	}
@@ -555,8 +555,8 @@ func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	defer cancel()
 	var users int
 	err = s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE email_address = $1",
-		s.emailAddress).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = @email_address",
+		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,8 +591,8 @@ func TestANewUserSignsIn(t *testing.T) {
 	defer cancel()
 	var users int
 	err := s.pool.QueryRow(ctx,
-		"SELECT count(*) FROM users WHERE email_address = $1",
-		s.emailAddress).Scan(&users)
+		"SELECT count(*) FROM users WHERE email_address = @email_address",
+		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&users)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,9 +747,12 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	defer cancel()
 	_, err := s.pool.Exec(ctx, `
 		UPDATE one_time_passwords
-		SET expires_at = $1
-		WHERE email_address = $2
-	`, time.Now().Add(-time.Minute), s.emailAddress)
+		SET expires_at = @expires_at
+		WHERE email_address = @email_address
+	`, pgx.NamedArgs{
+		"expires_at":    time.Now().Add(-time.Minute),
+		"email_address": s.emailAddress,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

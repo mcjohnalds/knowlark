@@ -252,7 +252,8 @@ func createIndex(
 		"index", name, "job", *job)
 
 	var built bool
-	err = pool.QueryRow(ctx, "CALL sys.wait_for_job($1)", *job).Scan(&built)
+	err = pool.QueryRow(ctx, "CALL sys.wait_for_job(@job)",
+		pgx.NamedArgs{"job": *job}).Scan(&built)
 	if err != nil {
 		return fmt.Errorf("wait for index %s: %w", name, err)
 	}
@@ -286,9 +287,9 @@ func writeVersion(
 ) error {
 	err := execWithRetry(ctx, pool, `
 		INSERT INTO schema_version (id, version)
-		VALUES (1, $1)
+		VALUES (1, @version)
 		ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version
-	`, version)
+	`, pgx.NamedArgs{"version": version})
 	if err != nil {
 		return fmt.Errorf("write schema_version %d: %w", version, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -138,9 +139,12 @@ func getTopic(t *testing.T, cs *mcp.ClientSession, topicId string) string {
 
 func moveAttemptBackInTime(t *testing.T, attemptId string, d time.Duration) {
 	t.Helper()
-	_, err := db.Exec(context.Background(),
-		"UPDATE attempts SET created_at = $1 WHERE id = $2",
-		time.Now().Add(-d), attemptId)
+	_, err := db.Exec(context.Background(), `
+		UPDATE attempts SET created_at = @created_at WHERE id = @id
+	`, pgx.NamedArgs{
+		"created_at": time.Now().Add(-d),
+		"id":         attemptId,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
