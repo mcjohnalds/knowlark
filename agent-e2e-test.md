@@ -1,11 +1,10 @@
 # Agent end to end test
 
 These instructions drive the deployed server through the full OAuth flow, then
-call every tool. An agent can run them without a human.
+call every tool.
 
-Cognito signs users in with an email one time password. An agent cannot read the
-email. So the test creates a user with a permanent password, and signs in with
-that password instead.
+A human must read an OTP code out of the inbox and give it to the agent. Every
+other step runs without a human.
 
 Use `agent-browser --headless`. Never open a page in the user's browser.
 
@@ -18,25 +17,12 @@ will open in a web browser.
 export AWS_PROFILE=sandbox
 region=us-west-2
 base=https://cram-mcp.sandbox.adowen.com
-pool=$(aws cloudformation describe-stacks --region $region --stack-name cram \
-  --output text --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue")
+user=cram-test@adowen.com
 cid=$(aws cloudformation describe-stacks --region $region --stack-name cram \
   --output text --query "Stacks[0].Outputs[?OutputKey=='InspectorClientId'].OutputValue")
 ```
 
-## 2. Create the test user
-
-```
-user=cram-test@adowen.com
-pass=$(openssl rand -base64 24)
-aws cognito-idp admin-create-user --region $region --user-pool-id "$pool" \
-  --username "$user" --message-action SUPPRESS \
-  --user-attributes Name=email,Value="$user" Name=email_verified,Value=true
-aws cognito-idp admin-set-user-password --region $region --user-pool-id "$pool" \
-  --username "$user" --password "$pass" --permanent
-```
-
-## 3. Build the authorize URL
+## 2. Build the authorize URL
 
 ```
 verifier=$(openssl rand -hex 32)
@@ -52,10 +38,7 @@ url="$base/authorize?response_type=code&client_id=$(enc "$cid")\
 Shell state does not survive between tool calls. Write these variables to a
 file, and read the file at the start of each later command.
 
-## 4. Sign in and approve consent
-
-Cognito hides the password form behind three extra steps. Take a snapshot before
-each click. Element refs change on every snapshot.
+## 3. Sign in and approve consent
 
 ```
 agent-browser open --headless "$url"
@@ -64,19 +47,19 @@ agent-browser snapshot -i
 
 Then work through these pages:
 
-1. "Sign in": fill the email box, click "Next".
-2. "Check your email": click "Try another way".
-3. "Choose a sign-in method": click "Password", click "Continue".
-4. "Enter your password": fill the password box, click "Continue".
-5. "Authorize MCP Inspector": click "Approve".
+1. "Sign in to Cram MCP": fill the email box with `$user`, click "Send the
+   code".
+2. "Enter your code": ask the human for the six digit code, fill the code box,
+   click "Sign in".
+3. "Authorize MCP Inspector": click "Approve".
 
 The heading on the last page proves the server read `client_name` from the
 metadata document in S3.
 
 The browser then fails to reach `127.0.0.1:6276` and shows an error page. The
-authorization code is lost. Step 5 collects a second one.
+authorization code is lost. Step 4 collects a second one.
 
-## 5. Capture an authorization code
+## 4. Capture an authorization code
 
 The server stores consent, so a second authorize request redirects straight to
 the callback. Listen on the callback port, then load the same URL again.
@@ -90,7 +73,7 @@ sleep 3
 code=$(sed -n 's/.*[?&]code=\([^&]*\).*/\1/p' /tmp/cb.txt | head -1)
 ```
 
-## 6. Exchange the code
+## 5. Exchange the code
 
 ```
 tokens=$(curl -s -X POST "$base/token" -d grant_type=authorization_code \
@@ -102,7 +85,7 @@ access=$(echo "$tokens" | jq -r .access_token)
 Decode the payload of the access token. Check that `aud` is `$base/mcp` and that
 `sub` is a user id. Save `sub`.
 
-## 7. Call the tools
+## 6. Call the tools
 
 ```
 i() {
@@ -133,7 +116,7 @@ before you run the next command.
 Expect 9 tools. Expect `topic_get` to report the concept with `due` set to
 false, and one attempt with a score of 90.
 
-## 8. Check refresh token rotation
+## 7. Check refresh token rotation
 
 ```
 refresh=$(echo "$tokens" | jq -r .refresh_token)
@@ -150,7 +133,7 @@ Expect a new token, then `invalid_grant` for the spent token, then
 `invalid_grant` for its replacement. The third result proves that reuse revokes
 the whole family.
 
-## 9. Check the rejections
+## 8. Check the rejections
 
 ```
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "$base/mcp"
@@ -162,9 +145,9 @@ curl -s "$base/authorize?response_type=code&client_id=$(enc https://example.com/
 
 Expect 401, 401, then 400 with a message about the metadata document.
 
-## 10. Clean up
+## 9. Clean up
 
-Run the ops script from the repo. Give it the `sub` from step 6.
+Run the ops script from the repo. Give it the `sub` from step 5.
 
 ```
 agent-browser close

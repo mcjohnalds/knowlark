@@ -129,7 +129,6 @@ Resources:
       Environment:
         Variables:
           BASE_URL: !Sub https://${DomainName}
-          COGNITO_DOMAIN: !Sub https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
           DSQL_HOST: !GetAtt MainCluster.Endpoint
@@ -249,15 +248,16 @@ Resources:
       AutoVerifiedAttributes: [email]
       MfaConfiguration: "OFF"
       Policies:
-        PasswordPolicy:
-          MinimumLength: 8
-          RequireUppercase: false
-          RequireLowercase: false
-          RequireNumbers: false
-          RequireSymbols: false
         SignInPolicy:
-          # Cognito insists that PASSWORD stays on the list.
+          # Cognito insists that PASSWORD stays on the list. The app never
+          # offers it, and a user that signs up here has no password.
           AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]
+      # The code that confirms a new user.
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Cram sign in code
+        EmailMessage: "Your Cram sign in code is {####}."
+      # The code that signs a returning user in.
       EmailAuthenticationSubject: Your Cram sign in code
       EmailAuthenticationMessage: "Your Cram sign in code is {####}."
       AdminCreateUserConfig:
@@ -268,13 +268,6 @@ Resources:
             Priority: 1
       DeletionProtection: INACTIVE
 
-  UserPoolDomain:
-    Type: AWS::Cognito::UserPoolDomain
-    Properties:
-      UserPoolId: !Ref UserPool
-      Domain: !Sub ${AWS::StackName}-${AWS::AccountId}
-      ManagedLoginVersion: 2
-
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -282,23 +275,8 @@ Resources:
       ClientName: !Ref AWS::StackName
       GenerateSecret: false
       ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
-      SupportedIdentityProviders: [COGNITO]
-      AllowedOAuthFlowsUserPoolClient: true
-      AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid, email]
-      CallbackURLs:
-        - !Sub https://${DomainName}/callback
-      LogoutURLs:
-        - !Sub https://${DomainName}/
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
-
-  Branding:
-    Type: AWS::Cognito::ManagedLoginBranding
-    Properties:
-      UserPoolId: !Ref UserPool
-      ClientId: !Ref UserPoolClient
-      UseCognitoProvidedValues: true
 
 Outputs:
   SiteUrl:

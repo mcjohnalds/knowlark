@@ -21,7 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
+	idptypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -49,29 +51,25 @@ const (
 	unavailable = "Cram is unavailable. Try again."
 )
 
-var cognitoFetch = &http.Client{Timeout: cognitoTimeout}
-
 type config struct {
 	baseURL       string
-	cognitoDomain string
 	cognitoClient string
 	signingKey    []byte
 	fetch         *http.Client
 }
 
-func configFromEnv(ctx context.Context) (*config, error) {
+func configFromEnv(ctx context.Context, awsCfg aws.Config) (*config, error) {
 	cfg := &config{
 		baseURL:       strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
-		cognitoDomain: strings.TrimSuffix(os.Getenv("COGNITO_DOMAIN"), "/"),
 		cognitoClient: os.Getenv("COGNITO_CLIENT_ID"),
 		fetch:         safeClient(),
 	}
 	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
-	if cfg.baseURL == "" || cfg.cognitoDomain == "" || cfg.cognitoClient == "" || blob == "" {
+	if cfg.baseURL == "" || cfg.cognitoClient == "" || blob == "" {
 		return nil, errors.New(
-			"BASE_URL, COGNITO_DOMAIN, COGNITO_CLIENT_ID, and SIGNING_KEY_CIPHERTEXT must be set")
+			"BASE_URL, COGNITO_CLIENT_ID, and SIGNING_KEY_CIPHERTEXT must be set")
 	}
-	key, err := fetchSigningKey(ctx, blob)
+	key, err := fetchSigningKey(ctx, awsCfg, blob)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +77,9 @@ func configFromEnv(ctx context.Context) (*config, error) {
 	return cfg, nil
 }
 
-func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
+func fetchSigningKey(
+	ctx context.Context, awsCfg aws.Config, blob string,
+) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
 	defer cancel()
 
@@ -87,11 +87,7 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode SIGNING_KEY_CIPHERTEXT: %w", err)
 	}
-	aws, err := awsconfig.LoadDefaultConfig(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load aws config: %w", err)
-	}
-	out, err := kms.NewFromConfig(aws).Decrypt(ctx,
+	out, err := kms.NewFromConfig(awsCfg).Decrypt(ctx,
 		&kms.DecryptInput{CiphertextBlob: ciphertext})
 	if err != nil {
 		return nil, fmt.Errorf("decrypt signing key: %w", err)
@@ -102,16 +98,40 @@ func fetchSigningKey(ctx context.Context, blob string) ([]byte, error) {
 	return out.Plaintext, nil
 }
 
+type cognito interface {
+	SignUp(
+		ctx context.Context,
+		in *cognitoidentityprovider.SignUpInput,
+		opts ...func(*cognitoidentityprovider.Options),
+	) (*cognitoidentityprovider.SignUpOutput, error)
+	ConfirmSignUp(
+		ctx context.Context,
+		in *cognitoidentityprovider.ConfirmSignUpInput,
+		opts ...func(*cognitoidentityprovider.Options),
+	) (*cognitoidentityprovider.ConfirmSignUpOutput, error)
+	InitiateAuth(
+		ctx context.Context,
+		in *cognitoidentityprovider.InitiateAuthInput,
+		opts ...func(*cognitoidentityprovider.Options),
+	) (*cognitoidentityprovider.InitiateAuthOutput, error)
+	RespondToAuthChallenge(
+		ctx context.Context,
+		in *cognitoidentityprovider.RespondToAuthChallengeInput,
+		opts ...func(*cognitoidentityprovider.Options),
+	) (*cognitoidentityprovider.RespondToAuthChallengeOutput, error)
+}
+
 type authServer struct {
 	cfg  *config
 	pool *pgxpool.Pool
+	idp  cognito
 	log  *slog.Logger
 }
 
 func newAuthServer(
-	cfg *config, pool *pgxpool.Pool, log *slog.Logger,
+	cfg *config, pool *pgxpool.Pool, idp cognito, log *slog.Logger,
 ) *authServer {
-	return &authServer{cfg: cfg, pool: pool, log: log}
+	return &authServer{cfg: cfg, pool: pool, idp: idp, log: log}
 }
 
 func (a *authServer) routes(mux *http.ServeMux) {
@@ -120,9 +140,11 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	mux.Handle("/.well-known/oauth-authorization-server", cors(http.HandlerFunc(a.serverMetadata)))
 	mux.Handle("/token", cors(http.HandlerFunc(a.token)))
 	mux.HandleFunc("GET /authorize", a.authorize)
-	mux.HandleFunc("GET /callback", a.callback)
 	mux.HandleFunc("POST /consent", a.consent)
 	mux.HandleFunc("GET /login", a.login)
+	mux.HandleFunc("POST /login", a.sendCode)
+	mux.HandleFunc("POST /login/signup", a.confirmSignUp)
+	mux.HandleFunc("POST /login/signin", a.answerChallenge)
 	mux.HandleFunc("GET /logout", a.logout)
 }
 
@@ -138,7 +160,8 @@ type claims struct {
 	Client   string `json:"client,omitempty"`
 	Nonce    string `json:"nonce,omitempty"`
 	Return   string `json:"return,omitempty"`
-	Verifier string `json:"verifier,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Session  string `json:"session,omitempty"`
 	Grant    string `json:"grant,omitempty"`
 	Rotation int    `json:"rotation,omitempty"`
 }
@@ -435,7 +458,9 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 
 	user, ok := a.session(r)
 	if !ok {
-		a.toCognito(w, r, "/authorize?"+r.URL.RawQuery)
+		http.Redirect(w, r, "/login?"+url.Values{
+			"next": {"/authorize?" + r.URL.RawQuery},
+		}.Encode(), http.StatusFound)
 		return
 	}
 	allowed, err := dsql.IsClientAllowed(r.Context(), a.pool, user, clientId)
@@ -506,12 +531,15 @@ func codeHash(code string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func (a *authServer) login(w http.ResponseWriter, r *http.Request) {
-	next := r.URL.Query().Get("next")
+func safeNext(next string) string {
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/"
+		return "/"
 	}
-	a.toCognito(w, r, next)
+	return next
+}
+
+func (a *authServer) login(w http.ResponseWriter, r *http.Request) {
+	a.emailPage(w, r, safeNext(r.URL.Query().Get("next")))
 }
 
 func (a *authServer) logout(w http.ResponseWriter, r *http.Request) {
@@ -519,65 +547,140 @@ func (a *authServer) logout(w http.ResponseWriter, r *http.Request) {
 		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	v := url.Values{"client_id": {a.cfg.cognitoClient}, "logout_uri": {a.cfg.baseURL + "/"}}
-	http.Redirect(w, r, a.cfg.cognitoDomain+"/logout?"+v.Encode(), http.StatusFound)
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-func (a *authServer) toCognito(
-	w http.ResponseWriter, r *http.Request, ret string,
-) {
-	nonce := token()
-	verifier := token()
-	sum := sha256.Sum256([]byte(verifier))
-
-	state := a.sign(&claims{
-		Typ:      "state",
-		Exp:      time.Now().Add(redirectLife).Unix(),
-		Nonce:    nonce,
-		Return:   ret,
-		Verifier: verifier,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookie, Value: nonce, Path: "/", MaxAge: int(redirectLife.Seconds()),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-
-	v := url.Values{
-		"client_id":             {a.cfg.cognitoClient},
-		"response_type":         {"code"},
-		"scope":                 {"openid email"},
-		"redirect_uri":          {a.url("/callback")},
-		"state":                 {state},
-		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
-		"code_challenge_method": {"S256"},
-	}
-	http.Redirect(w, r, a.cfg.cognitoDomain+"/oauth2/authorize?"+v.Encode(), http.StatusFound)
-}
-
-func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	if e := q.Get("error"); e != "" {
-		a.failPage(w, r, http.StatusBadRequest, "Sign in failed: "+e, nil)
+func (a *authServer) sendCode(w http.ResponseWriter, r *http.Request) {
+	next := safeNext(r.FormValue("next"))
+	email := strings.TrimSpace(r.FormValue("email"))
+	if email == "" {
+		a.emailPage(w, r, next)
 		return
 	}
-	state, err := a.unsign(q.Get("state"), "state")
+
+	ctx, cancel := context.WithTimeout(r.Context(), cognitoTimeout)
+	defer cancel()
+
+	up, err := a.idp.SignUp(ctx, &cognitoidentityprovider.SignUpInput{
+		ClientId: aws.String(a.cfg.cognitoClient),
+		Username: aws.String(email),
+	})
+	if err == nil {
+		a.codePage(w, r, codePageOptions{
+			typ:     "signup",
+			email:   email,
+			next:    next,
+			session: aws.ToString(up.Session),
+		})
+		return
+	}
+	var exists *idptypes.UsernameExistsException
+	if !errors.As(err, &exists) {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
+		return
+	}
+
+	in, err := a.idp.InitiateAuth(ctx, &cognitoidentityprovider.InitiateAuthInput{
+		AuthFlow: idptypes.AuthFlowTypeUserAuth,
+		ClientId: aws.String(a.cfg.cognitoClient),
+		AuthParameters: map[string]string{
+			"USERNAME":            email,
+			"PREFERRED_CHALLENGE": string(idptypes.ChallengeNameTypeEmailOtp),
+		},
+	})
+	if err != nil {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
+		return
+	}
+	a.codePage(w, r, codePageOptions{
+		typ:     "signin",
+		email:   email,
+		next:    next,
+		session: aws.ToString(in.Session),
+	})
+}
+
+func (a *authServer) confirmSignUp(w http.ResponseWriter, r *http.Request) {
+	req, err := a.unsign(r.FormValue("request"), "signup")
 	if err != nil {
 		a.failPage(w, r, http.StatusBadRequest, "Sign in expired. Start again.", err)
 		return
 	}
-	nonce, err := r.Cookie(nonceCookie)
-	if err != nil || subtle.ConstantTimeCompare([]byte(nonce.Value), []byte(state.Nonce)) != 1 {
+	if !sameNonce(r, req.Nonce) {
 		a.failPage(w, r, http.StatusBadRequest, "Sign in did not start in this browser. Start again.", nil)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookie, Value: "", Path: "/", MaxAge: -1,
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
 
-	sub, err := a.cognitoUser(r.Context(), q.Get("code"), state.Verifier)
+	ctx, cancel := context.WithTimeout(r.Context(), cognitoTimeout)
+	defer cancel()
+
+	confirmed, err := a.idp.ConfirmSignUp(ctx, &cognitoidentityprovider.ConfirmSignUpInput{
+		ClientId:         aws.String(a.cfg.cognitoClient),
+		Username:         aws.String(req.Email),
+		ConfirmationCode: aws.String(strings.TrimSpace(r.FormValue("code"))),
+		Session:          aws.String(req.Session),
+	})
 	if err != nil {
-		a.failPage(w, r, http.StatusBadGateway, "Sign in failed. Try again.", err)
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
+		return
+	}
+	out, err := a.idp.InitiateAuth(ctx, &cognitoidentityprovider.InitiateAuthInput{
+		AuthFlow:       idptypes.AuthFlowTypeUserAuth,
+		ClientId:       aws.String(a.cfg.cognitoClient),
+		Session:        confirmed.Session,
+		AuthParameters: map[string]string{"USERNAME": req.Email},
+	})
+	if err != nil {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
+		return
+	}
+	a.startSession(w, r, out.AuthenticationResult, req.Return)
+}
+
+func (a *authServer) answerChallenge(w http.ResponseWriter, r *http.Request) {
+	req, err := a.unsign(r.FormValue("request"), "signin")
+	if err != nil {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in expired. Start again.", err)
+		return
+	}
+	if !sameNonce(r, req.Nonce) {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in did not start in this browser. Start again.", nil)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), cognitoTimeout)
+	defer cancel()
+
+	out, err := a.idp.RespondToAuthChallenge(ctx,
+		&cognitoidentityprovider.RespondToAuthChallengeInput{
+			ClientId:      aws.String(a.cfg.cognitoClient),
+			ChallengeName: idptypes.ChallengeNameTypeEmailOtp,
+			Session:       aws.String(req.Session),
+			ChallengeResponses: map[string]string{
+				"USERNAME":       req.Email,
+				"EMAIL_OTP_CODE": strings.TrimSpace(r.FormValue("code")),
+			},
+		})
+	if err != nil {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
+		return
+	}
+	a.startSession(w, r, out.AuthenticationResult, req.Return)
+}
+
+func sameNonce(r *http.Request, want string) bool {
+	c, err := r.Cookie(nonceCookie)
+	return err == nil &&
+		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
+}
+
+func (a *authServer) startSession(
+	w http.ResponseWriter, r *http.Request,
+	result *idptypes.AuthenticationResultType, next string,
+) {
+	sub, err := idTokenSub(result)
+	if err != nil {
+		a.failPage(w, r, http.StatusBadRequest, "Sign in failed. Try again.", err)
 		return
 	}
 	user, err := dsql.EnsureUser(r.Context(), a.pool, sub)
@@ -585,6 +688,11 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name: nonceCookie, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie,
 		Value: a.sign(&claims{
@@ -595,44 +703,14 @@ func (a *authServer) callback(w http.ResponseWriter, r *http.Request) {
 		Path: "/", MaxAge: int(sessionLife.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, state.Return, http.StatusFound)
+	http.Redirect(w, r, safeNext(next), http.StatusFound)
 }
 
-func (a *authServer) cognitoUser(
-	ctx context.Context, code, verifier string,
-) (string, error) {
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"client_id":     {a.cfg.cognitoClient},
-		"code":          {code},
-		"redirect_uri":  {a.url("/callback")},
-		"code_verifier": {verifier},
+func idTokenSub(result *idptypes.AuthenticationResultType) (string, error) {
+	if result == nil {
+		return "", errors.New("cognito returned no tokens")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		a.cfg.cognitoDomain+"/oauth2/token", strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := cognitoFetch.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("cognito token endpoint: status %d: %s", res.StatusCode, body)
-	}
-	var out struct {
-		IdToken string `json:"id_token"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return "", err
-	}
-	parts := strings.Split(out.IdToken, ".")
+	parts := strings.Split(aws.ToString(result.IdToken), ".")
 	if len(parts) != 3 {
 		return "", errors.New("malformed cognito id token")
 	}
@@ -668,18 +746,111 @@ func (a *authServer) session(r *http.Request) (uuid.UUID, bool) {
 	return user, true
 }
 
+const pageStyle = `
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 32rem; padding: 3rem 1rem; }
+dt { font-weight: 600; margin-top: 1rem; }
+dd { margin: 0; overflow-wrap: anywhere; }
+button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
+input { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; margin-bottom: 1rem; }
+`
+
+var emailTmpl = template.Must(template.New("email").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Cram MCP</title>
+<style>` + pageStyle + `</style>
+</head>
+<body>
+<h1>Sign in to Cram MCP</h1>
+<p>Enter your email address. Cram emails you a six digit code.</p>
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="email">Email address</label>
+<input id="email" type="email" name="email" autocomplete="email" autofocus required>
+<button>Send the code</button>
+</form>
+</body>
+</html>`))
+
+var codeTmpl = template.Must(template.New("code").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enter your code</title>
+<style>` + pageStyle + `</style>
+</head>
+<body>
+<h1>Enter your code</h1>
+<p>Cram emailed a six digit code to <strong>{{.Email}}</strong>.</p>
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="request" value="{{.Request}}">
+<label for="code">Code</label>
+<input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required>
+<button>Sign in</button>
+</form>
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="email" value="{{.Email}}">
+<button>Send another code</button>
+</form>
+</body>
+</html>`))
+
+func (a *authServer) emailPage(
+	w http.ResponseWriter, r *http.Request, next string,
+) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	data := struct{ Next string }{next}
+	if err := emailTmpl.Execute(w, data); err != nil {
+		a.fail(r.Context(), err)
+	}
+}
+
+type codePageOptions struct {
+	typ     string
+	email   string
+	next    string
+	session string
+}
+
+func (a *authServer) codePage(
+	w http.ResponseWriter, r *http.Request, in codePageOptions,
+) {
+	nonce := token()
+	http.SetCookie(w, &http.Cookie{
+		Name: nonceCookie, Value: nonce, Path: "/", MaxAge: int(redirectLife.Seconds()),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	request := a.sign(&claims{
+		Typ:     in.typ,
+		Exp:     time.Now().Add(redirectLife).Unix(),
+		Nonce:   nonce,
+		Return:  in.next,
+		Email:   in.email,
+		Session: in.session,
+	})
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	data := struct{ Email, Next, Action, Request string }{
+		in.email, in.next, "/login/" + in.typ, request,
+	}
+	if err := codeTmpl.Execute(w, data); err != nil {
+		a.fail(r.Context(), err)
+	}
+}
+
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Authorize {{.Client}}</title>
-<style>
-body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 32rem; padding: 3rem 1rem; }
-dt { font-weight: 600; margin-top: 1rem; }
-dd { margin: 0; overflow-wrap: anywhere; }
-button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
-</style>
+<style>` + pageStyle + `</style>
 </head>
 <body>
 <h1>Authorize {{.Client}}</h1>

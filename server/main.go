@@ -26,10 +26,12 @@ func marshal(v any) string {
 	return string(b)
 }
 
-func newMux(cfg *config, pool *pgxpool.Pool, log *slog.Logger) http.Handler {
+func newMux(
+	cfg *config, pool *pgxpool.Pool, idp cognito, log *slog.Logger,
+) http.Handler {
 	mux := http.NewServeMux()
 
-	a := newAuthServer(cfg, pool, log)
+	a := newAuthServer(cfg, pool, idp, log)
 	a.routes(mux)
 	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
 
@@ -80,18 +82,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
+	}
+	idp := cognitoidentityprovider.NewFromConfig(awsCfg)
+
 	if os.Getenv("HANDLER") == "ops" {
 		userPoolId := os.Getenv("USER_POOL_ID")
 		if userPoolId == "" {
 			log.Error("USER_POOL_ID not set")
 			os.Exit(1)
 		}
-		awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
-		if err != nil {
-			log.Error(err.Error())
-			os.Exit(1)
-		}
-		cognito := cognitoidentityprovider.NewFromConfig(awsCfg)
 		pool, err := dsql.Open(ctx, dsqlHost)
 		if err != nil {
 			log.Error(err.Error())
@@ -102,13 +105,13 @@ func main() {
 			ctx context.Context, payload json.RawMessage,
 		) (string, error) {
 			return handleOpsPayload(
-				ctx, pool, log, cognito, userPoolId, payload,
+				ctx, pool, log, idp, userPoolId, payload,
 			)
 		})
 		return
 	}
 
-	cfg, err := configFromEnv(ctx)
+	cfg, err := configFromEnv(ctx, awsCfg)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
@@ -120,7 +123,7 @@ func main() {
 	}
 	defer db.Close()
 
-	handler := newMux(cfg, db, log)
+	handler := newMux(cfg, db, idp, log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,36 +18,156 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
+	idptypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func fakeCognito(t *testing.T, user string) *httptest.Server {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/oauth2/authorize", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		to, err := url.Parse(q.Get("redirect_uri"))
-		if err != nil {
-			t.Errorf("bad redirect_uri: %v", err)
-			return
+// fakeIdp stands in for the Cognito user pool. It keeps one code and one
+// session per user, and spends both when the user signs in.
+type fakeIdp struct {
+	mu      sync.Mutex
+	users   map[string]*fakeUser
+	nextSub string
+	sends   int
+}
+
+type fakeUser struct {
+	sub       string
+	confirmed bool
+	code      string
+	session   string
+}
+
+// newFakeIdp hands the given subject to the first user that signs up.
+func newFakeIdp(sub string) *fakeIdp {
+	return &fakeIdp{users: map[string]*fakeUser{}, nextSub: sub}
+}
+
+// code returns the last code that the pool emailed to an address.
+func (f *fakeIdp) code(email string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u := f.users[email]; u != nil {
+		return u.code
+	}
+	return ""
+}
+
+// sub returns the Cognito subject of a user, or an empty string.
+func (f *fakeIdp) sub(email string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u := f.users[email]; u != nil {
+		return u.sub
+	}
+	return ""
+}
+
+// send stores a fresh code and session. The caller holds the lock.
+func (f *fakeIdp) send(u *fakeUser, kind string) string {
+	f.sends++
+	u.code = fmt.Sprintf("%06d", f.sends)
+	u.session = kind + "-" + token()
+	return u.session
+}
+
+func (f *fakeIdp) tokens(u *fakeUser) *idptypes.AuthenticationResultType {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"` + u.sub + `"}`))
+	return &idptypes.AuthenticationResultType{IdToken: aws.String("h." + payload + ".sig")}
+}
+
+func (f *fakeIdp) SignUp(
+	_ context.Context, in *cognitoidentityprovider.SignUpInput,
+	_ ...func(*cognitoidentityprovider.Options),
+) (*cognitoidentityprovider.SignUpOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	email := aws.ToString(in.Username)
+	u := f.users[email]
+	if u != nil && u.confirmed {
+		return nil, &idptypes.UsernameExistsException{}
+	}
+	if u == nil {
+		u = &fakeUser{sub: f.nextSub}
+		if u.sub == "" {
+			u.sub = uuid.NewString()
 		}
-		v := to.Query()
-		v.Set("code", "cognito-code")
-		v.Set("state", q.Get("state"))
-		to.RawQuery = v.Encode()
-		http.Redirect(w, r, to.String(), http.StatusFound)
-	})
-	mux.HandleFunc("/oauth2/token", func(w http.ResponseWriter, r *http.Request) {
-		claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"` + user + `"}`))
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"id_token": "h." + claims + ".sig"})
-	})
-	s := httptest.NewServer(mux)
-	t.Cleanup(s.Close)
-	return s
+		f.nextSub = ""
+		f.users[email] = u
+	}
+	return &cognitoidentityprovider.SignUpOutput{
+		UserSub: aws.String(u.sub),
+		Session: aws.String(f.send(u, "signup")),
+	}, nil
+}
+
+func (f *fakeIdp) ConfirmSignUp(
+	_ context.Context, in *cognitoidentityprovider.ConfirmSignUpInput,
+	_ ...func(*cognitoidentityprovider.Options),
+) (*cognitoidentityprovider.ConfirmSignUpOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[aws.ToString(in.Username)]
+	if u == nil || u.session == "" || aws.ToString(in.Session) != u.session {
+		return nil, &idptypes.NotAuthorizedException{}
+	}
+	if aws.ToString(in.ConfirmationCode) != u.code {
+		return nil, &idptypes.CodeMismatchException{}
+	}
+	u.confirmed = true
+	u.session = "confirmed-" + token()
+	return &cognitoidentityprovider.ConfirmSignUpOutput{
+		Session: aws.String(u.session),
+	}, nil
+}
+
+func (f *fakeIdp) InitiateAuth(
+	_ context.Context, in *cognitoidentityprovider.InitiateAuthInput,
+	_ ...func(*cognitoidentityprovider.Options),
+) (*cognitoidentityprovider.InitiateAuthOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[in.AuthParameters["USERNAME"]]
+	if u == nil {
+		return nil, &idptypes.UserNotFoundException{}
+	}
+	if in.Session != nil {
+		if u.session == "" || aws.ToString(in.Session) != u.session {
+			return nil, &idptypes.NotAuthorizedException{}
+		}
+		u.session = ""
+		return &cognitoidentityprovider.InitiateAuthOutput{
+			AuthenticationResult: f.tokens(u),
+		}, nil
+	}
+	return &cognitoidentityprovider.InitiateAuthOutput{
+		ChallengeName: idptypes.ChallengeNameTypeEmailOtp,
+		Session:       aws.String(f.send(u, "signin")),
+	}, nil
+}
+
+func (f *fakeIdp) RespondToAuthChallenge(
+	_ context.Context, in *cognitoidentityprovider.RespondToAuthChallengeInput,
+	_ ...func(*cognitoidentityprovider.Options),
+) (*cognitoidentityprovider.RespondToAuthChallengeOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[in.ChallengeResponses["USERNAME"]]
+	if u == nil || u.session == "" || aws.ToString(in.Session) != u.session {
+		return nil, &idptypes.NotAuthorizedException{}
+	}
+	if in.ChallengeResponses["EMAIL_OTP_CODE"] != u.code {
+		return nil, &idptypes.CodeMismatchException{}
+	}
+	u.session = ""
+	return &cognitoidentityprovider.RespondToAuthChallengeOutput{
+		AuthenticationResult: f.tokens(u),
+	}, nil
 }
 
 type docHost struct {
@@ -109,6 +230,8 @@ type site struct {
 	t              *testing.T
 	url            string
 	sub            string
+	email          string
+	idp            *fakeIdp
 	cfg            *config
 	pool           *pgxpool.Pool
 	browser        *http.Client
@@ -122,7 +245,6 @@ func newSite(t *testing.T) *site {
 	t.Helper()
 	pool := testDB(t)
 	sub := uuid.NewString()
-	cognito := fakeCognito(t, sub)
 
 	var s site
 	var mux http.Handler
@@ -133,12 +255,13 @@ func newSite(t *testing.T) *site {
 	s.t = t
 	s.url = server.URL
 	s.sub = sub
+	s.email = uuid.NewString() + "@example.com"
+	s.idp = newFakeIdp(sub)
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
 	cfg := &config{
 		baseURL:       server.URL,
-		cognitoDomain: cognito.URL,
 		cognitoClient: "cognito-client",
 		signingKey:    []byte(token()),
 		fetch:         s.docs.fetch,
@@ -149,7 +272,7 @@ func newSite(t *testing.T) *site {
 			t.Logf("logs: %v", s.logs.lines(t))
 		}
 	})
-	s.start = func() { mux = newMux(cfg, pool, newLogger(s.logs)) }
+	s.start = func() { mux = newMux(cfg, pool, s.idp, newLogger(s.logs)) }
 	s.start()
 	t.Cleanup(s.wipe)
 
@@ -253,8 +376,61 @@ func (s *site) authorizeURL(clientId, challenge string) string {
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
+var codeFormRe = regexp.MustCompile(
+	`action="(/login/[^"]+)">\s*<input type="hidden" name="request" value="([^"]+)"`)
+
+// sendCode asks for a code. It returns where the code page posts, and the
+// hidden field that carries the Cognito session there.
+func (s *site) sendCode(next string) (action, request string) {
+	s.t.Helper()
+	res := s.postForm("/login", url.Values{"email": {s.email}, "next": {next}})
+	page := body(s.t, res)
+	if res.StatusCode != http.StatusOK {
+		s.t.Fatalf("POST /login = %d %s", res.StatusCode, page)
+	}
+	m := codeFormRe.FindStringSubmatch(page)
+	if m == nil {
+		s.t.Fatalf("the code page has no code form: %s", page)
+	}
+	return m[1], m[2]
+}
+
+// signInBrowser walks the two sign in pages and leaves a session cookie in the
+// jar.
+func (s *site) signInBrowser() {
+	s.t.Helper()
+	action, request := s.sendCode("/")
+	res := s.postForm(action, url.Values{
+		"request": {request}, "code": {s.idp.code(s.email)},
+	})
+	page := body(s.t, res)
+	if res.StatusCode != http.StatusOK {
+		s.t.Fatalf("POST %s = %d %s", action, res.StatusCode, page)
+	}
+	if !s.hasSession() {
+		s.t.Fatalf("sign in set no session cookie: %s", page)
+	}
+}
+
+func (s *site) hasSession() bool {
+	s.t.Helper()
+	u, err := url.Parse(s.url)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, c := range s.browser.Jar.Cookies(u) {
+		if c.Name == sessionCookie {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *site) authorize(clientId, challenge string) string {
 	s.t.Helper()
+	if !s.hasSession() {
+		s.signInBrowser()
+	}
 	res := s.get(s.authorizeURL(clientId, challenge))
 	page := body(s.t, res)
 	if res.StatusCode != http.StatusOK || !strings.Contains(page, "Approve") {
@@ -313,7 +489,7 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 
 func (s *site) signer() *authServer {
 	s.t.Helper()
-	return newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
+	return newAuthServer(s.cfg, s.pool, s.idp, newLogger(io.Discard))
 }
 
 func (s *site) accessTokenFor(user string) string {
@@ -429,7 +605,7 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 	s := newSite(t)
 	access := s.signIn().accessToken
 
-	a := newAuthServer(s.cfg, s.pool, newLogger(io.Discard))
+	a := s.signer()
 	c, err := a.unsign(access, "access")
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +626,7 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 		t.Errorf("token subject = %q, want the user id %q", c.Sub, userId)
 	}
 
-	body(t, s.get("/login"))
+	s.signInBrowser()
 	var users int
 	err = s.pool.QueryRow(ctx,
 		"SELECT count(*) FROM users WHERE cognito_sub = $1", s.sub).Scan(&users)
@@ -462,9 +638,197 @@ func TestSignInMapsTheCognitoSubToOneUser(t *testing.T) {
 	}
 }
 
+func TestANewUserSignsUpAndSignsIn(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+
+	page := body(t, s.get("/login"))
+	if !strings.Contains(page, `name="email"`) {
+		t.Fatalf("want an email form, got %s", page)
+	}
+
+	action, request := s.sendCode("/")
+	if action != "/login/signup" {
+		t.Errorf("a new user posts to %q, want /login/signup", action)
+	}
+	if s.idp.code(s.email) == "" {
+		t.Fatal("the pool emailed no code")
+	}
+	res := s.postForm(action, url.Values{
+		"request": {request}, "code": {s.idp.code(s.email)},
+	})
+	body(t, res)
+	if !s.hasSession() {
+		t.Error("a new user got no session cookie")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	var users int
+	err := s.pool.QueryRow(ctx,
+		"SELECT count(*) FROM users WHERE cognito_sub = $1", s.sub).Scan(&users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if users != 1 {
+		t.Errorf("sign up left %d user rows, want 1", users)
+	}
+}
+
+func TestAReturningUserSignsInWithASecondCode(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.signInBrowser()
+	first := s.idp.code(s.email)
+
+	body(t, s.get("/logout"))
+	if s.hasSession() {
+		t.Fatal("logout kept the session cookie")
+	}
+
+	action, request := s.sendCode("/")
+	if action != "/login/signin" {
+		t.Errorf("a returning user posts to %q, want /login/signin", action)
+	}
+	second := s.idp.code(s.email)
+	if second == first {
+		t.Error("the returning user got the same code again")
+	}
+	body(t, s.postForm(action, url.Values{
+		"request": {request}, "code": {second},
+	}))
+	if !s.hasSession() {
+		t.Error("the returning user got no session cookie")
+	}
+	if got := s.idp.sub(s.email); got != s.sub {
+		t.Errorf("the returning user has subject %q, want %q", got, s.sub)
+	}
+}
+
+func TestAWrongCodeIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	action, request := s.sendCode("/")
+
+	res := s.postForm(action, url.Values{
+		"request": {request}, "code": {"000000"},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("a wrong code = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+	if s.hasSession() {
+		t.Error("a wrong code signed the user in")
+	}
+}
+
+func TestAnExpiredSignInIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.sendCode("/")
+
+	expired := s.signer().sign(&claims{
+		Typ:     "signup",
+		Exp:     time.Now().Add(-time.Minute).Unix(),
+		Nonce:   token(),
+		Return:  "/",
+		Email:   s.email,
+		Session: "stale",
+	})
+	res := s.postForm("/login/signup", url.Values{
+		"request": {expired}, "code": {s.idp.code(s.email)},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("an expired sign in = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+	if s.hasSession() {
+		t.Error("an expired sign in set a session cookie")
+	}
+}
+
+func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	action, request := s.sendCode("/")
+	code := s.idp.code(s.email)
+
+	// The nonce lives in a cookie, so a jar without it stands in for another
+	// browser.
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.browser.Jar = jar
+
+	res := s.postForm(action, url.Values{"request": {request}, "code": {code}})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("a sign in from another browser = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+	if s.hasSession() {
+		t.Error("a sign in from another browser set a session cookie")
+	}
+}
+
+func TestResendReplacesTheCode(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	staleAction, stale := s.sendCode("/")
+	first := s.idp.code(s.email)
+
+	freshAction, fresh := s.sendCode("/")
+	second := s.idp.code(s.email)
+	if second == first {
+		t.Fatal("the resent code matches the first one")
+	}
+
+	res := s.postForm(staleAction, url.Values{"request": {stale}, "code": {first}})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("the code from before a resend = %d, want 400", res.StatusCode)
+	}
+	body(t, res)
+
+	res = s.postForm(freshAction, url.Values{"request": {fresh}, "code": {second}})
+	body(t, res)
+	if !s.hasSession() {
+		t.Error("the resent code did not sign the user in")
+	}
+}
+
+func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	clientId := s.docs.client("Test Client", redirectURI)
+	_, challenge := pkce()
+	next := s.authorizeURL(clientId, challenge)
+
+	action, request := s.sendCode(next)
+	page := body(t, s.postForm(action, url.Values{
+		"request": {request}, "code": {s.idp.code(s.email)},
+	}))
+	if !strings.Contains(page, "Approve") {
+		t.Errorf("want the consent page after sign in, got %s", page)
+	}
+}
+
+func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	action, request := s.sendCode("//evil.example/")
+
+	res := s.postForm(action, url.Values{
+		"request": {request}, "code": {s.idp.code(s.email)},
+	})
+	body(t, res)
+	if got := res.Request.URL.Path; got != "/" {
+		t.Errorf("sign in landed on %q, want /", got)
+	}
+}
+
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
-	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, newLogger(io.Discard))
+	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, nil, newLogger(io.Discard))
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
