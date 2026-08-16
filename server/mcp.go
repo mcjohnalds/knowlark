@@ -506,7 +506,9 @@ func newServer(log *slog.Logger) *mcp.Server {
 
 func logMiddleware(log *slog.Logger) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return func(
+			ctx context.Context, method string, req mcp.Request,
+		) (mcp.Result, error) {
 			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
 			if !ok {
 				return next(ctx, method, req)

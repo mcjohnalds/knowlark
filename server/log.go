@@ -39,7 +39,10 @@ func newLogger(w io.Writer) *slog.Logger {
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.InfoContext(r.Context(), "request start", "method", r.Method, "path", r.URL.Path)
+		log.InfoContext(
+			r.Context(), "request start",
+			"method", r.Method, "path", r.URL.Path,
+		)
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
 		log.InfoContext(r.Context(), "request end", "status", sw.status)

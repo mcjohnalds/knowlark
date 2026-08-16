@@ -44,8 +44,13 @@ func newMux(
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "private, no-store")
-		fmt.Fprintf(w, "Cram MCP lets you cram knowledge into your human brain as fast as possible.\n\n"+
-			"MCP endpoint: %s/mcp\n", cfg.baseURL)
+		fmt.Fprintf(
+			w,
+			"Cram MCP lets you cram knowledge into your human brain as "+
+				"fast as possible.\n\n"+
+				"MCP endpoint: %s/mcp\n",
+			cfg.baseURL,
+		)
 	})
 	return logRequests(log, mux)
 }
@@ -63,8 +68,15 @@ func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-Id")
-		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate")
+		w.Header().Set(
+			"Access-Control-Allow-Headers",
+			"Authorization, Content-Type, Mcp-Session-Id, "+
+				"Mcp-Protocol-Version, Last-Event-Id",
+		)
+		w.Header().Set(
+			"Access-Control-Expose-Headers",
+			"Mcp-Session-Id, WWW-Authenticate",
+		)
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

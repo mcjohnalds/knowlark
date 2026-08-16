@@ -110,7 +110,8 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: ses:SendEmail
-                Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+                Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}\
+                  :${AWS::AccountId}:identity/*"
                 Condition:
                   StringEquals:
                     ses:FromAddress: !Sub no-reply@${DomainName}
@@ -169,7 +170,8 @@ Resources:
       Action: lambda:InvokeFunctionUrl
       Principal: cloudfront.amazonaws.com
       FunctionUrlAuthType: AWS_IAM
-      SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+      SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::\
+        ${AWS::AccountId}:distribution/${Distribution}"
 
   InvokePermission:
     Type: AWS::Lambda::Permission
@@ -178,7 +180,8 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: cloudfront.amazonaws.com
       InvokedViaFunctionUrl: true
-      SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+      SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::\
+        ${AWS::AccountId}:distribution/${Distribution}"
 
   OriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl

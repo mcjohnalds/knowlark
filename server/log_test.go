@@ -89,7 +89,10 @@ func TestRequestLogs(t *testing.T) {
 	body(t, s.get("/"))
 
 	got := s.logs.from(t, "request start", "method", "path", "status")
-	want := []string{"INFO request start method=GET path=/", "INFO request end status=200"}
+	want := []string{
+		"INFO request start method=GET path=/",
+		"INFO request end status=200",
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -99,12 +102,17 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	const id = "7b284adb-e9f4-11e8-9739-2dfe598c3fcd"
 	sink := &logSink{}
 	log := newLogger(sink)
-	h := logRequests(log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.ErrorContext(r.Context(), "boom")
-	}))
+	h := logRequests(
+		log,
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			log.ErrorContext(r.Context(), "boom")
+		}),
+	)
 
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	ctx := lambdacontext.NewContext(r.Context(), &lambdacontext.LambdaContext{AwsRequestID: id})
+	ctx := lambdacontext.NewContext(
+		r.Context(), &lambdacontext.LambdaContext{AwsRequestID: id},
+	)
 	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(ctx))
 
 	for _, l := range sink.lines(t) {
@@ -119,10 +127,13 @@ func TestToolErrorLogs(t *testing.T) {
 	s := newSite(t)
 	access := s.signIn().accessToken
 
-	if _, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "topic_get",
-		Arguments: map[string]any{"topic_id": "missing"},
-	}); err != nil {
+	if _, err := s.connectMCP(access).CallTool(
+		context.Background(),
+		&mcp.CallToolParams{
+			Name:      "topic_get",
+			Arguments: map[string]any{"topic_id": "missing"},
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 

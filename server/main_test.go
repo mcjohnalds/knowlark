@@ -22,7 +22,9 @@ func callerReq(userId string) *mcp.CallToolRequest {
 
 func asUser(userId string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return func(
+			ctx context.Context, method string, req mcp.Request,
+		) (mcp.Result, error) {
 			if r, ok := req.(*mcp.CallToolRequest); ok {
 				r.Extra = callerReq(userId).Extra
 			}
@@ -42,7 +44,8 @@ func connect(t *testing.T) *mcp.ClientSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).Connect(ctx, ct, nil)
+	impl := &mcp.Implementation{Name: "test", Version: "v0.0.1"}
+	cs, err := mcp.NewClient(impl, nil).Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +60,10 @@ func call(
 	t *testing.T, cs *mcp.ClientSession, name string, args map[string]any,
 ) *mcp.CallToolResult {
 	t.Helper()
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	res, err := cs.CallTool(
+		context.Background(),
+		&mcp.CallToolParams{Name: name, Arguments: args},
+	)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -147,7 +153,8 @@ func TestQuizSession(t *testing.T) {
 	topicId := createTopic(t, cs, "# Interchange fees\n\nIssuers charge...")
 
 	want := fmt.Sprintf(
-		`{"topics":[{"topic_id":%q,"head":"# Interchange fees\n\nIssuers charge..."}]}`,
+		`{"topics":[{"topic_id":%q,`+
+			`"head":"# Interchange fees\n\nIssuers charge..."}]}`,
 		topicId)
 	if got := text(t, call(t, cs, "topic_list", nil)); got != want {
 		t.Errorf("topic list = %s, want %s", got, want)
@@ -160,7 +167,8 @@ func TestQuizSession(t *testing.T) {
 
 	conceptId := createConcept(t, cs, topicId)
 	want = fmt.Sprintf(
-		`{"content":"# Interchange fees\n\nIssuers charge...","concepts":[{"concept_id":%q,"due":true,"attempts":[]}]}`,
+		`{"content":"# Interchange fees\n\nIssuers charge...",`+
+			`"concepts":[{"concept_id":%q,"due":true,"attempts":[]}]}`,
 		conceptId)
 	if got := getTopic(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
@@ -170,8 +178,10 @@ func TestQuizSession(t *testing.T) {
 	attemptId := createAttempt(t, cs, conceptId, 90)
 
 	want = fmt.Sprintf(
-		`{"content":"# Interchange fees\n\nIssuers charge...","concepts":[{"concept_id":%q,"due":false,`+
-			`"attempts":[{"question":"q40","answer":"a","score":40},{"question":"q90","answer":"a","score":90}]}]}`,
+		`{"content":"# Interchange fees\n\nIssuers charge...",`+
+			`"concepts":[{"concept_id":%q,"due":false,"attempts":[`+
+			`{"question":"q40","answer":"a","score":40},`+
+			`{"question":"q90","answer":"a","score":90}]}]}`,
 		conceptId)
 	if got := getTopic(t, cs, topicId); got != want {
 		t.Errorf("get topic = %s, want %s", got, want)
@@ -284,14 +294,33 @@ func TestUnknownIds(t *testing.T) {
 	}{
 		{"topic_get", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
 		{"topic_get", map[string]any{"topic_id": "nope"}, "unknown topic"},
-		{"topic_update", map[string]any{"topic_id": uuid.NewString(), "content": "c"}, "unknown topic"},
+		{
+			"topic_update",
+			map[string]any{"topic_id": uuid.NewString(), "content": "c"},
+			"unknown topic",
+		},
 		{"topic_delete", map[string]any{"topic_id": "nope"}, "unknown topic"},
-		{"concept_create", map[string]any{"topic_id": uuid.NewString()}, "unknown topic"},
+		{
+			"concept_create",
+			map[string]any{"topic_id": uuid.NewString()},
+			"unknown topic",
+		},
 		{"concept_delete", map[string]any{"concept_id": "nope"}, "unknown concept"},
-		{"attempt_create", map[string]any{
-			"concept_id": uuid.NewString(), "question": "q", "answer": "a", "score": 50,
-		}, "unknown concept"},
-		{"attempt_update", map[string]any{"attempt_id": uuid.NewString(), "score": 50}, "unknown attempt"},
+		{
+			"attempt_create",
+			map[string]any{
+				"concept_id": uuid.NewString(),
+				"question":   "q",
+				"answer":     "a",
+				"score":      50,
+			},
+			"unknown concept",
+		},
+		{
+			"attempt_update",
+			map[string]any{"attempt_id": uuid.NewString(), "score": 50},
+			"unknown attempt",
+		},
 	}
 	for _, c := range cases {
 		res := call(t, cs, c.tool, c.args)

@@ -94,17 +94,19 @@ type docHost struct {
 func newDocHost(t *testing.T) *docHost {
 	t.Helper()
 	h := &docHost{t: t, docs: map[string]string{}}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.mu.Lock()
-		doc, ok := h.docs[r.URL.Path]
-		h.mu.Unlock()
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, doc)
-	}))
+	server := httptest.NewTLSServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.mu.Lock()
+			doc, ok := h.docs[r.URL.Path]
+			h.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, doc)
+		}),
+	)
 	t.Cleanup(server.Close)
 	h.url = server.URL
 	h.fetch = &http.Client{
@@ -135,7 +137,10 @@ func (h *docHost) put(path string, doc map[string]any) string {
 func (h *docHost) client(name string, redirects ...string) string {
 	h.t.Helper()
 	path := "/" + strings.ReplaceAll(strings.ToLower(name), " ", "-") + ".json"
-	return h.put(path, map[string]any{"client_name": name, "redirect_uris": redirects})
+	return h.put(path, map[string]any{
+		"client_name":   name,
+		"redirect_uris": redirects,
+	})
 }
 
 type site struct {
@@ -158,9 +163,11 @@ func newSite(t *testing.T) *site {
 
 	var s site
 	var mux http.Handler
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r)
-	}))
+	server := httptest.NewTLSServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mux.ServeHTTP(w, r)
+		}),
+	)
 	t.Cleanup(server.Close)
 	s.t = t
 	s.url = server.URL
@@ -289,7 +296,10 @@ var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
 func (s *site) askForOneTimePassword(next string) string {
 	s.t.Helper()
-	res := s.postForm("/login", url.Values{"email_address": {s.emailAddress}, "next": {next}})
+	res := s.postForm("/login", url.Values{
+		"email_address": {s.emailAddress},
+		"next":          {next},
+	})
 	page := body(s.t, res)
 	if res.StatusCode != http.StatusOK {
 		s.t.Fatalf("POST /login = %d %s", res.StatusCode, page)
@@ -305,7 +315,8 @@ func (s *site) signInBrowser() {
 	s.t.Helper()
 	request := s.askForOneTimePassword("/")
 	res := s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {request},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	page := body(s.t, res)
 	if res.StatusCode != http.StatusOK {
@@ -344,7 +355,10 @@ func (s *site) authorize(clientId, challenge string) string {
 	if m == nil {
 		s.t.Fatal("consent page has no request field")
 	}
-	res = s.postForm("/consent", url.Values{"request": {m[1]}, "action": {"approve"}})
+	res = s.postForm("/consent", url.Values{
+		"request": {m[1]},
+		"action":  {"approve"},
+	})
 	body(s.t, res)
 	if s.clientRedirect == nil {
 		s.t.Fatal("consent did not redirect back to the client")
@@ -378,7 +392,8 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 	http.Jar = nil
 	http.CheckRedirect = nil
 	http.Transport = bearer{accessToken, s.browser.Transport}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0.0.1"}, nil).
+	impl := &mcp.Implementation{Name: "test", Version: "v0.0.1"}
+	cs, err := mcp.NewClient(impl, nil).
 		Connect(context.Background(), &mcp.StreamableClientTransport{
 			Endpoint:             s.url + "/mcp",
 			HTTPClient:           &http,
@@ -408,7 +423,11 @@ func (s *site) accessTokenFor(user string) string {
 
 func (s *site) mcpStatus(accessToken string) int {
 	s.t.Helper()
-	req, err := http.NewRequest(http.MethodPost, s.url+"/mcp", strings.NewReader(`{}`))
+	req, err := http.NewRequest(
+		http.MethodPost,
+		s.url+"/mcp",
+		strings.NewReader(`{}`),
+	)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -465,7 +484,11 @@ func TestMCPNeedsAToken(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 
-	res, err := s.browser.Post(s.url+"/mcp", "application/json", strings.NewReader(`{}`))
+	res, err := s.browser.Post(
+		s.url+"/mcp",
+		"application/json",
+		strings.NewReader(`{}`),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,10 +506,13 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	access := s.signIn().accessToken
-	res, err := s.connectMCP(access).CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "topic_create",
-		Arguments: map[string]any{"content": "c"},
-	})
+	res, err := s.connectMCP(access).CallTool(
+		context.Background(),
+		&mcp.CallToolParams{
+			Name:      "topic_create",
+			Arguments: map[string]any{"content": "c"},
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +521,10 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 	}
 
 	other := s.connectMCP(s.accessTokenFor(uuid.NewString()))
-	res, err = other.CallTool(context.Background(), &mcp.CallToolParams{Name: "topic_list"})
+	res, err = other.CallTool(
+		context.Background(),
+		&mcp.CallToolParams{Name: "topic_list"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,8 +634,10 @@ func TestAWrongOneTimePasswordIsRejected(t *testing.T) {
 	s := newSite(t)
 	request := s.askForOneTimePassword("/")
 
+	wrong := differentPassword(s.mail.readOneTimePassword(s.emailAddress))
 	res := s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {differentPassword(s.mail.readOneTimePassword(s.emailAddress))},
+		"request":           {request},
+		"one_time_password": {wrong},
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("a wrong one-time password = %d, want 400", res.StatusCode)
@@ -617,7 +648,8 @@ func TestAWrongOneTimePasswordIsRejected(t *testing.T) {
 	}
 
 	body(t, s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {request},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	}))
 	if !s.hasSession() {
 		t.Error("one wrong guess killed the one-time password")
@@ -665,7 +697,10 @@ func TestAFailedSendStopsTheSignIn(t *testing.T) {
 	s := newSite(t)
 	s.mail.failEverySend(errors.New("SES is down"))
 
-	res := s.postForm("/login", url.Values{"email_address": {s.emailAddress}, "next": {"/"}})
+	res := s.postForm("/login", url.Values{
+		"email_address": {s.emailAddress},
+		"next":          {"/"},
+	})
 	page := body(t, res)
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("a failed send = %d, want 503", res.StatusCode)
@@ -691,7 +726,8 @@ func TestAnExpiredSignInIsRejected(t *testing.T) {
 		EmailAddress: s.emailAddress,
 	})
 	res := s.postForm("/login/verify", url.Values{
-		"request": {expired}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {expired},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("an expired sign in = %d, want 400", res.StatusCode)
@@ -719,7 +755,8 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	}
 
 	res := s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {request},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("an expired one-time password = %d, want 400", res.StatusCode)
@@ -744,7 +781,10 @@ func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 	}
 	s.browser.Jar = jar
 
-	res := s.postForm("/login/verify", url.Values{"request": {request}, "one_time_password": {password}})
+	res := s.postForm("/login/verify", url.Values{
+		"request":           {request},
+		"one_time_password": {password},
+	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("a sign in from another browser = %d, want 400", res.StatusCode)
 	}
@@ -769,13 +809,20 @@ func TestResendReplacesTheOneTimePassword(t *testing.T) {
 		t.Fatal("the resent one-time password matches the first one")
 	}
 
-	res := s.postForm("/login/verify", url.Values{"request": {stale}, "one_time_password": {first}})
+	res := s.postForm("/login/verify", url.Values{
+		"request":           {stale},
+		"one_time_password": {first},
+	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("the one-time password from before a resend = %d, want 400", res.StatusCode)
+		t.Errorf("the one-time password from before a resend = %d, want 400",
+			res.StatusCode)
 	}
 	body(t, res)
 
-	res = s.postForm("/login/verify", url.Values{"request": {fresh}, "one_time_password": {second}})
+	res = s.postForm("/login/verify", url.Values{
+		"request":           {fresh},
+		"one_time_password": {second},
+	})
 	body(t, res)
 	if !s.hasSession() {
 		t.Error("the resent one-time password did not sign the user in")
@@ -791,7 +838,8 @@ func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 
 	request := s.askForOneTimePassword(next)
 	page := body(t, s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {request},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	}))
 	if !strings.Contains(page, "Approve") {
 		t.Errorf("want the consent page after sign in, got %s", page)
@@ -804,7 +852,8 @@ func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	request := s.askForOneTimePassword("//evil.example/")
 
 	res := s.postForm("/login/verify", url.Values{
-		"request": {request}, "one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
+		"request":           {request},
+		"one_time_password": {s.mail.readOneTimePassword(s.emailAddress)},
 	})
 	body(t, res)
 	if got := res.Request.URL.Path; got != "/" {
@@ -817,10 +866,15 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	s := newSite(t)
 	for _, address := range []string{"", "   ", "nope", "a@b@c.example",
 		"Someone <someone@example.com>"} {
-		res := s.postForm("/login", url.Values{"email_address": {address}, "next": {"/"}})
+		res := s.postForm("/login", url.Values{
+			"email_address": {address},
+			"next":          {"/"},
+		})
 		page := body(t, res)
-		if res.StatusCode != http.StatusOK || !strings.Contains(page, `name="email_address"`) {
-			t.Errorf("%q = %d, want the email address form again", address, res.StatusCode)
+		hasForm := strings.Contains(page, `name="email_address"`)
+		if res.StatusCode != http.StatusOK || !hasForm {
+			t.Errorf("%q = %d, want the email address form again",
+				address, res.StatusCode)
 		}
 	}
 	if got := s.mail.countAddresses(); got != 0 {
@@ -830,7 +884,12 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
-	a := newAuthServer(&config{baseURL: "https://cram.example"}, nil, nil, newLogger(io.Discard))
+	a := newAuthServer(
+		&config{baseURL: "https://cram.example"},
+		nil,
+		nil,
+		newLogger(io.Discard),
+	)
 	other := a.sign(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})
 	if _, err := a.verifyToken(context.Background(), other, nil); err == nil {
@@ -845,9 +904,11 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	_, challenge := pkce()
 
 	res := s.get("/authorize?" + url.Values{
-		"response_type": {"code"}, "client_id": {clientId},
-		"redirect_uri":   {"http://evil.example/callback"},
-		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
+		"response_type":         {"code"},
+		"client_id":             {clientId},
+		"redirect_uri":          {"http://evil.example/callback"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
 	}.Encode())
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("unregistered redirect_uri = %d, want 400", res.StatusCode)
@@ -861,11 +922,14 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 		return http.ErrUseLastResponse
 	}
 	res = s.get("/authorize?" + url.Values{
-		"response_type": {"code"}, "client_id": {clientId}, "redirect_uri": {redirectURI},
+		"response_type": {"code"},
+		"client_id":     {clientId},
+		"redirect_uri":  {redirectURI},
 	}.Encode())
 	body(t, res)
-	if s.clientRedirect == nil || s.clientRedirect.Query().Get("error") != "invalid_request" {
-		t.Errorf("missing PKCE = %v, want an invalid_request redirect", s.clientRedirect)
+	back := s.clientRedirect
+	if back == nil || back.Query().Get("error") != "invalid_request" {
+		t.Errorf("missing PKCE = %v, want an invalid_request redirect", back)
 	}
 }
 
@@ -881,7 +945,8 @@ func TestConsentIsPerClient(t *testing.T) {
 	if s.clientRedirect != nil {
 		t.Fatal("a new client got a code without consent")
 	}
-	if !strings.Contains(page, "Another Client") || !strings.Contains(page, "Approve") {
+	named := strings.Contains(page, "Another Client")
+	if !named || !strings.Contains(page, "Approve") {
 		t.Errorf("want a consent page for the new client, got %s", page)
 	}
 }
@@ -905,7 +970,10 @@ func TestAnAuthorizationCodeIsSingleUse(t *testing.T) {
 	}
 	body(t, res)
 
-	res = s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	res = s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh},
+	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("refresh after a replayed code = %d, want 400", res.StatusCode)
 	}
@@ -937,7 +1005,10 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	s := newSite(t)
 	refresh := s.signIn().refreshToken
 
-	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	res := s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh},
+	})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("refresh = %d %s", res.StatusCode, body(t, res))
 	}
@@ -946,13 +1017,19 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 		t.Error("refresh token was not rotated")
 	}
 
-	res = s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	res = s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh},
+	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("reused refresh token = %d, want 400", res.StatusCode)
 	}
 	body(t, res)
 
-	res = s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {next}})
+	res = s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {next},
+	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("refresh token from a revoked family = %d, want 400", res.StatusCode)
 	}
@@ -1117,9 +1194,13 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 		Client: signedIn.clientId,
 		Return: redirectURI,
 	})
-	res := s.postForm("/consent", url.Values{"request": {forged}, "action": {"approve"}})
+	res := s.postForm("/consent", url.Values{
+		"request": {forged},
+		"action":  {"approve"},
+	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a consent form issued to another user = %d, want 400", res.StatusCode)
+		t.Errorf("a consent form issued to another user = %d, want 400",
+			res.StatusCode)
 	}
 	body(t, res)
 	if s.clientRedirect != nil {
@@ -1133,7 +1214,10 @@ func TestGrantsSurviveARestart(t *testing.T) {
 	signedIn := s.signIn()
 	s.start()
 
-	res := s.postForm("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {signedIn.refreshToken}})
+	res := s.postForm("/token", url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {signedIn.refreshToken},
+	})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("refresh after a restart = %d %s", res.StatusCode, body(t, res))
 	}
@@ -1169,11 +1253,17 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 	}{{
 		name: "a redirect URI on another host",
 		path: "/bad-host.json",
-		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"http://example.com/cb"}},
+		doc: map[string]any{
+			"client_name":   "Bad Client",
+			"redirect_uris": []string{"http://example.com/cb"},
+		},
 	}, {
 		name: "a redirect URI that is not a URI",
 		path: "/bad-uri.json",
-		doc:  map[string]any{"client_name": "Bad Client", "redirect_uris": []string{"not a uri"}},
+		doc: map[string]any{
+			"client_name":   "Bad Client",
+			"redirect_uris": []string{"not a uri"},
+		},
 	}, {
 		name: "a document naming someone else's client_id",
 		path: "/liar.json",
@@ -1248,7 +1338,8 @@ func TestMetadata(t *testing.T) {
 	if got["resource"] != s.url+"/mcp" {
 		t.Errorf("resource = %v", got["resource"])
 	}
-	if servers, _ := got["authorization_servers"].([]any); len(servers) != 1 || servers[0] != s.url {
+	servers, _ := got["authorization_servers"].([]any)
+	if len(servers) != 1 || servers[0] != s.url {
 		t.Errorf("authorization_servers = %v", got["authorization_servers"])
 	}
 
@@ -1271,7 +1362,10 @@ func TestMetadata(t *testing.T) {
 }
 
 func TestMatchRedirect(t *testing.T) {
-	registered := []string{"https://app.example/cb", "http://127.0.0.1:8080/callback"}
+	registered := []string{
+		"https://app.example/cb",
+		"http://127.0.0.1:8080/callback",
+	}
 	for _, tc := range []struct {
 		want string
 		ok   bool

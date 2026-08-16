@@ -33,8 +33,8 @@ zone_id=$(aws route53 list-hosted-zones-by-name --dns-name "$zone" \
 [ -n "$zone_id" ] || die "no hosted zone for $zone, see readme.md"
 
 echo "Building."
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bootstrap ./server ||
-  die "build failed"
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+  go build -trimpath -o bootstrap ./server || die "build failed"
 rm -f bootstrap.zip
 zip -qX bootstrap.zip bootstrap || die "zip failed"
 key=cram-$(shasum -a 256 bootstrap.zip | cut -c1-16).zip
@@ -45,9 +45,10 @@ if ! aws s3api head-bucket --bucket "$bucket" --region "$region" \
   aws s3api create-bucket --bucket "$bucket" --region "$region" \
     --create-bucket-configuration "LocationConstraint=$region" >/dev/null ||
     die "cannot create the deploy bucket"
+  block=BlockPublicAcls=true,IgnorePublicAcls=true
+  block=$block,BlockPublicPolicy=true,RestrictPublicBuckets=true
   aws s3api put-public-access-block --bucket "$bucket" \
-    --public-access-block-configuration \
-    "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true" ||
+    --public-access-block-configuration "$block" ||
     die "cannot lock down the deploy bucket"
 fi
 aws s3 cp bootstrap.zip "s3://$bucket/$key" >/dev/null || die "upload failed"

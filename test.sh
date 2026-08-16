@@ -30,6 +30,8 @@ go vet ./... || die "go vet failed"
 go test ./... || die "go test failed"
 node --test edge/ >/dev/null || die "the edge tests failed"
 
+cfn-lint template.yaml edge.yaml || die "cfn-lint failed"
+
 validate us-west-2 template.yaml
 validate us-east-1 edge.yaml
 

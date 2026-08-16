@@ -127,7 +127,10 @@ func newAuthServer(
 func (a *authServer) routes(mux *http.ServeMux) {
 	mux.Handle("/.well-known/oauth-protected-resource", a.resourceMetadata())
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", a.resourceMetadata())
-	mux.Handle("/.well-known/oauth-authorization-server", cors(http.HandlerFunc(a.serverMetadata)))
+	mux.Handle(
+		"/.well-known/oauth-authorization-server",
+		cors(http.HandlerFunc(a.serverMetadata)),
+	)
 	mux.Handle("/token", cors(http.HandlerFunc(a.token)))
 	mux.HandleFunc("GET /authorize", a.authorize)
 	mux.HandleFunc("POST /consent", a.consent)
@@ -215,9 +218,12 @@ func (a *authServer) verifyToken(
 }
 
 func (a *authServer) requireToken(next http.Handler) http.Handler {
-	verified := sdkauth.RequireBearerToken(a.verifyToken, &sdkauth.RequireBearerTokenOptions{
-		ResourceMetadataURL: a.url("/.well-known/oauth-protected-resource"),
-	})(next)
+	verified := sdkauth.RequireBearerToken(
+		a.verifyToken,
+		&sdkauth.RequireBearerTokenOptions{
+			ResourceMetadataURL: a.url("/.well-known/oauth-protected-resource"),
+		},
+	)(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := strings.Fields(r.Header.Get("Authorization"))
 		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
@@ -232,12 +238,14 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 }
 
 func (a *authServer) resourceMetadata() http.Handler {
-	return sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource:               a.resource(),
-		AuthorizationServers:   []string{a.cfg.baseURL},
-		BearerMethodsSupported: []string{"header"},
-		ResourceName:           "Cram MCP",
-	})
+	return sdkauth.ProtectedResourceMetadataHandler(
+		&oauthex.ProtectedResourceMetadata{
+			Resource:               a.resource(),
+			AuthorizationServers:   []string{a.cfg.baseURL},
+			BearerMethodsSupported: []string{"header"},
+			ResourceName:           "Cram MCP",
+		},
+	)
 }
 
 func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
@@ -246,11 +254,13 @@ func (a *authServer) serverMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                a.cfg.baseURL,
-		"authorization_endpoint":                a.url("/authorize"),
-		"token_endpoint":                        a.url("/token"),
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"issuer":                   a.cfg.baseURL,
+		"authorization_endpoint":   a.url("/authorize"),
+		"token_endpoint":           a.url("/token"),
+		"response_types_supported": []string{"code"},
+		"grant_types_supported": []string{
+			"authorization_code", "refresh_token",
+		},
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"client_id_metadata_document_supported": true,
@@ -336,7 +346,11 @@ func (a *authServer) client(
 }
 
 func safeClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second, Control: blockPrivate}
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   blockPrivate,
+	}
 	return &http.Client{
 		Transport: &http.Transport{DialContext: dialer.DialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -434,7 +448,8 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if res := q.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != a.resource() {
+	res := q.Get("resource")
+	if res != "" && strings.TrimSuffix(res, "/") != a.resource() {
 		a.failRedirect(w, r, failRedirectOptions{
 			redirect:  redirect,
 			state:     state,
@@ -467,12 +482,15 @@ func (a *authServer) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	code, err := a.issueAuthorizationCode(r.Context(), issueAuthorizationCodeOptions{
-		user:      user,
-		client:    clientId,
-		redirect:  redirect,
-		challenge: q.Get("code_challenge"),
-	})
+	code, err := a.issueAuthorizationCode(
+		r.Context(),
+		issueAuthorizationCodeOptions{
+			user:      user,
+			client:    clientId,
+			redirect:  redirect,
+			challenge: q.Get("code_challenge"),
+		},
+	)
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
@@ -560,7 +578,8 @@ func (a *authServer) sendOneTimePassword(
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
-	if err := a.mailOneTimePassword(r.Context(), emailAddress, password); err != nil {
+	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
+	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
@@ -579,7 +598,8 @@ func (a *authServer) verifyOneTimePassword(
 		return
 	}
 	if !sameNonce(r, req.Nonce) {
-		a.failPage(w, r, http.StatusBadRequest, "Sign in did not start in this browser. Start again.", nil)
+		a.failPage(w, r, http.StatusBadRequest,
+			"Sign in did not start in this browser. Start again.", nil)
 		return
 	}
 
@@ -711,14 +731,36 @@ func (a *authServer) session(r *http.Request) (uuid.UUID, bool) {
 }
 
 const pageStyle = `
-body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 32rem; padding: 3rem 1rem; }
-dt { font-weight: 600; margin-top: 1rem; }
-dd { margin: 0; overflow-wrap: anywhere; }
-button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
-input { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; margin-bottom: 1rem; }
+body {
+  font: 16px/1.5 system-ui, sans-serif;
+  margin: 0 auto;
+  max-width: 32rem;
+  padding: 3rem 1rem;
+}
+dt {
+  font-weight: 600;
+  margin-top: 1rem;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+button {
+  font: inherit;
+  padding: .5rem 1.25rem;
+  margin-right: .5rem;
+}
+input {
+  font: inherit;
+  padding: .5rem;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 1rem;
+}
 `
 
-var emailAddressTmpl = template.Must(template.New("address").Parse(`<!doctype html>
+var emailAddressTmpl = template.Must(
+	template.New("address").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -732,13 +774,21 @@ var emailAddressTmpl = template.Must(template.New("address").Parse(`<!doctype ht
 <form method="post" action="/login">
 <input type="hidden" name="next" value="{{.Next}}">
 <label for="email_address">Email address</label>
-<input id="email_address" type="email" name="email_address" autocomplete="email" autofocus required>
+<input
+  id="email_address"
+  type="email"
+  name="email_address"
+  autocomplete="email"
+  autofocus
+  required>
 <button>Send the one-time password</button>
 </form>
 </body>
-</html>`))
+</html>`),
+)
 
-var oneTimePasswordTmpl = template.Must(template.New("password").Parse(`<!doctype html>
+var oneTimePasswordTmpl = template.Must(
+	template.New("password").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -748,11 +798,19 @@ var oneTimePasswordTmpl = template.Must(template.New("password").Parse(`<!doctyp
 </head>
 <body>
 <h1>Enter your one-time password</h1>
-<p>Cram emailed a six digit one-time password to <strong>{{.EmailAddress}}</strong>.</p>
+<p>Cram emailed a six digit one-time password to
+<strong>{{.EmailAddress}}</strong>.</p>
 <form method="post" action="/login/verify">
 <input type="hidden" name="request" value="{{.Request}}">
 <label for="one_time_password">One-time password</label>
-<input id="one_time_password" type="text" name="one_time_password" inputmode="numeric" autocomplete="one-time-code" autofocus required>
+<input
+  id="one_time_password"
+  type="text"
+  name="one_time_password"
+  inputmode="numeric"
+  autocomplete="one-time-code"
+  autofocus
+  required>
 <button>Sign in</button>
 </form>
 <form method="post" action="/login">
@@ -761,7 +819,8 @@ var oneTimePasswordTmpl = template.Must(template.New("password").Parse(`<!doctyp
 <button>Send another one-time password</button>
 </form>
 </body>
-</html>`))
+</html>`),
+)
 
 func (a *authServer) emailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
@@ -819,7 +878,8 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
 <dl>
 <dt>It will be able to</dt>
-<dd>Read, add, change, and delete your topics, and record your quiz attempts.</dd>
+<dd>Read, add, change, and delete your topics, and record your quiz
+attempts.</dd>
 <dt>It will not be able to</dt>
 <dd>See your email address, or reach anything else in your account.</dd>
 <dt>It identifies itself as</dt>
@@ -867,7 +927,8 @@ func (a *authServer) consentPage(
 func (a *authServer) consent(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.session(r)
 	if !ok {
-		a.failPage(w, r, http.StatusUnauthorized, "You are signed out. Start again.", nil)
+		a.failPage(w, r, http.StatusUnauthorized,
+			"You are signed out. Start again.", nil)
 		return
 	}
 	req, err := a.unsign(r.FormValue("request"), "consent")
@@ -906,7 +967,9 @@ func (a *authServer) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *authServer) exchangeAuthorizationCode(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) exchangeAuthorizationCode(
+	w http.ResponseWriter, r *http.Request,
+) {
 	hash := hashAuthorizationCode(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 	grant, err := dsql.RedeemAuthorizationCode(r.Context(), a.pool,
@@ -1032,10 +1095,17 @@ func page(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8">`+
-		`<meta name="viewport" content="width=device-width, initial-scale=1"><title>Cram MCP</title></head>`+
-		`<body style="font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 32rem; padding: 3rem 1rem">`+
-		`<p>%s</p></body></html>`, template.HTMLEscapeString(msg))
+	fmt.Fprintf(
+		w,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8">`+
+			`<meta name="viewport" `+
+			`content="width=device-width, initial-scale=1">`+
+			`<title>Cram MCP</title></head>`+
+			`<body style="font: 16px/1.5 system-ui, sans-serif; `+
+			`margin: 0 auto; max-width: 32rem; padding: 3rem 1rem">`+
+			`<p>%s</p></body></html>`,
+		template.HTMLEscapeString(msg),
+	)
 }
 
 func (a *authServer) failPage(
