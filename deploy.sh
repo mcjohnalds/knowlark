@@ -75,39 +75,14 @@ cert=$(output us-east-1 "$stack-edge" CertificateArn)
 edge=$(output us-east-1 "$stack-edge" EdgeFunctionArn)
 [ -n "$cert" ] && [ -n "$edge" ] || die "the edge stack is missing an output"
 
-parameter() {
-  aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
-    --query "Stacks[0].Parameters[?ParameterKey=='$3'].ParameterValue" \
-    --output text 2>/dev/null
-}
-
-generate_signing_key() {
-  kms=$(output "$region" "$stack" SigningKmsKeyArn)
-  [ -n "$kms" ] || return 1
-  aws kms generate-data-key --region "$region" --key-id "$kms" \
-    --key-spec AES_256 --query CiphertextBlob --output text
-}
-
-deploy_stack() {
-  aws cloudformation deploy --region "$region" --stack-name "$stack" \
-    --template-file template.yaml --capabilities CAPABILITY_IAM \
-    --no-fail-on-empty-changeset --parameter-overrides \
-    "CodeBucket=$bucket" "CodeKey=$key" \
-    "TestRunnerCodeKey=$test_runner_key" "DomainName=$domain" \
-    "HostedZoneId=$zone_id" "CertificateArn=$cert" "EdgeFunctionArn=$edge" \
-    "SigningKeyCiphertext=$1"
-}
-
 echo "Deploying."
-cipher=$(parameter "$region" "$stack" SigningKeyCiphertext)
-[ "$cipher" = "None" ] && cipher=
-deploy_stack "$cipher" || die "cloudformation deploy failed"
-
-if [ -z "$cipher" ]; then
-  echo "Generating the signing key."
-  cipher=$(generate_signing_key) || die "cannot generate the signing key"
-  deploy_stack "$cipher" || die "cloudformation deploy failed"
-fi
+aws cloudformation deploy --region "$region" --stack-name "$stack" \
+  --template-file template.yaml --capabilities CAPABILITY_IAM \
+  --no-fail-on-empty-changeset --parameter-overrides \
+  "CodeBucket=$bucket" "CodeKey=$key" \
+  "TestRunnerCodeKey=$test_runner_key" "DomainName=$domain" \
+  "HostedZoneId=$zone_id" "CertificateArn=$cert" "EdgeFunctionArn=$edge" ||
+  die "cloudformation deploy failed"
 
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "migrate failed"

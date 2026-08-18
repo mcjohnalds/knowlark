@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	sestypes "github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/google/uuid"
@@ -1169,12 +1169,12 @@ func loadServerConfig(
 		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
 		fetch:       newSafeHTTPClient(),
 	}
-	blob := os.Getenv("SIGNING_KEY_CIPHERTEXT")
-	if cfg.baseURL == "" || cfg.fromAddress == "" || blob == "" {
+	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
+	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {
 		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
-			"SIGNING_KEY_CIPHERTEXT must be set")
+			"SIGNING_KEY_SECRET_ID must be set")
 	}
-	key, err := fetchSigningKey(ctx, awsCfg, blob)
+	key, err := fetchSigningKey(ctx, awsCfg, secretId)
 	if err != nil {
 		return nil, err
 	}
@@ -1183,24 +1183,20 @@ func loadServerConfig(
 }
 
 func fetchSigningKey(
-	ctx context.Context, awsCfg aws.Config, blob string,
+	ctx context.Context, awsCfg aws.Config, secretId string,
 ) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
 	defer cancel()
 
-	ciphertext, err := base64.StdEncoding.DecodeString(blob)
+	out, err := secretsmanager.NewFromConfig(awsCfg).GetSecretValue(ctx,
+		&secretsmanager.GetSecretValueInput{SecretId: aws.String(secretId)})
 	if err != nil {
-		return nil, fmt.Errorf("decode SIGNING_KEY_CIPHERTEXT: %w", err)
+		return nil, fmt.Errorf("get signing key: %w", err)
 	}
-	out, err := kms.NewFromConfig(awsCfg).Decrypt(ctx,
-		&kms.DecryptInput{CiphertextBlob: ciphertext})
-	if err != nil {
-		return nil, fmt.Errorf("decrypt signing key: %w", err)
-	}
-	if len(out.Plaintext) == 0 {
+	if out.SecretString == nil || *out.SecretString == "" {
 		return nil, errors.New("signing key is empty")
 	}
-	return out.Plaintext, nil
+	return []byte(*out.SecretString), nil
 }
 
 func ensureUser(

@@ -16,9 +16,6 @@ Parameters:
     Type: String
   EdgeFunctionArn:
     Type: String
-  SigningKeyCiphertext:
-    Type: String
-    Default: ""
 
 Resources:
   MainCluster:
@@ -49,17 +46,13 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-test-runner
       RetentionInDays: 90
 
-  SigningKmsKey:
-    Type: AWS::KMS::Key
+  SigningKeySecret:
+    Type: AWS::SecretsManager::Secret
     Properties:
-      KeyPolicy:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
-            Action: kms:*
-            Resource: "*"
+      Description: The HMAC key for tokens and sessions.
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
 
   TestBucket:
     Type: AWS::S3::Bucket
@@ -103,8 +96,8 @@ Resources:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
-                Action: kms:Decrypt
-                Resource: !GetAtt SigningKmsKey.Arn
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SigningKeySecret
         - PolicyName: connect-to-the-database
           PolicyDocument:
             Version: "2012-10-17"
@@ -169,7 +162,7 @@ Resources:
         Variables:
           BASE_URL: !Sub https://${DomainName}
           EMAIL_FROM_ADDRESS: !Sub Cram MCP <no-reply@${DomainName}>
-          SIGNING_KEY_CIPHERTEXT: !Ref SigningKeyCiphertext
+          SIGNING_KEY_SECRET_ID: !Ref SigningKeySecret
           DSQL_HOST: !GetAtt MainCluster.Endpoint
 
   OpsFunction:
@@ -414,8 +407,6 @@ Outputs:
     Value: !GetAtt MainCluster.Endpoint
   TestClusterEndpoint:
     Value: !GetAtt TestCluster.Endpoint
-  SigningKmsKeyArn:
-    Value: !GetAtt SigningKmsKey.Arn
   TestBucket:
     Value: !Ref TestBucket
   InspectorClientId:
