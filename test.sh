@@ -32,14 +32,15 @@ prettier --check $(git ls-files '*.js' '*.json') >/dev/null ||
 go vet ./... || die "go vet failed"
 node --test edge/ >/dev/null || die "the edge tests failed"
 
-cfn-lint template.yaml edge.yaml || die "cfn-lint failed"
+cfn-lint template.yaml edge.yaml bootstrap.yml || die "cfn-lint failed"
 
 validate us-west-2 template.yaml
 validate us-east-1 edge.yaml
+validate us-west-2 bootstrap.yml
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
-bucket=cram-deploy-$account-$region
+bucket=cram-bootstrap-$account-$region
 
 # We run `go test` in AWS because it massively speeds up the tests.
 mkdir -p build || die "cannot create the build directory"

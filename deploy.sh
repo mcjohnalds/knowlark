@@ -23,10 +23,6 @@ output() {
 
 cd "$(dirname "$0")" || die "cannot find the repo"
 
-account=$(aws sts get-caller-identity --query Account --output text) ||
-  die "no AWS credentials"
-bucket=cram-deploy-$account-$region
-
 zone_id=$(aws route53 list-hosted-zones-by-name --dns-name "$zone" \
   --max-items 1 --query "HostedZones[?Name=='$zone.'].Id" --output text |
   sed 's|.*/||')
@@ -46,18 +42,15 @@ zip -qX test-runner.zip bootstrap || die "zip failed"
 test_runner_key=cram-test-runner-$(shasum -a 256 test-runner.zip |
   cut -c1-16).zip
 
+echo "Deploying the bootstrap stack."
+aws cloudformation deploy --region "$region" --stack-name "$stack-bootstrap" \
+  --template-file bootstrap.yml --no-fail-on-empty-changeset ||
+  die "cannot deploy the bootstrap stack"
+
+bucket=$(output "$region" "$stack-bootstrap" Bucket)
+[ -n "$bucket" ] || die "the bootstrap stack is missing an output"
+
 echo "Uploading to s3://$bucket/$key."
-if ! aws s3api head-bucket --bucket "$bucket" --region "$region" \
-  >/dev/null 2>&1; then
-  aws s3api create-bucket --bucket "$bucket" --region "$region" \
-    --create-bucket-configuration "LocationConstraint=$region" >/dev/null ||
-    die "cannot create the deploy bucket"
-  block=BlockPublicAcls=true,IgnorePublicAcls=true
-  block=$block,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  aws s3api put-public-access-block --bucket "$bucket" \
-    --public-access-block-configuration "$block" ||
-    die "cannot lock down the deploy bucket"
-fi
 aws s3 cp server.zip "s3://$bucket/$key" >/dev/null || die "upload failed"
 aws s3 cp test-runner.zip "s3://$bucket/$test_runner_key" >/dev/null ||
   die "upload failed"
