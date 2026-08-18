@@ -6,6 +6,10 @@ MCP.
 You talk to your agent to add study material to a knowledge base, and the agent
 quizzes you on it using mastery learning and spaced repetition.
 
+## Design
+
+See `./design.md` for high-level explanation of tools and workflows.
+
 ## Bootstrap
 
 Create zone:
