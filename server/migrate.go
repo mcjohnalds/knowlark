@@ -14,8 +14,13 @@ import (
 
 const dsqlMigrateTimeout = 5 * time.Minute
 
+type migrateDsqlOptions struct {
+	SkipIndexes bool
+}
+
 func migrateDsql(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts migrateDsqlOptions,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, dsqlMigrateTimeout)
 	defer cancel()
@@ -44,7 +49,7 @@ func migrateDsql(
 		if m.version <= current {
 			continue
 		}
-		if err := m.run(ctx, pool, log); err != nil {
+		if err := m.run(ctx, pool, log, opts); err != nil {
 			return fmt.Errorf("dsqlMigration %d: %w", m.version, err)
 		}
 		if err := writeDsqlVersion(ctx, pool, log, m.version); err != nil {
@@ -56,11 +61,14 @@ func migrateDsql(
 
 type dsqlMigration struct {
 	version int
-	run     func(context.Context, *pgxpool.Pool, *slog.Logger) error
+	run     func(
+		context.Context, *pgxpool.Pool, *slog.Logger, migrateDsqlOptions,
+	) error
 }
 
 func runDsqlMigration8(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts migrateDsqlOptions,
 ) error {
 	err := executeDSQLDDLWithRetry(ctx, pool, []string{
 		"DROP TABLE IF EXISTS users",
@@ -151,6 +159,9 @@ func runDsqlMigration8(
 	if err != nil {
 		return fmt.Errorf("create tables: %w", err)
 	}
+	if opts.SkipIndexes {
+		return nil
+	}
 	err = createDsqlIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
@@ -167,6 +178,7 @@ func runDsqlMigration8(
 
 func runDsqlMigration9(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts migrateDsqlOptions,
 ) error {
 	err := executeDSQLDDLWithRetry(ctx, pool, []string{
 		"DROP TABLE IF EXISTS attempts",
@@ -204,6 +216,9 @@ func runDsqlMigration9(
 	`})
 	if err != nil {
 		return fmt.Errorf("create quiz tables: %w", err)
+	}
+	if opts.SkipIndexes {
+		return nil
 	}
 	err = createDsqlIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")

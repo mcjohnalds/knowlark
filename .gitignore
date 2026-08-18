@@ -1,5 +1,7 @@
 /cram-mcp
 /bootstrap
-/bootstrap.zip
+/server.zip
+/test-runner.zip
+/build
 /edge-params.json
 /client-doc.json

@@ -27,15 +27,6 @@ Add name servers to `adowen.com` DNS.
 AWS_PROFILE=sandbox ./deploy.sh
 ```
 
-## Fast Lambda Deploy
-
-If you only changed the Go code, run this instead. It updates the Lambdas
-quickly.
-
-```
-AWS_PROFILE=sandbox ./deploy-lambda.sh
-```
-
 ## Ops
 
 The ops Lambda runs admin commands:

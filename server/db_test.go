@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	connector "github.com/awslabs/aurora-dsql-connectors/go/pgx/dsql"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,8 +17,6 @@ import (
 )
 
 const (
-	testRegion  = "us-west-2"
-	testStack   = "cram"
 	testTimeout = 10 * time.Second
 	testSetup   = 5 * time.Minute
 	testConns   = 16
@@ -45,9 +41,9 @@ func testDB(t *testing.T) *pgxpool.Pool {
 }
 
 func openTestDB() (*pgxpool.Pool, error) {
-	endpoint, err := testEndpoint()
-	if err != nil {
-		return nil, fmt.Errorf("resolve endpoint: %w", err)
+	endpoint := os.Getenv("TEST_CLUSTER_ENDPOINT")
+	if endpoint == "" {
+		return nil, errors.New("TEST_CLUSTER_ENDPOINT is not set")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
@@ -66,7 +62,8 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
-	if err := migrateDsql(ctx, pool, newLogger(io.Discard)); err != nil {
+	opts := migrateDsqlOptions{SkipIndexes: true}
+	if err := migrateDsql(ctx, pool, newLogger(io.Discard), opts); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
@@ -118,36 +115,12 @@ func warmDB(ctx context.Context, pool *pgxpool.Pool) error {
 	return errors.Join(errs...)
 }
 
-func testEndpoint() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-
-	cfg, err := awsconfig.LoadDefaultConfig(ctx,
-		awsconfig.WithRegion(testRegion), awsconfig.WithRetryMaxAttempts(1))
-	if err != nil {
-		return "", fmt.Errorf("load aws config: %w", err)
-	}
-	out, err := cloudformation.NewFromConfig(cfg).DescribeStacks(ctx,
-		&cloudformation.DescribeStacksInput{StackName: aws.String(testStack)})
-	if err != nil {
-		return "", fmt.Errorf("describe stack %s: %w", testStack, err)
-	}
-	for _, s := range out.Stacks {
-		for _, o := range s.Outputs {
-			if aws.ToString(o.OutputKey) == "TestClusterEndpoint" {
-				return aws.ToString(o.OutputValue), nil
-			}
-		}
-	}
-	return "", fmt.Errorf(
-		"stack %s has no TestClusterEndpoint output", testStack)
-}
-
 func TestMigrateRunsTwice(t *testing.T) {
 	pool := testDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
-	if err := migrateDsql(ctx, pool, newLogger(io.Discard)); err != nil {
+	opts := migrateDsqlOptions{SkipIndexes: true}
+	if err := migrateDsql(ctx, pool, newLogger(io.Discard), opts); err != nil {
 		t.Fatal(err)
 	}
 }

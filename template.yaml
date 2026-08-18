@@ -6,6 +6,8 @@ Parameters:
     Type: String
   CodeKey:
     Type: String
+  TestRunnerCodeKey:
+    Type: String
   DomainName:
     Type: String
   HostedZoneId:
@@ -39,6 +41,12 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-ops
+      RetentionInDays: 90
+
+  TestRunnerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-test-runner
       RetentionInDays: 90
 
   SigningKmsKey:
@@ -116,6 +124,33 @@ Resources:
                   StringEquals:
                     ses:FromAddress: !Sub no-reply@${DomainName}
 
+  TestRunnerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: connect-to-the-test-database
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dsql:DbConnectAdmin
+                Resource: !GetAtt TestCluster.ResourceArn
+        - PolicyName: read-the-test-binary
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${CodeBucket}/*
+
   MainFunction:
     Type: AWS::Lambda::Function
     DependsOn: MainFunctionLogGroup
@@ -155,6 +190,24 @@ Resources:
         Variables:
           HANDLER: ops
           DSQL_HOST: !GetAtt MainCluster.Endpoint
+
+  TestRunnerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: TestRunnerFunctionLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-test-runner
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Architectures: [arm64]
+      MemorySize: 1024
+      Timeout: 60
+      Role: !GetAtt TestRunnerRole.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref TestRunnerCodeKey
+      Environment:
+        Variables:
+          TEST_CLUSTER_ENDPOINT: !GetAtt TestCluster.Endpoint
 
   Url:
     Type: AWS::Lambda::Url

@@ -35,9 +35,16 @@ zone_id=$(aws route53 list-hosted-zones-by-name --dns-name "$zone" \
 echo "Building."
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
   go build -trimpath -o bootstrap ./server || die "build failed"
-rm -f bootstrap.zip
-zip -qX bootstrap.zip bootstrap || die "zip failed"
-key=cram-$(shasum -a 256 bootstrap.zip | cut -c1-16).zip
+rm -f server.zip
+zip -qX server.zip bootstrap || die "zip failed"
+key=cram-server-$(shasum -a 256 server.zip | cut -c1-16).zip
+
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+  go build -trimpath -o bootstrap ./test-runner || die "build failed"
+rm -f test-runner.zip
+zip -qX test-runner.zip bootstrap || die "zip failed"
+test_runner_key=cram-test-runner-$(shasum -a 256 test-runner.zip |
+  cut -c1-16).zip
 
 echo "Uploading to s3://$bucket/$key."
 if ! aws s3api head-bucket --bucket "$bucket" --region "$region" \
@@ -51,7 +58,9 @@ if ! aws s3api head-bucket --bucket "$bucket" --region "$region" \
     --public-access-block-configuration "$block" ||
     die "cannot lock down the deploy bucket"
 fi
-aws s3 cp bootstrap.zip "s3://$bucket/$key" >/dev/null || die "upload failed"
+aws s3 cp server.zip "s3://$bucket/$key" >/dev/null || die "upload failed"
+aws s3 cp test-runner.zip "s3://$bucket/$test_runner_key" >/dev/null ||
+  die "upload failed"
 
 jq -n --rawfile code edge/index.js --arg domain "$domain" \
   --arg zone "$zone_id" --arg hash "$(shasum -a 256 edge/index.js |
@@ -90,7 +99,8 @@ deploy_stack() {
   aws cloudformation deploy --region "$region" --stack-name "$stack" \
     --template-file template.yaml --capabilities CAPABILITY_IAM \
     --no-fail-on-empty-changeset --parameter-overrides \
-    "CodeBucket=$bucket" "CodeKey=$key" "DomainName=$domain" \
+    "CodeBucket=$bucket" "CodeKey=$key" \
+    "TestRunnerCodeKey=$test_runner_key" "DomainName=$domain" \
     "HostedZoneId=$zone_id" "CertificateArn=$cert" "EdgeFunctionArn=$edge" \
     "SigningKeyCiphertext=$1"
 }
