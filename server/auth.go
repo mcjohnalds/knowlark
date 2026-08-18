@@ -382,7 +382,7 @@ func (a *authServer) exchangeAuthorizationCode(
 		})
 		return
 	}
-	a.issueTokens(w, grant.UserId, grant.Id, 0)
+	a.issueTokens(w, grant.UserId, grant.GrantId, 0)
 }
 
 func (a *authServer) exchangeRefreshToken(
@@ -1210,9 +1210,10 @@ func ensureUser(
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		err := tx.QueryRow(ctx,
+		var err error
+		userId, err = queryExactlyOneRow[uuid.UUID](ctx, tx,
 			"SELECT id FROM users WHERE email_address = @email_address",
-			pgx.NamedArgs{"email_address": emailAddress}).Scan(&userId)
+			pgx.NamedArgs{"email_address": emailAddress})
 		if err == nil {
 			return nil
 		}
@@ -1274,21 +1275,23 @@ type redeemOneTimePasswordOptions struct {
 func redeemOneTimePassword(
 	ctx context.Context, pool *pgxpool.Pool, in redeemOneTimePasswordOptions,
 ) error {
+	type oneTimePasswordRow struct {
+		Hash      string
+		Attempts  int
+		ExpiresAt time.Time
+	}
+
 	var accepted bool
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		accepted = false
-		var hash string
-		var attempts int
-		var expiresAt time.Time
-		err := tx.QueryRow(ctx, `
+		otp, err := queryExactlyOneStruct[oneTimePasswordRow](ctx, tx, `
 			UPDATE one_time_passwords
 			SET attempts = attempts + 1
 			WHERE email_address = @email_address
 			RETURNING hash, attempts, expires_at
-		`, pgx.NamedArgs{"email_address": in.EmailAddress}).
-			Scan(&hash, &attempts, &expiresAt)
+		`, pgx.NamedArgs{"email_address": in.EmailAddress})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -1296,10 +1299,11 @@ func redeemOneTimePassword(
 			return fmt.Errorf("count the one-time password attempt: %w", err)
 		}
 
-		live := in.Now.Before(expiresAt) && attempts <= in.MaxAttempts
+		live := in.Now.Before(otp.ExpiresAt) &&
+			otp.Attempts <= in.MaxAttempts
 		accepted = live && subtle.ConstantTimeCompare(
-			[]byte(hash), []byte(in.Hash)) == 1
-		if !live || accepted || attempts >= in.MaxAttempts {
+			[]byte(otp.Hash), []byte(in.Hash)) == 1
+		if !live || accepted || otp.Attempts >= in.MaxAttempts {
 			_, err = tx.Exec(ctx, `
 				DELETE FROM one_time_passwords
 				WHERE email_address = @email_address
@@ -1366,7 +1370,7 @@ type redeemAuthorizationCodeOptions struct {
 }
 
 type redeemAuthorizationCodeResult struct {
-	Id       uuid.UUID
+	GrantId  uuid.UUID
 	UserId   uuid.UUID
 	ClientId string
 }
@@ -1379,8 +1383,8 @@ func redeemAuthorizationCode(
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		grant = redeemAuthorizationCodeResult{}
-		err := tx.QueryRow(ctx, `
+		var err error
+		grant, err = queryExactlyOneStruct[redeemAuthorizationCodeResult](ctx, tx, `
 			UPDATE authorization_codes
 			SET used = true
 			WHERE code_hash = @code_hash
@@ -1395,7 +1399,7 @@ func redeemAuthorizationCode(
 			"client_id":      in.ClientId,
 			"redirect_uri":   in.Redirect,
 			"code_challenge": in.Verifier,
-		}).Scan(&grant.Id, &grant.UserId, &grant.ClientId)
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errInvalidGrant
 		}
@@ -1406,7 +1410,7 @@ func redeemAuthorizationCode(
 			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
 			VALUES (@id, @user_id, @client_id, 0)
 		`, pgx.NamedArgs{
-			"id":        grant.Id,
+			"id":        grant.GrantId,
 			"user_id":   grant.UserId,
 			"client_id": grant.ClientId,
 		})
@@ -1450,12 +1454,17 @@ func rotateRefreshGrant(
 	ctx context.Context, pool *pgxpool.Pool,
 	grantId uuid.UUID, clientId string, rotation int,
 ) (rotateRefreshGrantResult, error) {
+	type rotateRefreshGrantRow struct {
+		UserId   uuid.UUID
+		ClientId string
+		Rotation int
+	}
+
 	var grant rotateRefreshGrantResult
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		grant = rotateRefreshGrantResult{Id: grantId}
-		err := tx.QueryRow(ctx, `
+		row, err := queryExactlyOneStruct[rotateRefreshGrantRow](ctx, tx, `
 			UPDATE refresh_grants
 			SET rotation = rotation + 1
 			WHERE id = @id AND rotation = @rotation
@@ -1463,15 +1472,21 @@ func rotateRefreshGrant(
 		`, pgx.NamedArgs{
 			"id":       grantId,
 			"rotation": rotation,
-		}).Scan(&grant.UserId, &grant.ClientId, &grant.Rotation)
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errInvalidGrant
 		}
 		if err != nil {
 			return err
 		}
-		if clientId != "" && clientId != grant.ClientId {
+		if clientId != "" && clientId != row.ClientId {
 			return errInvalidGrant
+		}
+		grant = rotateRefreshGrantResult{
+			Id:       grantId,
+			UserId:   row.UserId,
+			ClientId: row.ClientId,
+			Rotation: row.Rotation,
 		}
 		return nil
 	})
@@ -1520,15 +1535,14 @@ func isClientAuthorized(
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		var one int
-		err := tx.QueryRow(ctx, `
+		_, err := queryExactlyOneRow[int](ctx, tx, `
 			SELECT 1
 			FROM authorized_clients
 			WHERE user_id = @user_id AND client_id = @client_id
 		`, pgx.NamedArgs{
 			"user_id":   userId,
 			"client_id": clientId,
-		}).Scan(&one)
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

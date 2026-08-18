@@ -46,6 +46,52 @@ func withDSQLTransaction(
 		})
 }
 
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func queryStructs[T any](
+	ctx context.Context, db querier, sql string, args pgx.NamedArgs,
+) ([]T, error) {
+	rows, err := db.Query(ctx, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[T])
+}
+
+func queryExactlyOneStruct[T any](
+	ctx context.Context, db querier, sql string, args pgx.NamedArgs,
+) (T, error) {
+	rows, err := db.Query(ctx, sql, args)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[T])
+}
+
+func queryRows[T any](
+	ctx context.Context, db querier, sql string, args pgx.NamedArgs,
+) ([]T, error) {
+	rows, err := db.Query(ctx, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[T])
+}
+
+func queryExactlyOneRow[T any](
+	ctx context.Context, db querier, sql string, args pgx.NamedArgs,
+) (T, error) {
+	rows, err := db.Query(ctx, sql, args)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return pgx.CollectExactlyOneRow(rows, pgx.RowTo[T])
+}
+
 func executeDSQLWithRetry(
 	ctx context.Context, pool *pgxpool.Pool, sql string, args ...any,
 ) error {
@@ -124,10 +170,9 @@ func deleteUser(
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		var one int
-		err := tx.QueryRow(ctx,
+		_, err := queryExactlyOneRow[int](ctx, tx,
 			"SELECT 1 FROM users WHERE id = @user_id",
-			pgx.NamedArgs{"user_id": userId}).Scan(&one)
+			pgx.NamedArgs{"user_id": userId})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}

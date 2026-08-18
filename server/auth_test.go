@@ -214,10 +214,9 @@ func (s *site) userId() string {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	var userId string
-	err := s.pool.QueryRow(ctx,
+	userId, err := queryExactlyOneRow[string](ctx, s.pool,
 		"SELECT id FROM users WHERE email_address = @email_address",
-		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&userId)
+		pgx.NamedArgs{"email_address": s.emailAddress})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		s.t.Errorf("cannot read the user: %v", err)
 	}
@@ -554,10 +553,9 @@ func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	s.signInBrowser()
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	var users int
-	err = s.pool.QueryRow(ctx,
+	users, err := queryExactlyOneRow[int](ctx, s.pool,
 		"SELECT count(*) FROM users WHERE email_address = @email_address",
-		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&users)
+		pgx.NamedArgs{"email_address": s.emailAddress})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,10 +588,9 @@ func TestANewUserSignsIn(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	var users int
-	err := s.pool.QueryRow(ctx,
+	users, err := queryExactlyOneRow[int](ctx, s.pool,
 		"SELECT count(*) FROM users WHERE email_address = @email_address",
-		pgx.NamedArgs{"email_address": s.emailAddress}).Scan(&users)
+		pgx.NamedArgs{"email_address": s.emailAddress})
 	if err != nil {
 		t.Fatal(err)
 	}

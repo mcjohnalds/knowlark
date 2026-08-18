@@ -78,23 +78,10 @@ func openTestDB() (*pgxpool.Pool, error) {
 }
 
 func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
-	rows, err := pool.Query(ctx,
-		"SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+	names, err := queryRows[string](ctx, pool,
+		"SELECT tablename FROM pg_tables WHERE schemaname = 'public'", nil)
 	if err != nil {
 		return fmt.Errorf("list test tables: %w", err)
-	}
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan test table name: %w", err)
-		}
-		names = append(names, name)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read test table rows: %w", err)
 	}
 
 	var drops []string
@@ -239,9 +226,9 @@ func TestDeleteUser(t *testing.T) {
 	for _, c := range counts {
 		sql := fmt.Sprintf(
 			"SELECT count(*) FROM %s WHERE %s = @arg", c.table, c.column)
-		var n int
 		args := pgx.NamedArgs{"arg": c.arg}
-		if err := pool.QueryRow(ctx, sql, args).Scan(&n); err != nil {
+		n, err := queryExactlyOneRow[int](ctx, pool, sql, args)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if n != 0 {
