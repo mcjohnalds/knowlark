@@ -873,12 +873,12 @@ func (a *authServer) fetchClientDoc(
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("build client_id document request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := a.cfg.fetch.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("fetch client_id document: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -886,7 +886,7 @@ func (a *authServer) fetchClientDoc(
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, clientDocMaxBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read client_id document: %w", err)
 	}
 	if len(body) > clientDocMaxBytes {
 		return nil, errors.New("client_id document too large")
@@ -1217,7 +1217,7 @@ func ensureUser(
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return fmt.Errorf("select user by email address: %w", err)
 		}
 		userId = uuid.New()
 		_, err = tx.Exec(ctx, `
@@ -1227,7 +1227,10 @@ func ensureUser(
 			"id":            userId,
 			"email_address": emailAddress,
 		})
-		return err
+		if err != nil {
+			return fmt.Errorf("insert user: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return uuid.Nil, err
@@ -1290,7 +1293,7 @@ func redeemOneTimePassword(
 			return nil
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("count the one-time password attempt: %w", err)
 		}
 
 		live := in.Now.Before(expiresAt) && attempts <= in.MaxAttempts
@@ -1302,7 +1305,7 @@ func redeemOneTimePassword(
 				WHERE email_address = @email_address
 			`, pgx.NamedArgs{"email_address": in.EmailAddress})
 			if err != nil {
-				return err
+				return fmt.Errorf("delete the one-time password: %w", err)
 			}
 		}
 		return nil
@@ -1397,7 +1400,7 @@ func redeemAuthorizationCode(
 			return errInvalidGrant
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("mark the authorization code used: %w", err)
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
@@ -1407,7 +1410,10 @@ func redeemAuthorizationCode(
 			"user_id":   grant.UserId,
 			"client_id": grant.ClientId,
 		})
-		return err
+		if err != nil {
+			return fmt.Errorf("insert the refresh grant: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return redeemAuthorizationCodeResult{}, err

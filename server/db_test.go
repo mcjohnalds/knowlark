@@ -47,32 +47,32 @@ func testDB(t *testing.T) *pgxpool.Pool {
 func openTestDB() (*pgxpool.Pool, error) {
 	endpoint, err := testEndpoint()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve endpoint: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 
 	poolConfig, err := pgxpool.ParseConfig("")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse pool config: %w", err)
 	}
 	poolConfig.MaxConns = testConns
 	pool, err := connector.NewPool(
 		ctx, connector.Config{Host: endpoint}, poolConfig)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open pool: %w", err)
 	}
 	if err := dropTables(ctx, pool); err != nil {
 		pool.Close()
-		return nil, err
+		return nil, fmt.Errorf("drop tables: %w", err)
 	}
 	if err := migrateDsql(ctx, pool, newLogger(io.Discard)); err != nil {
 		pool.Close()
-		return nil, err
+		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
 	if err := warmDB(ctx, pool); err != nil {
 		pool.Close()
-		return nil, err
+		return nil, fmt.Errorf("warm pool: %w", err)
 	}
 	return pool, nil
 }
@@ -88,13 +88,13 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			rows.Close()
-			return err
+			return fmt.Errorf("scan test table name: %w", err)
 		}
 		names = append(names, name)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return fmt.Errorf("read test table rows: %w", err)
 	}
 
 	var drops []string
@@ -138,12 +138,12 @@ func testEndpoint() (string, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx,
 		awsconfig.WithRegion(testRegion), awsconfig.WithRetryMaxAttempts(1))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("load aws config: %w", err)
 	}
 	out, err := cloudformation.NewFromConfig(cfg).DescribeStacks(ctx,
 		&cloudformation.DescribeStacksInput{StackName: aws.String(testStack)})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("describe stack %s: %w", testStack, err)
 	}
 	for _, s := range out.Stacks {
 		for _, o := range s.Outputs {

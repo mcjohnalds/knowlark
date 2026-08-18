@@ -75,7 +75,7 @@ func executeDSQLDDL(
 ) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("acquire connection: %w", err)
 	}
 	defer conn.Release()
 
@@ -86,7 +86,7 @@ func executeDSQLDDL(
 	}
 	if err := p.Flush(); err != nil {
 		p.Close()
-		return err
+		return fmt.Errorf("flush ddl pipeline: %w", err)
 	}
 
 	var failure error
@@ -96,10 +96,10 @@ func executeDSQLDDL(
 			var pgErr *pgconn.PgError
 			if !errors.As(err, &pgErr) {
 				p.Close()
-				return err
+				return fmt.Errorf("read ddl result: %w", err)
 			}
 			if failure == nil {
-				failure = err
+				failure = fmt.Errorf("execute ddl statement: %w", err)
 			}
 			continue
 		}
@@ -108,12 +108,12 @@ func executeDSQLDDL(
 		}
 		if reader, ok := result.(*pgconn.ResultReader); ok {
 			if _, err := reader.Close(); err != nil && failure == nil {
-				failure = err
+				failure = fmt.Errorf("close ddl result: %w", err)
 			}
 		}
 	}
 	if err := p.Close(); err != nil {
-		return err
+		return fmt.Errorf("close ddl pipeline: %w", err)
 	}
 	return failure
 }
@@ -132,7 +132,7 @@ func deleteUser(
 			return errNotFound
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("select user: %w", err)
 		}
 		stmts := []string{`
 			DELETE FROM attempts
@@ -166,7 +166,7 @@ func deleteUser(
 		args := pgx.NamedArgs{"user_id": userId}
 		for _, stmt := range stmts {
 			if _, err := tx.Exec(ctx, stmt, args); err != nil {
-				return err
+				return fmt.Errorf("delete user rows: %w", err)
 			}
 		}
 		return nil

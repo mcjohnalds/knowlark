@@ -74,7 +74,7 @@ func runDsqlMigration8(
 		"DROP TABLE IF EXISTS attempts",
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("drop tables: %w", err)
 	}
 	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
@@ -149,7 +149,7 @@ func runDsqlMigration8(
 		)
 	`})
 	if err != nil {
-		return err
+		return fmt.Errorf("create tables: %w", err)
 	}
 	err = createDsqlIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
@@ -174,7 +174,7 @@ func runDsqlMigration9(
 		"DROP TABLE IF EXISTS topics",
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("drop quiz tables: %w", err)
 	}
 	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS topics (
@@ -203,7 +203,7 @@ func runDsqlMigration9(
 		)
 	`})
 	if err != nil {
-		return err
+		return fmt.Errorf("create quiz tables: %w", err)
 	}
 	err = createDsqlIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")

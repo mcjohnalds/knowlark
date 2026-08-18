@@ -324,14 +324,17 @@ func handleQuizNextToolCall(
 		var err error
 		topics, err = selectQuizTopics(ctx, tx, userId)
 		if err != nil {
-			return err
+			return fmt.Errorf("select topics: %w", err)
 		}
 		concepts, err = selectQuizConcepts(ctx, tx, userId)
 		if err != nil {
-			return err
+			return fmt.Errorf("select concepts: %w", err)
 		}
 		attempts, err = selectQuizAttempts(ctx, tx, userId)
-		return err
+		if err != nil {
+			return fmt.Errorf("select attempts: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
@@ -754,11 +757,14 @@ func listTopics(
 			ORDER BY id
 		`, pgx.NamedArgs{"user_id": userId})
 		if err != nil {
-			return err
+			return fmt.Errorf("query topics: %w", err)
 		}
 		topics, err = pgx.CollectRows(
 			rows, pgx.RowToStructByPos[listTopicsResult])
-		return err
+		if err != nil {
+			return fmt.Errorf("collect topics: %w", err)
+		}
+		return nil
 	})
 	return topics, err
 }
@@ -850,13 +856,13 @@ func deleteTopic(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
-			return err
+			return fmt.Errorf("check topic exists: %w", err)
 		}
 		if err := deleteTopicAttempts(ctx, tx, topicId); err != nil {
-			return err
+			return fmt.Errorf("delete attempts: %w", err)
 		}
 		if err := deleteTopicConcepts(ctx, tx, topicId); err != nil {
-			return err
+			return fmt.Errorf("delete concepts: %w", err)
 		}
 		return deleteTopicRow(ctx, tx, topicId)
 	})
@@ -951,11 +957,14 @@ func listConcepts(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
-			return err
+			return fmt.Errorf("check topic exists: %w", err)
 		}
 		var err error
 		concepts, err = selectConcepts(ctx, tx, topicId)
-		return err
+		if err != nil {
+			return fmt.Errorf("select concepts: %w", err)
+		}
+		return nil
 	})
 	return concepts, err
 }
@@ -968,7 +977,7 @@ func selectConcepts(
 		ORDER BY id
 	`, pgx.NamedArgs{"topic_id": topicId})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query concepts: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[listConceptsResult])
 }
@@ -1037,10 +1046,10 @@ func deleteConcept(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		if err := checkConceptExists(ctx, tx, userId, conceptId); err != nil {
-			return err
+			return fmt.Errorf("check concept exists: %w", err)
 		}
 		if err := deleteConceptAttempts(ctx, tx, conceptId); err != nil {
-			return err
+			return fmt.Errorf("delete attempts: %w", err)
 		}
 		return deleteConceptRow(ctx, tx, conceptId)
 	})
@@ -1138,11 +1147,14 @@ func listAttempts(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		if err := checkConceptExists(ctx, tx, userId, conceptId); err != nil {
-			return err
+			return fmt.Errorf("check concept exists: %w", err)
 		}
 		var err error
 		attempts, err = selectAttempts(ctx, tx, conceptId)
-		return err
+		if err != nil {
+			return fmt.Errorf("select attempts: %w", err)
+		}
+		return nil
 	})
 	return attempts, err
 }
@@ -1156,7 +1168,7 @@ func selectAttempts(
 		ORDER BY created_at, id
 	`, pgx.NamedArgs{"concept_id": conceptId})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query attempts: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[listAttemptsResult])
 }
@@ -1216,7 +1228,7 @@ func selectQuizTopics(
 		ORDER BY id
 	`, pgx.NamedArgs{"user_id": userId})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query topics: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[quizTopic])
 }
@@ -1232,7 +1244,7 @@ func selectQuizConcepts(
 		ORDER BY c.id
 	`, pgx.NamedArgs{"user_id": userId})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query concepts: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[quizConcept])
 }
@@ -1249,7 +1261,7 @@ func selectQuizAttempts(
 		ORDER BY a.created_at, a.id
 	`, pgx.NamedArgs{"user_id": userId})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query attempts: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[quizAttempt])
 }
