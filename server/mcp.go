@@ -315,11 +315,45 @@ func handleQuizNextToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	state, err := getQuizState(ctx, db, userId)
+	var topics []quizTopic
+	var concepts []quizConcept
+	var attempts []quizAttempt
+	err = withDSQLTransaction(ctx, db, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var err error
+		topics, err = selectQuizTopics(ctx, tx, userId)
+		if err != nil {
+			return err
+		}
+		concepts, err = selectQuizConcepts(ctx, tx, userId)
+		if err != nil {
+			return err
+		}
+		attempts, err = selectQuizAttempts(ctx, tx, userId)
+		return err
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
 	}
-	return createTextResult(chooseQuizNext(state, time.Now())), nil, nil
+	next := getNextDueConcept(concepts, attempts, time.Now())
+	if next != nil {
+		return createTextResult(formatInstruction(instructionDueConcept,
+			"$topic_id", next.TopicId.String(),
+			"$concept_id", next.Id.String())), nil, nil
+	}
+	if len(topics) == 0 {
+		return createTextResult(
+			formatInstruction(instructionNoTopics)), nil, nil
+	}
+	for _, t := range topics {
+		if !t.Exhausted {
+			return createTextResult(formatInstruction(
+				instructionNewConcept, "$topic_id", t.Id.String(),
+			)), nil, nil
+		}
+	}
+	return createTextResult(formatInstruction(instructionResting)), nil, nil
 }
 
 type topicListIn struct{}
@@ -1174,38 +1208,6 @@ type quizAttempt struct {
 	Score     int
 }
 
-type quizState struct {
-	Topics   []quizTopic
-	Concepts []quizConcept
-	Attempts map[uuid.UUID][]quizAttempt
-}
-
-func getQuizState(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
-) (quizState, error) {
-	var state quizState
-	err := withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		var err error
-		state.Topics, err = selectQuizTopics(ctx, tx, userId)
-		if err != nil {
-			return err
-		}
-		state.Concepts, err = selectQuizConcepts(ctx, tx, userId)
-		if err != nil {
-			return err
-		}
-		attempts, err := selectQuizAttempts(ctx, tx, userId)
-		if err != nil {
-			return err
-		}
-		state.Attempts = groupAttemptsByConcept(attempts)
-		return nil
-	})
-	return state, err
-}
-
 func selectQuizTopics(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
 ) ([]quizTopic, error) {
@@ -1252,63 +1254,38 @@ func selectQuizAttempts(
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[quizAttempt])
 }
 
-func groupAttemptsByConcept(
-	attempts []quizAttempt,
-) map[uuid.UUID][]quizAttempt {
-	byConcept := map[uuid.UUID][]quizAttempt{}
-	for _, a := range attempts {
-		byConcept[a.ConceptId] = append(byConcept[a.ConceptId], a)
-	}
-	return byConcept
-}
-
-func chooseQuizNext(state quizState, now time.Time) string {
-	var pick *quizConcept
-	var pickDueAt, pickAttemptAt time.Time
-	for i := range state.Concepts {
-		attempts := state.Attempts[state.Concepts[i].Id]
-		dueAt := getConceptDueAt(attempts)
+func getNextDueConcept(
+	concepts []quizConcept, attempts []quizAttempt, now time.Time,
+) *quizConcept {
+	var next *quizConcept
+	var nextDueAt time.Time
+	for i := range concepts {
+		dueAt := getConceptDueAt(attempts, concepts[i].Id)
 		if now.Before(dueAt) {
 			continue
 		}
-		attemptAt := getLastAttemptTime(attempts)
-		if pick == nil || dueAt.Before(pickDueAt) ||
-			(dueAt.Equal(pickDueAt) && attemptAt.Before(pickAttemptAt)) {
-			pick = &state.Concepts[i]
-			pickDueAt = dueAt
-			pickAttemptAt = attemptAt
+		if next == nil || dueAt.Before(nextDueAt) {
+			next = &concepts[i]
+			nextDueAt = dueAt
 		}
 	}
-	if pick != nil {
-		return formatInstruction(instructionDueConcept,
-			"$topic_id", pick.TopicId.String(),
-			"$concept_id", pick.Id.String())
-	}
-	if len(state.Topics) == 0 {
-		return formatInstruction(instructionNoTopics)
-	}
-	for _, t := range state.Topics {
-		if !t.Exhausted {
-			return formatInstruction(instructionNewConcept,
-				"$topic_id", t.Id.String())
+	return next
+}
+
+func getConceptDueAt(
+	attempts []quizAttempt, conceptId uuid.UUID,
+) time.Time {
+	var as []quizAttempt
+	for _, a := range attempts {
+		if a.ConceptId == conceptId {
+			as = append(as, a)
 		}
 	}
-	return formatInstruction(instructionResting)
-}
-
-func getConceptDueAt(attempts []quizAttempt) time.Time {
-	if len(attempts) == 0 {
+	if len(as) == 0 {
 		return time.Time{}
 	}
-	i := min(getPassStreak(attempts), len(intervals)-1)
-	return attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
-}
-
-func getLastAttemptTime(attempts []quizAttempt) time.Time {
-	if len(attempts) == 0 {
-		return time.Time{}
-	}
-	return attempts[len(attempts)-1].CreatedAt
+	i := min(getPassStreak(as), len(intervals)-1)
+	return as[len(as)-1].CreatedAt.Add(intervals[i])
 }
 
 func getPassStreak(attempts []quizAttempt) int {
