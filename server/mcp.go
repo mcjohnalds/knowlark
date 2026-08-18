@@ -18,8 +18,6 @@ import (
 
 const passScore = 90
 
-const headChars = 100
-
 var intervals = []time.Duration{
 	0,
 	// SuperMemo's method.
@@ -30,7 +28,7 @@ var intervals = []time.Duration{
 	92 * 24 * time.Hour,
 }
 
-var mcpInstructions = formatMarkdownConst(`
+const initializeInstructions = `
 Cram MCP is a service that lets people cram knowledge into their human brain as
 fast as possible via MCP, mastery learning, and spaced repetition.
 
@@ -38,45 +36,74 @@ You can add learning material to Cram MCP or ask quiz questions.
 
 # Key concepts
 
-- Topic: Learning material.
+- Topic: Learning material. A topic is exhausted when its content holds no idea
+  that a concept does not already cover.
 - Concept: An idea that you derive from a topic. Cram will mark a concept as
   due when it's ready for use in a quiz.
 - Attempt: The user's attempt at answering a question you asked, scored between
   0 and 100.
-- Content: markdown text of a resource.
+- Quiz: a process you follow where you ask the user a question and score their
+  answer.
 
 # How to quiz the user
 
-- Call ~topic_list~.
-- Pick a topic.
-- Call ~topic_get~.
-- Choose at random between:
-  - Using an existing due concept.
-  - Thinking of a new concept, not already covered by any existing concept.
-    Call ~concept_create~.
-- Ask the user a question that tests their understanding of the concept.
+- Call ~quiz_next~. Follow the instructions.
 - After the user answers, decide on a score between 0 and 100, depending on how
   correct the answer was.
 - Tell the user their score and explain what they got wrong.
 - Call ~attempt_create~.
-- Ask the user if they would like another quiz question.
 - If the user disputes the score and they are wrong, push back. If they are
   right, or if they persist, call ~attempt_update~.
+- Ask the user if they would like another quiz question. If they do, call
+  ~quiz_next~ again.
 
 # Topics
 
 When the user wants to add learning material to Cram, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
-`)
+
+Whenever you add content to a topic, clear its exhausted flag.
+`
+
+const instructionDueConcept = `
+A concept is due. Call ~concept_get({"concept_id": "$concept_id"})~,
+~topic_get({"topic_id": "$topic_id"})~, and
+~attempt_list({"concept_id": "$concept_id"})~. Ask the user a question that
+tests the concept from a different angle than the questions you already asked.
+`
+
+const instructionNewConcept = `
+Nothing is due. Call ~topic_get({"topic_id": "$topic_id"})~ and
+~concept_list({"topic_id": "$topic_id"})~. Look for an idea in the content that
+no concept name covers. If you find one, call ~concept_create~ and ask the user
+a question about it. If you find none, call ~topic_update~ for the topic with
+the exhausted flag set, then call ~quiz_next~ again.
+`
+
+const instructionResting = `
+Nothing is due and every topic is exhausted. Tell the user to take a break or
+add new learning material.
+`
+
+const instructionNoTopics = `
+The user has no learning material. Ask the user to add some.
+`
 
 func newServer(log *slog.Logger) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
 		Title:   "Cram MCP",
 		Version: "0.1.0",
-	}, &mcp.ServerOptions{Instructions: mcpInstructions})
+	}, &mcp.ServerOptions{
+		Instructions: formatInstruction(initializeInstructions),
+	})
 
 	server.AddReceivingMiddleware(logMiddleware(log))
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "quiz_next",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+	}, handleQuizNextToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
@@ -99,9 +126,10 @@ func newServer(log *slog.Logger) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
+				"name":    {Type: "string"},
 				"content": {Type: "string"},
 			},
-			Required: []string{"content"},
+			Required: []string{"name", "content"},
 		},
 	}, handleTopicCreateToolCall)
 
@@ -110,10 +138,12 @@ func newServer(log *slog.Logger) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-				"content":  {Type: "string"},
+				"topic_id":  {Type: "string"},
+				"name":      {Type: "string"},
+				"content":   {Type: "string"},
+				"exhausted": {Type: "boolean"},
 			},
-			Required: []string{"topic_id", "content"},
+			Required: []string{"topic_id", "name", "content", "exhausted"},
 		},
 	}, handleTopicUpdateToolCall)
 
@@ -134,10 +164,45 @@ func newServer(log *slog.Logger) *mcp.Server {
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"topic_id": {Type: "string"},
+				"name":     {Type: "string"},
+			},
+			Required: []string{"topic_id", "name"},
+		},
+	}, handleConceptCreateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_get",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+			},
+			Required: []string{"concept_id"},
+		},
+	}, handleConceptGetToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_list",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string"},
 			},
 			Required: []string{"topic_id"},
 		},
-	}, handleConceptCreateToolCall)
+	}, handleConceptListToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_update",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+				"name":       {Type: "string"},
+			},
+			Required: []string{"concept_id", "name"},
+		},
+	}, handleConceptUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_delete",
@@ -157,16 +222,26 @@ func newServer(log *slog.Logger) *mcp.Server {
 			Properties: map[string]*jsonschema.Schema{
 				"concept_id": {Type: "string"},
 				"question":   {Type: "string"},
-				"answer":     {Type: "string"},
 				"score": {
 					Type:    "integer",
 					Minimum: jsonschema.Ptr(0.0),
 					Maximum: jsonschema.Ptr(100.0),
 				},
 			},
-			Required: []string{"concept_id", "question", "answer", "score"},
+			Required: []string{"concept_id", "question", "score"},
 		},
 	}, handleAttemptCreateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "attempt_list",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string"},
+			},
+			Required: []string{"concept_id"},
+		},
+	}, handleAttemptListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_update",
@@ -231,11 +306,27 @@ func describeError(res mcp.Result, err error) string {
 	return "tool failed"
 }
 
+type quizNextIn struct{}
+
+func handleQuizNextToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, _ quizNextIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := getQuizState(ctx, db, userId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get quiz state: %w", err)
+	}
+	return createTextResult(chooseQuizNext(state, time.Now())), nil, nil
+}
+
 type topicListIn struct{}
 
 type topicHeadOut struct {
 	TopicId string `json:"topic_id"`
-	Head    string `json:"head"`
+	Name    string `json:"name"`
 }
 
 func handleTopicListToolCall(
@@ -251,7 +342,7 @@ func handleTopicListToolCall(
 	}
 	out := []topicHeadOut{}
 	for _, t := range topics {
-		out = append(out, topicHeadOut{t.Id.String(), getHead(t.Content)})
+		out = append(out, topicHeadOut{t.Id.String(), t.Name})
 	}
 	return createTextResult(marshal(struct {
 		Topics []topicHeadOut `json:"topics"`
@@ -260,18 +351,6 @@ func handleTopicListToolCall(
 
 type topicGetIn struct {
 	TopicId string `json:"topic_id"`
-}
-
-type attemptOut struct {
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
-	Score    int    `json:"score"`
-}
-
-type conceptOut struct {
-	ConceptId string       `json:"concept_id"`
-	Due       bool         `json:"due"`
-	Attempts  []attemptOut `json:"attempts"`
 }
 
 func handleTopicGetToolCall(
@@ -285,32 +364,25 @@ func handleTopicGetToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	detail, err := getTopic(ctx, db, userId, topicId)
+	topic, err := getTopic(ctx, db, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
-
-	now := time.Now()
-	concepts := []conceptOut{}
-	for _, conceptId := range detail.ConceptIds {
-		attempts := detail.Attempts[conceptId]
-		out := []attemptOut{}
-		for _, a := range attempts {
-			out = append(out, attemptOut{a.Question, a.Answer, a.Score})
-		}
-		concepts = append(concepts,
-			conceptOut{conceptId.String(), isConceptDue(attempts, now), out})
-	}
 	return createTextResult(marshal(struct {
-		Content  string       `json:"content"`
-		Concepts []conceptOut `json:"concepts"`
-	}{detail.Content, concepts})), nil, nil
+		TopicId   string `json:"topic_id"`
+		Name      string `json:"name"`
+		Content   string `json:"content"`
+		Exhausted bool   `json:"exhausted"`
+	}{
+		topicId.String(), topic.Name, topic.Content, topic.Exhausted,
+	})), nil, nil
 }
 
 type topicCreateIn struct {
+	Name    string `json:"name"`
 	Content string `json:"content"`
 }
 
@@ -321,7 +393,7 @@ func handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := createTopic(ctx, db, userId, in.Content)
+	topicId, err := createTopic(ctx, db, userId, in.Name, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
@@ -331,8 +403,10 @@ func handleTopicCreateToolCall(
 }
 
 type topicUpdateIn struct {
-	TopicId string `json:"topic_id"`
-	Content string `json:"content"`
+	TopicId   string `json:"topic_id"`
+	Name      string `json:"name"`
+	Content   string `json:"content"`
+	Exhausted bool   `json:"exhausted"`
 }
 
 func handleTopicUpdateToolCall(
@@ -346,7 +420,13 @@ func handleTopicUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = updateTopic(ctx, db, userId, topicId, in.Content)
+	err = updateTopic(ctx, db, updateTopicOptions{
+		UserId:    userId,
+		TopicId:   topicId,
+		Name:      in.Name,
+		Content:   in.Content,
+		Exhausted: in.Exhausted,
+	})
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -383,6 +463,7 @@ func handleTopicDeleteToolCall(
 
 type conceptCreateIn struct {
 	TopicId string `json:"topic_id"`
+	Name    string `json:"name"`
 }
 
 func handleConceptCreateToolCall(
@@ -396,7 +477,7 @@ func handleConceptCreateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	conceptId, err := createConcept(ctx, db, userId, topicId)
+	conceptId, err := createConcept(ctx, db, userId, topicId, in.Name)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -406,6 +487,99 @@ func handleConceptCreateToolCall(
 	return createTextResult(marshal(struct {
 		ConceptId string `json:"concept_id"`
 	}{conceptId.String()})), nil, nil
+}
+
+type conceptGetIn struct {
+	ConceptId string `json:"concept_id"`
+}
+
+func handleConceptGetToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in conceptGetIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	concept, err := getConcept(ctx, db, userId, conceptId)
+	if errors.Is(err, errNotFound) {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get concept: %w", err)
+	}
+	return createTextResult(marshal(struct {
+		ConceptId string `json:"concept_id"`
+		TopicId   string `json:"topic_id"`
+		Name      string `json:"name"`
+	}{
+		conceptId.String(), concept.TopicId.String(), concept.Name,
+	})), nil, nil
+}
+
+type conceptListIn struct {
+	TopicId string `json:"topic_id"`
+}
+
+type conceptOut struct {
+	ConceptId string `json:"concept_id"`
+	Name      string `json:"name"`
+}
+
+func handleConceptListToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in conceptListIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+	}
+	concepts, err := listConcepts(ctx, db, userId, topicId)
+	if errors.Is(err, errNotFound) {
+		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("list concepts: %w", err)
+	}
+	out := []conceptOut{}
+	for _, c := range concepts {
+		out = append(out, conceptOut{c.Id.String(), c.Name})
+	}
+	return createTextResult(marshal(struct {
+		Concepts []conceptOut `json:"concepts"`
+	}{out})), nil, nil
+}
+
+type conceptUpdateIn struct {
+	ConceptId string `json:"concept_id"`
+	Name      string `json:"name"`
+}
+
+func handleConceptUpdateToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	err = updateConcept(ctx, db, userId, conceptId, in.Name)
+	if errors.Is(err, errNotFound) {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("update concept: %w", err)
+	}
+	return createTextResult("Updated."), nil, nil
 }
 
 type conceptDeleteIn struct {
@@ -436,7 +610,6 @@ func handleConceptDeleteToolCall(
 type attemptCreateIn struct {
 	ConceptId string `json:"concept_id"`
 	Question  string `json:"question"`
-	Answer    string `json:"answer"`
 	Score     int    `json:"score"`
 }
 
@@ -455,7 +628,6 @@ func handleAttemptCreateToolCall(
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
-		Answer:    in.Answer,
 		Score:     in.Score,
 	}, time.Now())
 	if errors.Is(err, errNotFound) {
@@ -467,6 +639,42 @@ func handleAttemptCreateToolCall(
 	return createTextResult(marshal(struct {
 		AttemptId string `json:"attempt_id"`
 	}{attemptId.String()})), nil, nil
+}
+
+type attemptListIn struct {
+	ConceptId string `json:"concept_id"`
+}
+
+type attemptOut struct {
+	AttemptId string `json:"attempt_id"`
+	Question  string `json:"question"`
+}
+
+func handleAttemptListToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in attemptListIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	attempts, err := listAttempts(ctx, db, userId, conceptId)
+	if errors.Is(err, errNotFound) {
+		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("list attempts: %w", err)
+	}
+	out := []attemptOut{}
+	for _, a := range attempts {
+		out = append(out, attemptOut{a.Id.String(), a.Question})
+	}
+	return createTextResult(marshal(struct {
+		Attempts []attemptOut `json:"attempts"`
+	}{out})), nil, nil
 }
 
 type attemptUpdateIn struct {
@@ -496,8 +704,8 @@ func handleAttemptUpdateToolCall(
 }
 
 type listTopicsResult struct {
-	Id      uuid.UUID
-	Content string
+	Id   uuid.UUID
+	Name string
 }
 
 func listTopics(
@@ -508,7 +716,7 @@ func listTopics(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, content FROM topics WHERE user_id = @user_id
+			SELECT id, name FROM topics WHERE user_id = @user_id
 			ORDER BY id
 		`, pgx.NamedArgs{"user_id": userId})
 		if err != nil {
@@ -522,117 +730,74 @@ func listTopics(
 }
 
 type getTopicResult struct {
-	Content    string
-	ConceptIds []uuid.UUID
-	Attempts   map[uuid.UUID][]listAttemptsResultAttempt
-}
-
-type listAttemptsResultAttempt struct {
-	CreatedAt time.Time
-	Question  string
-	Answer    string
-	Score     int
+	Name      string
+	Content   string
+	Exhausted bool
 }
 
 func getTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) (getTopicResult, error) {
-	var detail getTopicResult
+	var topic getTopicResult
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		err := tx.QueryRow(ctx, `
-			SELECT content FROM topics
+			SELECT name, content, exhausted FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"topic_id": topicId,
 			"user_id":  userId,
-		}).Scan(&detail.Content)
+		}).Scan(&topic.Name, &topic.Content, &topic.Exhausted)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
-		if err != nil {
-			return err
-		}
-		detail.ConceptIds, err = listConceptIds(ctx, tx, topicId)
-		if err != nil {
-			return err
-		}
-		detail.Attempts, err = listAttempts(ctx, tx, topicId)
 		return err
 	})
-	return detail, err
-}
-
-func listConceptIds(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) ([]uuid.UUID, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id FROM concepts WHERE topic_id = @topic_id ORDER BY id
-	`, pgx.NamedArgs{"topic_id": topicId})
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-}
-
-func listAttempts(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) (map[uuid.UUID][]listAttemptsResultAttempt, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT a.concept_id, a.created_at, a.question, a.answer, a.score
-		FROM attempts a
-		JOIN concepts c ON c.id = a.concept_id
-		WHERE c.topic_id = @topic_id
-		ORDER BY a.created_at, a.id
-	`, pgx.NamedArgs{"topic_id": topicId})
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	attempts := map[uuid.UUID][]listAttemptsResultAttempt{}
-	for rows.Next() {
-		var conceptId uuid.UUID
-		var a listAttemptsResultAttempt
-		if err := rows.Scan(&conceptId, &a.CreatedAt,
-			&a.Question, &a.Answer, &a.Score); err != nil {
-			return nil, err
-		}
-		attempts[conceptId] = append(attempts[conceptId], a)
-	}
-	return attempts, rows.Err()
+	return topic, err
 }
 
 func createTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, content string,
+	ctx context.Context, pool *pgxpool.Pool,
+	userId uuid.UUID, name, content string,
 ) (uuid.UUID, error) {
 	topicId := uuid.New()
 	err := executeDSQLWithRetry(ctx, pool, `
-		INSERT INTO topics (id, user_id, content)
-		VALUES (@id, @user_id, @content)
+		INSERT INTO topics (id, user_id, name, content, exhausted)
+		VALUES (@id, @user_id, @name, @content, false)
 	`, pgx.NamedArgs{
 		"id":      topicId,
 		"user_id": userId,
+		"name":    name,
 		"content": content,
 	})
 	return topicId, err
 }
 
+type updateTopicOptions struct {
+	UserId    uuid.UUID
+	TopicId   uuid.UUID
+	Name      string
+	Content   string
+	Exhausted bool
+}
+
 func updateTopic(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId, topicId uuid.UUID, content string,
+	ctx context.Context, pool *pgxpool.Pool, in updateTopicOptions,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		tag, err := tx.Exec(ctx, `
-			UPDATE topics SET content = @content
+			UPDATE topics
+			SET name = @name, content = @content, exhausted = @exhausted
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
-			"content":  content,
-			"topic_id": topicId,
-			"user_id":  userId,
+			"name":      in.Name,
+			"content":   in.Content,
+			"exhausted": in.Exhausted,
+			"topic_id":  in.TopicId,
+			"user_id":   in.UserId,
 		})
 		if err != nil {
 			return err
@@ -685,19 +850,21 @@ func deleteTopic(
 }
 
 func createConcept(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, topicId uuid.UUID, name string,
 ) (uuid.UUID, error) {
 	conceptId := uuid.New()
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO concepts (id, topic_id)
-			SELECT @id, id
+			INSERT INTO concepts (id, topic_id, name)
+			SELECT @id, id, @name
 			FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"id":       conceptId,
+			"name":     name,
 			"topic_id": topicId,
 			"user_id":  userId,
 		})
@@ -710,6 +877,102 @@ func createConcept(
 		return nil
 	})
 	return conceptId, err
+}
+
+type listConceptsResult struct {
+	Id   uuid.UUID
+	Name string
+}
+
+func listConcepts(
+	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
+) ([]listConceptsResult, error) {
+	var concepts []listConceptsResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1 FROM topics WHERE id = @topic_id AND user_id = @user_id
+		`, pgx.NamedArgs{
+			"topic_id": topicId,
+			"user_id":  userId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT id, name FROM concepts WHERE topic_id = @topic_id
+			ORDER BY id
+		`, pgx.NamedArgs{"topic_id": topicId})
+		if err != nil {
+			return err
+		}
+		concepts, err = pgx.CollectRows(
+			rows, pgx.RowToStructByPos[listConceptsResult])
+		return err
+	})
+	return concepts, err
+}
+
+type getConceptResult struct {
+	TopicId uuid.UUID
+	Name    string
+}
+
+func getConcept(
+	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
+) (getConceptResult, error) {
+	var concept getConceptResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		err := tx.QueryRow(ctx, `
+			SELECT c.topic_id, c.name
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"concept_id": conceptId,
+			"user_id":    userId,
+		}).Scan(&concept.TopicId, &concept.Name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		return err
+	})
+	return concept, err
+}
+
+func updateConcept(
+	ctx context.Context, pool *pgxpool.Pool,
+	userId, conceptId uuid.UUID, name string,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE concepts
+			SET name = @name
+			WHERE id = @concept_id AND topic_id IN (
+				SELECT id FROM topics WHERE user_id = @user_id
+			)
+		`, pgx.NamedArgs{
+			"name":       name,
+			"concept_id": conceptId,
+			"user_id":    userId,
+		})
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
 }
 
 func deleteConcept(
@@ -750,7 +1013,6 @@ type createAttemptOptions struct {
 	UserId    uuid.UUID
 	ConceptId uuid.UUID
 	Question  string
-	Answer    string
 	Score     int
 }
 
@@ -764,9 +1026,9 @@ func createAttempt(
 	) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO attempts (
-				id, concept_id, created_at, question, answer, score
+				id, concept_id, created_at, question, score
 			)
-			SELECT @id, c.id, @created_at, @question, @answer, @score
+			SELECT @id, c.id, @created_at, @question, @score
 			FROM concepts c
 			JOIN topics t ON t.id = c.topic_id
 			WHERE c.id = @concept_id AND t.user_id = @user_id
@@ -776,7 +1038,6 @@ func createAttempt(
 			"user_id":    in.UserId,
 			"created_at": now,
 			"question":   in.Question,
-			"answer":     in.Answer,
 			"score":      in.Score,
 		})
 		if err != nil {
@@ -788,6 +1049,49 @@ func createAttempt(
 		return nil
 	})
 	return attemptId, err
+}
+
+type listAttemptsResult struct {
+	Id       uuid.UUID
+	Question string
+}
+
+func listAttempts(
+	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
+) ([]listAttemptsResult, error) {
+	var attempts []listAttemptsResult
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var one int
+		err := tx.QueryRow(ctx, `
+			SELECT 1
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
+			WHERE c.id = @concept_id AND t.user_id = @user_id
+		`, pgx.NamedArgs{
+			"concept_id": conceptId,
+			"user_id":    userId,
+		}).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT id, question FROM attempts
+			WHERE concept_id = @concept_id
+			ORDER BY created_at, id
+		`, pgx.NamedArgs{"concept_id": conceptId})
+		if err != nil {
+			return err
+		}
+		attempts, err = pgx.CollectRows(
+			rows, pgx.RowToStructByPos[listAttemptsResult])
+		return err
+	})
+	return attempts, err
 }
 
 func updateAttempt(
@@ -821,32 +1125,137 @@ func updateAttempt(
 	})
 }
 
-func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
-	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
-	}
-	return userId, nil
+type quizTopic struct {
+	Id        uuid.UUID
+	Exhausted bool
 }
 
-func getHead(s string) string {
-	r := []rune(s)
-	if len(r) <= headChars {
-		return s
-	}
-	return string(r[:headChars])
+type quizConcept struct {
+	Id      uuid.UUID
+	TopicId uuid.UUID
 }
 
-func isConceptDue(attempts []listAttemptsResultAttempt, now time.Time) bool {
+type quizAttempt struct {
+	ConceptId uuid.UUID
+	CreatedAt time.Time
+	Score     int
+}
+
+type quizState struct {
+	Topics   []quizTopic
+	Concepts []quizConcept
+	Attempts map[uuid.UUID][]quizAttempt
+}
+
+func getQuizState(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+) (quizState, error) {
+	var state quizState
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		args := pgx.NamedArgs{"user_id": userId}
+		rows, err := tx.Query(ctx, `
+			SELECT id, exhausted FROM topics WHERE user_id = @user_id
+			ORDER BY id
+		`, args)
+		if err != nil {
+			return err
+		}
+		state.Topics, err = pgx.CollectRows(
+			rows, pgx.RowToStructByPos[quizTopic])
+		if err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `
+			SELECT c.id, c.topic_id
+			FROM concepts c
+			JOIN topics t ON t.id = c.topic_id
+			WHERE t.user_id = @user_id
+			ORDER BY c.id
+		`, args)
+		if err != nil {
+			return err
+		}
+		state.Concepts, err = pgx.CollectRows(
+			rows, pgx.RowToStructByPos[quizConcept])
+		if err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `
+			SELECT a.concept_id, a.created_at, a.score
+			FROM attempts a
+			JOIN concepts c ON c.id = a.concept_id
+			JOIN topics t ON t.id = c.topic_id
+			WHERE t.user_id = @user_id
+			ORDER BY a.created_at, a.id
+		`, args)
+		if err != nil {
+			return err
+		}
+		list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[quizAttempt])
+		if err != nil {
+			return err
+		}
+		state.Attempts = map[uuid.UUID][]quizAttempt{}
+		for _, a := range list {
+			state.Attempts[a.ConceptId] = append(state.Attempts[a.ConceptId], a)
+		}
+		return nil
+	})
+	return state, err
+}
+
+func chooseQuizNext(state quizState, now time.Time) string {
+	var pick *quizConcept
+	var pickDueAt, pickAttemptAt time.Time
+	for i := range state.Concepts {
+		attempts := state.Attempts[state.Concepts[i].Id]
+		dueAt := getConceptDueAt(attempts)
+		if now.Before(dueAt) {
+			continue
+		}
+		attemptAt := getLastAttemptTime(attempts)
+		if pick == nil || dueAt.Before(pickDueAt) ||
+			(dueAt.Equal(pickDueAt) && attemptAt.Before(pickAttemptAt)) {
+			pick = &state.Concepts[i]
+			pickDueAt = dueAt
+			pickAttemptAt = attemptAt
+		}
+	}
+	if pick != nil {
+		return formatInstruction(instructionDueConcept,
+			"$topic_id", pick.TopicId.String(),
+			"$concept_id", pick.Id.String())
+	}
+	if len(state.Topics) == 0 {
+		return formatInstruction(instructionNoTopics)
+	}
+	for _, t := range state.Topics {
+		if !t.Exhausted {
+			return formatInstruction(instructionNewConcept,
+				"$topic_id", t.Id.String())
+		}
+	}
+	return formatInstruction(instructionResting)
+}
+
+func getConceptDueAt(attempts []quizAttempt) time.Time {
 	if len(attempts) == 0 {
-		return true
+		return time.Time{}
 	}
 	i := min(getPassStreak(attempts), len(intervals)-1)
-	dueAt := attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
-	return !now.Before(dueAt)
+	return attempts[len(attempts)-1].CreatedAt.Add(intervals[i])
 }
 
-func getPassStreak(attempts []listAttemptsResultAttempt) int {
+func getLastAttemptTime(attempts []quizAttempt) time.Time {
+	if len(attempts) == 0 {
+		return time.Time{}
+	}
+	return attempts[len(attempts)-1].CreatedAt
+}
+
+func getPassStreak(attempts []quizAttempt) int {
 	n := 0
 	for i := len(attempts) - 1; i >= 0; i-- {
 		if attempts[i].Score < passScore {
@@ -855,6 +1264,14 @@ func getPassStreak(attempts []listAttemptsResultAttempt) int {
 		n++
 	}
 	return n
+}
+
+func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
+	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
+	}
+	return userId, nil
 }
 
 func createTextResult(texts ...string) *mcp.CallToolResult {
@@ -874,6 +1291,7 @@ func createErrorResult(format string, a ...any) *mcp.CallToolResult {
 	}
 }
 
-func formatMarkdownConst(s string) string {
-	return strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
+func formatInstruction(s string, placeholderValuePairs ...string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
+	return strings.NewReplacer(placeholderValuePairs...).Replace(s)
 }

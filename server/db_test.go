@@ -201,11 +201,11 @@ func TestDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicId, err := createTopic(ctx, pool, userId, "content")
+	topicId, err := createTopic(ctx, pool, userId, "name", "content")
 	if err != nil {
 		t.Fatal(err)
 	}
-	conceptId, err := createConcept(ctx, pool, userId, topicId)
+	conceptId, err := createConcept(ctx, pool, userId, topicId, "concept")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,6 @@ func TestDeleteUser(t *testing.T) {
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  "q",
-		Answer:    "a",
 		Score:     100,
 	}, time.Now())
 	if err != nil {

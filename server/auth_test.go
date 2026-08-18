@@ -511,7 +511,7 @@ func TestKnowledgeBaseIsPerUser(t *testing.T) {
 		context.Background(),
 		&mcp.CallToolParams{
 			Name:      "topic_create",
-			Arguments: map[string]any{"content": "c"},
+			Arguments: map[string]any{"name": "n", "content": "c"},
 		},
 	)
 	if err != nil {

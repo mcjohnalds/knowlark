@@ -36,7 +36,9 @@ func migrateDsql(
 	}
 
 	ms := []dsqlMigration{
+		// Old migrations removed after compaction.
 		{8, runDsqlMigration8},
+		{9, runDsqlMigration9},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -142,6 +144,60 @@ func runDsqlMigration8(
 			created_at timestamptz NOT NULL,
 			question   text        NOT NULL,
 			answer     text        NOT NULL,
+			score      integer     NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`})
+	if err != nil {
+		return err
+	}
+	err = createDsqlIndex(
+		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
+	if err != nil {
+		return err
+	}
+	err = createDsqlIndex(
+		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
+	if err != nil {
+		return err
+	}
+	return createDsqlIndex(
+		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
+}
+
+func runDsqlMigration9(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{
+		"DROP TABLE IF EXISTS attempts",
+		"DROP TABLE IF EXISTS concepts",
+		"DROP TABLE IF EXISTS topics",
+	})
+	if err != nil {
+		return err
+	}
+	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS topics (
+			id        uuid    NOT NULL,
+			user_id   uuid    NOT NULL,
+			name      text    NOT NULL,
+			content   text    NOT NULL,
+			exhausted boolean NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS concepts (
+			id       uuid NOT NULL,
+			topic_id uuid NOT NULL,
+			name     text NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS attempts (
+			id         uuid        NOT NULL,
+			concept_id uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			question   text        NOT NULL,
 			score      integer     NOT NULL,
 			PRIMARY KEY (id)
 		)
