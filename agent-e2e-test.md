@@ -55,8 +55,8 @@ Do these steps in order.
    log, so run the command again until it prints.
 
    ```
-   aws logs tail /aws/lambda/cram-test-inbox --since 1m --format short |
-     grep -o "password is [0-9]*"
+   aws logs tail /aws/lambda/cram-test-inbox --region $region --since 1m \
+     --format short | grep -o "password is [0-9]*"
    ```
 
 5. On the page "Enter your one-time password", fill the box with the password.
