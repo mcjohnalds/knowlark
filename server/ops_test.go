@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,17 +13,16 @@ import (
 )
 
 func callOps(
-	t *testing.T, pool *pgxpool.Pool, payload map[string]string,
+	t *testing.T, pool *pgxpool.Pool, payload string,
 ) (string, error) {
 	t.Helper()
 	return handleOpsPayload(context.Background(), pool, newLogger(io.Discard),
-		json.RawMessage(marshalJSON(payload)))
+		json.RawMessage(payload))
 }
 
-func TestOpsMigrate(t *testing.T) {
+func TestOpsRoutesMigrate(t *testing.T) {
 	t.Parallel()
-	pool := testDSQL(t)
-	out, err := callOps(t, pool, map[string]string{"command": "migrate"})
+	out, err := callOps(t, testDSQL(t), `{"command": "migrate"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +40,12 @@ func TestOpsDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := callOps(t, pool, map[string]string{
+	t.Cleanup(func() { _ = deleteUser(ctx, pool, userId) })
+
+	out, err := callOps(t, pool, marshalJSON(map[string]string{
 		"command": "delete-user",
 		"userId":  userId.String(),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,16 +62,22 @@ func TestOpsDeleteUser(t *testing.T) {
 func TestOpsRejections(t *testing.T) {
 	t.Parallel()
 	pool := testDSQL(t)
-	payloads := []map[string]string{
-		{"command": "delete-user", "userId": "not-a-uuid"},
-		{"command": "delete-user", "userId": uuid.NewString()},
-		{"command": "delete-user"},
-		{"command": "sudo"},
-		{},
-	}
-	for _, payload := range payloads {
-		if _, err := callOps(t, pool, payload); err == nil {
-			t.Errorf("%v was accepted", payload)
+	missing := uuid.NewString()
+	for _, c := range []struct{ payload, want string }{
+		{`nope`, "invalid character"},
+		{`{}`, "unknown command: "},
+		{`{"command": "sudo"}`, "unknown command: sudo"},
+		{`{"command": "delete-user"}`, "not a user id"},
+		{`{"command": "delete-user", "userId": "nope"}`, "not a user id"},
+		{`{"command": "delete-user", "userId": 7}`, "cannot unmarshal"},
+		{
+			`{"command": "delete-user", "userId": "` + missing + `"}`,
+			errNotFound.Error(),
+		},
+	} {
+		_, err := callOps(t, pool, c.payload)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s = %v, want %q", c.payload, err, c.want)
 		}
 	}
 }

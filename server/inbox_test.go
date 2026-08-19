@@ -2,32 +2,51 @@ package main
 
 import (
 	"context"
-	"strings"
+	"io"
+	"slices"
 	"testing"
 
 	"github.com/aws/aws-lambda-go/events"
 )
 
-func TestLogTheEmail(t *testing.T) {
-	email := "From: Cram MCP <no-reply@cram.test>\r\n" +
-		"To: test@cram.test\r\n" +
-		"Subject: Your Cram one-time password\r\n" +
-		"Content-Type: text/plain; charset=UTF-8\r\n\r\n" +
-		"Your Cram one-time password is 123456.\r\n\r\n" +
-		"The password expires in 10 minutes.\r\n\r\n" +
-		"If you did not ask to sign in, ignore this message.\r\n"
+func snsEvent(messages ...string) events.SNSEvent {
+	var event events.SNSEvent
+	for _, m := range messages {
+		event.Records = append(event.Records, events.SNSEventRecord{
+			SNS: events.SNSEntity{Message: m},
+		})
+	}
+	return event
+}
+
+func TestTheInboxLogsEveryEmail(t *testing.T) {
+	t.Parallel()
+	first := "Your Cram one-time password is 123456."
+	second := "Your Cram one-time password is 654321."
 	sink := &logSink{}
-	event := events.SNSEvent{Records: []events.SNSEventRecord{{
-		SNS: events.SNSEntity{Message: marshalJSON(map[string]string{
-			"content": email,
-		})},
-	}}}
+	event := snsEvent(
+		marshalJSON(map[string]string{"content": first}),
+		marshalJSON(map[string]string{"content": second}),
+	)
 	if err := handleInboxEvent(
 		context.Background(), newLogger(sink), event,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sink.buf.String(), "password is 123456") {
-		t.Error("the handler logged no email")
+
+	got := summarizeLogs(sink.lines(t))
+	want := []string{"INFO " + first, "INFO " + second}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestTheInboxRejectsAMessageThatIsNotJSON(t *testing.T) {
+	t.Parallel()
+	err := handleInboxEvent(
+		context.Background(), newLogger(io.Discard), snsEvent("<html>"),
+	)
+	if err == nil {
+		t.Error("the handler took a message that is not JSON")
 	}
 }

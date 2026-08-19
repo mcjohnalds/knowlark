@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -46,7 +47,7 @@ func (s *logSink) lines(t *testing.T) []map[string]any {
 	return out
 }
 
-func (s *logSink) from(t *testing.T, msg string, keys ...string) []string {
+func (s *logSink) since(t *testing.T, msg string, keys ...string) []string {
 	t.Helper()
 	all := s.lines(t)
 	for i, l := range all {
@@ -87,18 +88,29 @@ func TestRequestLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	readBody(t, s.get("/"))
+	readBody(t, s.get("/nope"))
 
-	got := s.logs.from(t, "request start", "method", "path", "status")
+	lines := s.logs.lines(t)
+	got := summarizeLogs(lines, "method", "path", "err", "status")
 	want := []string{
 		"INFO request start method=GET path=/",
 		"INFO request end status=200",
+		"INFO request start method=GET path=/nope",
+		"ERROR error err=no route for /nope",
+		"INFO request end status=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	for _, l := range lines {
+		if _, ok := l[slog.TimeKey]; ok {
+			t.Errorf("a log line carries a time field: %v", l)
+		}
+	}
 }
 
 func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
+	t.Parallel()
 	const id = "7b284adb-e9f4-11e8-9739-2dfe598c3fcd"
 	sink := &logSink{}
 	log := newLogger(sink)
@@ -115,7 +127,11 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	)
 	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(ctx))
 
-	for _, l := range sink.lines(t) {
+	lines := sink.lines(t)
+	if len(lines) != 3 {
+		t.Fatalf("want a start, a boom and an end line, got %v", lines)
+	}
+	for _, l := range lines {
 		if got := logField(l, "requestId"); got != id {
 			t.Errorf("requestId = %q, want %q", got, id)
 		}
@@ -137,7 +153,7 @@ func TestToolErrorLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := s.logs.from(t, "tool call start", "tool", "err", "status")
+	got := s.logs.since(t, "tool call start", "tool", "err", "status")
 	want := []string{
 		"INFO tool call start tool=topic_get",
 		"ERROR error err=unknown topic missing",
