@@ -321,7 +321,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 		return nil, nil, err
 	}
 	type quizState struct {
-		Topics   []quizTopic
+		Topics   []topicRow
 		Concepts []quizConcept
 		Attempts []quizAttempt
 	}
@@ -331,7 +331,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 	) (quizState, error) {
 		var state quizState
 		var err error
-		state.Topics, err = selectQuizTopics(ctx, tx, userId)
+		state.Topics, err = selectTopics(ctx, tx, userId)
 		if err != nil {
 			return quizState{}, fmt.Errorf("select topics: %w", err)
 		}
@@ -749,25 +749,28 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	return createTextResult("Updated."), nil, nil
 }
 
-type listTopicsResult struct {
-	Id   uuid.UUID
-	Name string
+type topicRow struct {
+	Id        uuid.UUID
+	Name      string
+	Exhausted bool
+}
+
+func selectTopics(
+	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
+) ([]topicRow, error) {
+	return queryStructs[topicRow](ctx, tx, `
+		SELECT id, name, exhausted FROM topics WHERE user_id = @user_id
+		ORDER BY id
+	`, pgx.NamedArgs{"user_id": userId})
 }
 
 func listTopics(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
-) ([]listTopicsResult, error) {
+) ([]topicRow, error) {
 	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) ([]listTopicsResult, error) {
-		topics, err := queryStructs[listTopicsResult](ctx, tx, `
-			SELECT id, name FROM topics WHERE user_id = @user_id
-			ORDER BY id
-		`, pgx.NamedArgs{"user_id": userId})
-		if err != nil {
-			return nil, fmt.Errorf("query topics: %w", err)
-		}
-		return topics, nil
+	) ([]topicRow, error) {
+		return selectTopics(ctx, tx, userId)
 	})
 }
 
@@ -858,13 +861,19 @@ func deleteTopic(
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
 			return fmt.Errorf("check topic exists: %w", err)
 		}
-		if err := deleteTopicAttempts(ctx, tx, topicId); err != nil {
-			return fmt.Errorf("delete attempts: %w", err)
+		concepts, err := queryRows[uuid.UUID](ctx, tx,
+			"SELECT id FROM concepts WHERE topic_id = @topic_id",
+			pgx.NamedArgs{"topic_id": topicId})
+		if err != nil {
+			return fmt.Errorf("select concepts: %w", err)
 		}
-		if err := deleteTopicConcepts(ctx, tx, topicId); err != nil {
-			return fmt.Errorf("delete concepts: %w", err)
+		if err := deleteConcepts(ctx, tx, concepts); err != nil {
+			return err
 		}
-		return deleteTopicRow(ctx, tx, topicId)
+		_, err = tx.Exec(ctx,
+			"DELETE FROM topics WHERE id = @topic_id",
+			pgx.NamedArgs{"topic_id": topicId})
+		return err
 	})
 }
 
@@ -880,36 +889,6 @@ func checkTopicExists(
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
-	return err
-}
-
-func deleteTopicAttempts(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) error {
-	_, err := tx.Exec(ctx, `
-		DELETE FROM attempts
-		WHERE concept_id IN (
-			SELECT id FROM concepts WHERE topic_id = @topic_id
-		)
-	`, pgx.NamedArgs{"topic_id": topicId})
-	return err
-}
-
-func deleteTopicConcepts(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) error {
-	_, err := tx.Exec(ctx,
-		"DELETE FROM concepts WHERE topic_id = @topic_id",
-		pgx.NamedArgs{"topic_id": topicId})
-	return err
-}
-
-func deleteTopicRow(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) error {
-	_, err := tx.Exec(ctx,
-		"DELETE FROM topics WHERE id = @topic_id",
-		pgx.NamedArgs{"topic_id": topicId})
 	return err
 }
 
@@ -957,21 +936,15 @@ func listConcepts(
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
 			return nil, fmt.Errorf("check topic exists: %w", err)
 		}
-		concepts, err := selectConcepts(ctx, tx, topicId)
+		concepts, err := queryStructs[listConceptsResult](ctx, tx, `
+			SELECT id, name FROM concepts WHERE topic_id = @topic_id
+			ORDER BY id
+		`, pgx.NamedArgs{"topic_id": topicId})
 		if err != nil {
 			return nil, fmt.Errorf("select concepts: %w", err)
 		}
 		return concepts, nil
 	})
-}
-
-func selectConcepts(
-	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
-) ([]listConceptsResult, error) {
-	return queryStructs[listConceptsResult](ctx, tx, `
-		SELECT id, name FROM concepts WHERE topic_id = @topic_id
-		ORDER BY id
-	`, pgx.NamedArgs{"topic_id": topicId})
 }
 
 type getConceptResult struct {
@@ -1038,11 +1011,28 @@ func deleteConcept(
 		if err := checkConceptExists(ctx, tx, userId, conceptId); err != nil {
 			return fmt.Errorf("check concept exists: %w", err)
 		}
-		if err := deleteConceptAttempts(ctx, tx, conceptId); err != nil {
-			return fmt.Errorf("delete attempts: %w", err)
-		}
-		return deleteConceptRow(ctx, tx, conceptId)
+		return deleteConcepts(ctx, tx, []uuid.UUID{conceptId})
 	})
+}
+
+func deleteConcepts(
+	ctx context.Context, tx pgx.Tx, conceptIds []uuid.UUID,
+) error {
+	if len(conceptIds) == 0 {
+		return nil
+	}
+	args := pgx.NamedArgs{"concept_ids": conceptIds}
+	_, err := tx.Exec(ctx,
+		"DELETE FROM attempts WHERE concept_id = ANY(@concept_ids)", args)
+	if err != nil {
+		return fmt.Errorf("delete attempts: %w", err)
+	}
+	_, err = tx.Exec(ctx,
+		"DELETE FROM concepts WHERE id = ANY(@concept_ids)", args)
+	if err != nil {
+		return fmt.Errorf("delete concepts: %w", err)
+	}
+	return nil
 }
 
 func checkConceptExists(
@@ -1060,24 +1050,6 @@ func checkConceptExists(
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
-	return err
-}
-
-func deleteConceptAttempts(
-	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID,
-) error {
-	_, err := tx.Exec(ctx,
-		"DELETE FROM attempts WHERE concept_id = @concept_id",
-		pgx.NamedArgs{"concept_id": conceptId})
-	return err
-}
-
-func deleteConceptRow(
-	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID,
-) error {
-	_, err := tx.Exec(ctx,
-		"DELETE FROM concepts WHERE id = @concept_id",
-		pgx.NamedArgs{"concept_id": conceptId})
 	return err
 }
 
@@ -1138,22 +1110,16 @@ func listAttempts(
 		if err != nil {
 			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
-		attempts, err := selectAttempts(ctx, tx, conceptId)
+		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
+			SELECT id, question FROM attempts
+			WHERE concept_id = @concept_id
+			ORDER BY created_at, id
+		`, pgx.NamedArgs{"concept_id": conceptId})
 		if err != nil {
 			return nil, fmt.Errorf("select attempts: %w", err)
 		}
 		return attempts, nil
 	})
-}
-
-func selectAttempts(
-	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID,
-) ([]listAttemptsResult, error) {
-	return queryStructs[listAttemptsResult](ctx, tx, `
-		SELECT id, question FROM attempts
-		WHERE concept_id = @concept_id
-		ORDER BY created_at, id
-	`, pgx.NamedArgs{"concept_id": conceptId})
 }
 
 func updateAttempt(
@@ -1187,11 +1153,6 @@ func updateAttempt(
 	})
 }
 
-type quizTopic struct {
-	Id        uuid.UUID
-	Exhausted bool
-}
-
 type quizConcept struct {
 	Id      uuid.UUID
 	TopicId uuid.UUID
@@ -1201,15 +1162,6 @@ type quizAttempt struct {
 	ConceptId uuid.UUID
 	CreatedAt time.Time
 	Score     int
-}
-
-func selectQuizTopics(
-	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
-) ([]quizTopic, error) {
-	return queryStructs[quizTopic](ctx, tx, `
-		SELECT id, exhausted FROM topics WHERE user_id = @user_id
-		ORDER BY id
-	`, pgx.NamedArgs{"user_id": userId})
 }
 
 func selectQuizConcepts(
