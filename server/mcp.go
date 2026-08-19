@@ -315,41 +315,45 @@ func handleQuizNextToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	var topics []quizTopic
-	var concepts []quizConcept
-	var attempts []quizAttempt
-	err = withDSQLTransaction(ctx, dsqlPool, func(
+	type quizState struct {
+		Topics   []quizTopic
+		Concepts []quizConcept
+		Attempts []quizAttempt
+	}
+
+	state, err := withDSQLTransactionResult(ctx, dsqlPool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
+	) (quizState, error) {
+		var state quizState
 		var err error
-		topics, err = selectQuizTopics(ctx, tx, userId)
+		state.Topics, err = selectQuizTopics(ctx, tx, userId)
 		if err != nil {
-			return fmt.Errorf("select topics: %w", err)
+			return quizState{}, fmt.Errorf("select topics: %w", err)
 		}
-		concepts, err = selectQuizConcepts(ctx, tx, userId)
+		state.Concepts, err = selectQuizConcepts(ctx, tx, userId)
 		if err != nil {
-			return fmt.Errorf("select concepts: %w", err)
+			return quizState{}, fmt.Errorf("select concepts: %w", err)
 		}
-		attempts, err = selectQuizAttempts(ctx, tx, userId)
+		state.Attempts, err = selectQuizAttempts(ctx, tx, userId)
 		if err != nil {
-			return fmt.Errorf("select attempts: %w", err)
+			return quizState{}, fmt.Errorf("select attempts: %w", err)
 		}
-		return nil
+		return state, nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
 	}
-	next := getNextDueConcept(concepts, attempts, time.Now())
+	next := getNextDueConcept(state.Concepts, state.Attempts, time.Now())
 	if next != nil {
 		return createTextResult(formatInstruction(instructionDueConcept,
 			"$topic_id", next.TopicId.String(),
 			"$concept_id", next.Id.String())), nil, nil
 	}
-	if len(topics) == 0 {
+	if len(state.Topics) == 0 {
 		return createTextResult(
 			formatInstruction(instructionNoTopics)), nil, nil
 	}
-	for _, t := range topics {
+	for _, t := range state.Topics {
 		if !t.Exhausted {
 			return createTextResult(formatInstruction(
 				instructionNewConcept, "$topic_id", t.Id.String(),
@@ -748,21 +752,18 @@ type listTopicsResult struct {
 func listTopics(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
 ) ([]listTopicsResult, error) {
-	var topics []listTopicsResult
-	err := withDSQLTransaction(ctx, pool, func(
+	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
-		var err error
-		topics, err = queryStructs[listTopicsResult](ctx, tx, `
+	) ([]listTopicsResult, error) {
+		topics, err := queryStructs[listTopicsResult](ctx, tx, `
 			SELECT id, name FROM topics WHERE user_id = @user_id
 			ORDER BY id
 		`, pgx.NamedArgs{"user_id": userId})
 		if err != nil {
-			return fmt.Errorf("query topics: %w", err)
+			return nil, fmt.Errorf("query topics: %w", err)
 		}
-		return nil
+		return topics, nil
 	})
-	return topics, err
 }
 
 type getTopicResult struct {
@@ -774,12 +775,10 @@ type getTopicResult struct {
 func getTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) (getTopicResult, error) {
-	var topic getTopicResult
-	err := withDSQLTransaction(ctx, pool, func(
+	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
-		var err error
-		topic, err = queryExactlyOneStruct[getTopicResult](ctx, tx, `
+	) (getTopicResult, error) {
+		topic, err := queryExactlyOneStruct[getTopicResult](ctx, tx, `
 			SELECT name, content, exhausted FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
@@ -787,11 +786,10 @@ func getTopic(
 			"user_id":  userId,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return getTopicResult{}, errNotFound
 		}
-		return err
+		return topic, err
 	})
-	return topic, err
 }
 
 func createTopic(
@@ -948,21 +946,18 @@ type listConceptsResult struct {
 func listConcepts(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) ([]listConceptsResult, error) {
-	var concepts []listConceptsResult
-	err := withDSQLTransaction(ctx, pool, func(
+	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
+	) ([]listConceptsResult, error) {
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
-			return fmt.Errorf("check topic exists: %w", err)
+			return nil, fmt.Errorf("check topic exists: %w", err)
 		}
-		var err error
-		concepts, err = selectConcepts(ctx, tx, topicId)
+		concepts, err := selectConcepts(ctx, tx, topicId)
 		if err != nil {
-			return fmt.Errorf("select concepts: %w", err)
+			return nil, fmt.Errorf("select concepts: %w", err)
 		}
-		return nil
+		return concepts, nil
 	})
-	return concepts, err
 }
 
 func selectConcepts(
@@ -982,12 +977,10 @@ type getConceptResult struct {
 func getConcept(
 	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
 ) (getConceptResult, error) {
-	var concept getConceptResult
-	err := withDSQLTransaction(ctx, pool, func(
+	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
-		var err error
-		concept, err = queryExactlyOneStruct[getConceptResult](ctx, tx, `
+	) (getConceptResult, error) {
+		concept, err := queryExactlyOneStruct[getConceptResult](ctx, tx, `
 			SELECT c.topic_id, c.name
 			FROM concepts c
 			JOIN topics t ON t.id = c.topic_id
@@ -997,11 +990,10 @@ func getConcept(
 			"user_id":    userId,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return getConceptResult{}, errNotFound
 		}
-		return err
+		return concept, err
 	})
-	return concept, err
 }
 
 func updateConcept(
@@ -1134,21 +1126,19 @@ type listAttemptsResult struct {
 func listAttempts(
 	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
 ) ([]listAttemptsResult, error) {
-	var attempts []listAttemptsResult
-	err := withDSQLTransaction(ctx, pool, func(
+	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) error {
-		if err := checkConceptExists(ctx, tx, userId, conceptId); err != nil {
-			return fmt.Errorf("check concept exists: %w", err)
-		}
-		var err error
-		attempts, err = selectAttempts(ctx, tx, conceptId)
+	) ([]listAttemptsResult, error) {
+		err := checkConceptExists(ctx, tx, userId, conceptId)
 		if err != nil {
-			return fmt.Errorf("select attempts: %w", err)
+			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
-		return nil
+		attempts, err := selectAttempts(ctx, tx, conceptId)
+		if err != nil {
+			return nil, fmt.Errorf("select attempts: %w", err)
+		}
+		return attempts, nil
 	})
-	return attempts, err
 }
 
 func selectAttempts(

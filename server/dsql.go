@@ -46,6 +46,25 @@ func withDSQLTransaction(
 		})
 }
 
+func withDSQLTransactionResult[T any](
+	ctx context.Context, pool *pgxpool.Pool,
+	run func(context.Context, pgx.Tx) (T, error),
+) (T, error) {
+	var result T
+	err := withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		var err error
+		result, err = run(ctx, tx)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return result, nil
+}
+
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
