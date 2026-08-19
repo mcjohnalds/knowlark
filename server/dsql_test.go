@@ -134,21 +134,20 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err := authorizeClient(ctx, pool, rows.userId, "client"); err != nil {
 		t.Fatal(err)
 	}
-	code := uuid.NewString()
-	err = createAuthorizationCode(ctx, pool, createAuthorizationCodeOptions{
-		Hash:      code,
-		UserId:    rows.userId,
-		ClientId:  "client",
-		Redirect:  "http://127.0.0.1:1/",
-		Challenge: "challenge",
-		ExpiresAt: time.Now().Add(time.Minute),
-	})
+	code, err := createAuthorizationCode(ctx, pool,
+		createAuthorizationCodeOptions{
+			UserId:    rows.userId,
+			ClientId:  "client",
+			Redirect:  "http://127.0.0.1:1/",
+			Challenge: "challenge",
+			ExpiresAt: time.Now().Add(time.Minute),
+		})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = redeemAuthorizationCode(ctx, pool,
 		redeemAuthorizationCodeOptions{
-			Hash:     code,
+			Hash:     hashAuthorizationCode(code),
 			ClientId: "client",
 			Redirect: "http://127.0.0.1:1/",
 			Verifier: "challenge",

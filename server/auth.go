@@ -83,9 +83,9 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	)
 	mux.Handle(
 		"/.well-known/oauth-authorization-server",
-		cors(http.HandlerFunc(a.handleServerMetadata)),
+		cors(a.requireMethod(http.MethodGet, a.handleServerMetadata)),
 	)
-	mux.Handle("/token", cors(http.HandlerFunc(a.handleToken)))
+	mux.Handle("/token", cors(a.requireMethod(http.MethodPost, a.handleToken)))
 	mux.HandleFunc("GET /authorize", a.handleAuthorize)
 	mux.HandleFunc("POST /consent", a.handleConsent)
 	mux.HandleFunc("GET /login", a.handleLogin)
@@ -95,28 +95,12 @@ func (a *authServer) routes(mux *http.ServeMux) {
 }
 
 func (a *authServer) requireToken(next http.Handler) http.Handler {
-	verified := sdkauth.RequireBearerToken(
+	return sdkauth.RequireBearerToken(
 		a.verifyToken,
 		&sdkauth.RequireBearerTokenOptions{
 			ResourceMetadataURL: a.url("/.well-known/oauth-protected-resource"),
 		},
 	)(next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fields := strings.Fields(r.Header.Get("Authorization"))
-		if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
-			a.logError(r.Context(), errors.New("no bearer token"))
-			w.Header().Set(
-				"WWW-Authenticate",
-				fmt.Sprintf(
-					"Bearer resource_metadata=%q",
-					a.url("/.well-known/oauth-protected-resource"),
-				),
-			)
-			http.Error(w, "no bearer token", http.StatusUnauthorized)
-			return
-		}
-		verified.ServeHTTP(w, r)
-	})
 }
 
 func (a *authServer) verifyToken(
@@ -147,15 +131,23 @@ func (a *authServer) resourceMetadataHandler() http.Handler {
 	)
 }
 
+func (a *authServer) requireMethod(
+	method string, next http.HandlerFunc,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			a.failPage(
+				w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
+			)
+			return
+		}
+		next(w, r)
+	})
+}
+
 func (a *authServer) handleServerMetadata(
-	w http.ResponseWriter, r *http.Request,
+	w http.ResponseWriter, _ *http.Request,
 ) {
-	if r.Method != http.MethodGet {
-		a.failPage(
-			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
-		)
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                   a.cfg.baseURL,
 		"authorization_endpoint":   a.url("/authorize"),
@@ -245,13 +237,14 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	code, err := a.issueAuthorizationCode(
-		r.Context(),
-		issueAuthorizationCodeOptions{
-			user:      user,
-			client:    clientId,
-			redirect:  redirect,
-			challenge: q.Get("code_challenge"),
+	code, err := createAuthorizationCode(
+		r.Context(), a.pool,
+		createAuthorizationCodeOptions{
+			UserId:    user,
+			ClientId:  clientId,
+			Redirect:  redirect,
+			Challenge: q.Get("code_challenge"),
+			ExpiresAt: time.Now().Add(authorizationCodeLifetime),
 		},
 	)
 	if err != nil {
@@ -267,32 +260,6 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	v.Set("iss", a.cfg.baseURL)
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
-}
-
-type issueAuthorizationCodeOptions struct {
-	user      uuid.UUID
-	client    string
-	redirect  string
-	challenge string
-}
-
-func (a *authServer) issueAuthorizationCode(
-	ctx context.Context, in issueAuthorizationCodeOptions,
-) (string, error) {
-	code := randomToken()
-	err := createAuthorizationCode(ctx, a.pool,
-		createAuthorizationCodeOptions{
-			Hash:      hashAuthorizationCode(code),
-			UserId:    in.user,
-			ClientId:  in.client,
-			Redirect:  in.redirect,
-			Challenge: in.challenge,
-			ExpiresAt: time.Now().Add(authorizationCodeLifetime),
-		})
-	if err != nil {
-		return "", err
-	}
-	return code, nil
 }
 
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
@@ -322,12 +289,6 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		a.failPage(
-			w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
-		)
-		return
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.FormValue("grant_type") {
 	case "authorization_code":
@@ -346,40 +307,20 @@ func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) exchangeAuthorizationCode(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	hash := hashAuthorizationCode(r.FormValue("code"))
 	sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 	grant, err := redeemAuthorizationCode(r.Context(), a.pool,
 		redeemAuthorizationCodeOptions{
-			Hash:     hash,
+			Hash:     hashAuthorizationCode(r.FormValue("code")),
 			ClientId: r.FormValue("client_id"),
 			Redirect: r.FormValue("redirect_uri"),
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
 		})
 	if errors.Is(err, errInvalidGrant) {
-		err := revokeGrantForCode(r.Context(), a.pool, hash)
-		if err != nil {
-			a.failOAuth(w, r, failOAuthOptions{
-				status:    http.StatusServiceUnavailable,
-				errorCode: "server_error",
-				desc:      unavailableMessage,
-				cause:     err,
-			})
-			return
-		}
-		a.failOAuth(w, r, failOAuthOptions{
-			status:    http.StatusBadRequest,
-			errorCode: "invalid_grant",
-			desc:      "invalid authorization code",
-		})
+		a.failInvalidGrant(w, r, "invalid authorization code")
 		return
 	}
 	if err != nil {
-		a.failOAuth(w, r, failOAuthOptions{
-			status:    http.StatusServiceUnavailable,
-			errorCode: "server_error",
-			desc:      unavailableMessage,
-			cause:     err,
-		})
+		a.failUnavailable(w, r, err)
 		return
 	}
 	a.issueTokens(w, grant.UserId, grant.GrantId, 0)
@@ -394,43 +335,41 @@ func (a *authServer) exchangeRefreshToken(
 		grantId, err = uuid.Parse(t.Grant)
 	}
 	if err != nil {
-		a.failOAuth(w, r, failOAuthOptions{
-			status:    http.StatusBadRequest,
-			errorCode: "invalid_grant",
-			desc:      "invalid refresh token",
-		})
+		a.failInvalidGrant(w, r, "invalid refresh token")
 		return
 	}
 	grant, err := rotateRefreshGrant(r.Context(), a.pool,
 		grantId, r.FormValue("client_id"), t.Rotation)
 	if errors.Is(err, errInvalidGrant) {
-		err := revokeGrant(r.Context(), a.pool, grantId)
-		if err != nil {
-			a.failOAuth(w, r, failOAuthOptions{
-				status:    http.StatusServiceUnavailable,
-				errorCode: "server_error",
-				desc:      unavailableMessage,
-				cause:     err,
-			})
-			return
-		}
-		a.failOAuth(w, r, failOAuthOptions{
-			status:    http.StatusBadRequest,
-			errorCode: "invalid_grant",
-			desc:      "invalid refresh token",
-		})
+		a.failInvalidGrant(w, r, "invalid refresh token")
 		return
 	}
 	if err != nil {
-		a.failOAuth(w, r, failOAuthOptions{
-			status:    http.StatusServiceUnavailable,
-			errorCode: "server_error",
-			desc:      unavailableMessage,
-			cause:     err,
-		})
+		a.failUnavailable(w, r, err)
 		return
 	}
-	a.issueTokens(w, grant.UserId, grant.Id, grant.Rotation)
+	a.issueTokens(w, grant.UserId, grantId, grant.Rotation)
+}
+
+func (a *authServer) failInvalidGrant(
+	w http.ResponseWriter, r *http.Request, desc string,
+) {
+	a.failOAuth(w, r, failOAuthOptions{
+		status:    http.StatusBadRequest,
+		errorCode: "invalid_grant",
+		desc:      desc,
+	})
+}
+
+func (a *authServer) failUnavailable(
+	w http.ResponseWriter, r *http.Request, cause error,
+) {
+	a.failOAuth(w, r, failOAuthOptions{
+		status:    http.StatusServiceUnavailable,
+		errorCode: "server_error",
+		desc:      unavailableMessage,
+		cause:     cause,
+	})
 }
 
 func (a *authServer) issueTokens(
@@ -456,13 +395,13 @@ func (a *authServer) issueTokens(
 }
 
 func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	a.renderEmailAddressPage(w, r, safeNextPath(r.URL.Query().Get("next")))
+	a.renderEmailAddressPage(w, r, r.URL.Query().Get("next"))
 }
 
 func (a *authServer) handleSendOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	next := safeNextPath(r.FormValue("next"))
+	next := r.FormValue("next")
 	emailAddress := strings.ToLower(
 		strings.TrimSpace(r.FormValue("email_address")))
 	if err := checkEmailAddress(emailAddress); err != nil {
@@ -578,117 +517,124 @@ func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
 	return user, true
 }
 
-const pageStyle = `
-	body {
-	  font:
-		16px/1.5 system-ui,
-		sans-serif;
-	  margin: 0 auto;
-	  max-width: 32rem;
-	  padding: 3rem 1rem;
-	}
-	dt {
-	  font-weight: 600;
-	  margin-top: 1rem;
-	}
-	dd {
-	  margin: 0;
-	  overflow-wrap: anywhere;
-	}
-	button {
-	  font: inherit;
-	  padding: 0.5rem 1.25rem;
-	  margin-right: 0.5rem;
-	}
-	input {
-	  font: inherit;
-	  padding: 0.5rem;
-	  width: 100%;
-	  box-sizing: border-box;
-	  margin-bottom: 1rem;
-	}
-`
-
-var emailAddressTmpl = template.Must(template.New("address").Parse(`
+const pageLayout = `
+{{define "page"}}
 	<!doctype html>
 	<html lang="en">
 	  <head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Sign in to Cram MCP</title>
-		<style>` + pageStyle + `</style>
+		<title>{{template "title" .}}</title>
+		<style>
+		  body {
+			font:
+			  16px/1.5 system-ui,
+			  sans-serif;
+			margin: 0 auto;
+			max-width: 32rem;
+			padding: 3rem 1rem;
+		  }
+		  dt {
+			font-weight: 600;
+			margin-top: 1rem;
+		  }
+		  dd {
+			margin: 0;
+			overflow-wrap: anywhere;
+		  }
+		  button {
+			font: inherit;
+			padding: 0.5rem 1.25rem;
+			margin-right: 0.5rem;
+		  }
+		  input {
+			font: inherit;
+			padding: 0.5rem;
+			width: 100%;
+			box-sizing: border-box;
+			margin-bottom: 1rem;
+		  }
+		</style>
 	  </head>
-	  <body>
-		<h1>Sign in to Cram MCP</h1>
-		<p>
-		  Enter your email address. Cram emails you a six digit one-time
-		  password.
-		</p>
-		<form method="post" action="/login">
-		  <input type="hidden" name="next" value="{{.Next}}" />
-		  <label for="email_address">Email address</label>
-		  <input
-			id="email_address"
-			type="email"
-			name="email_address"
-			autocomplete="email"
-			autofocus
-			required
-		  />
-		  <button>Send the one-time password</button>
-		</form>
-	  </body>
+	  <body>{{template "body" .}}</body>
 	</html>
-`))
+{{end}}
+`
+
+func newPageTemplate(name, content string) *template.Template {
+	return template.Must(template.New(name).Parse(pageLayout + content))
+}
+
+func writePage(
+	w http.ResponseWriter, status int, t *template.Template, data any,
+) error {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(status)
+	return t.ExecuteTemplate(w, "page", data)
+}
+
+var emailAddressTmpl = newPageTemplate("address", `
+{{define "title"}}Sign in to Cram MCP{{end}}
+{{define "body"}}
+	<h1>Sign in to Cram MCP</h1>
+	<p>
+	  Enter your email address. Cram emails you a six digit one-time password.
+	</p>
+	<form method="post" action="/login">
+	  <input type="hidden" name="next" value="{{.Next}}" />
+	  <label for="email_address">Email address</label>
+	  <input
+		id="email_address"
+		type="email"
+		name="email_address"
+		autocomplete="email"
+		autofocus
+		required
+	  />
+	  <button>Send the one-time password</button>
+	</form>
+{{end}}
+`)
 
 func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
 	data := struct{ Next string }{next}
-	if err := emailAddressTmpl.Execute(w, data); err != nil {
+	if err := writePage(w, http.StatusOK, emailAddressTmpl, data); err != nil {
 		a.logError(r.Context(), err)
 	}
 }
 
-var oneTimePasswordTmpl = template.Must(template.New("password").Parse(`
-	<!doctype html>
-	<html lang="en">
-	  <head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Enter your one-time password</title>
-		<style>` + pageStyle + `    </style>
-	  </head>
-	  <body>
-		<h1>Enter your one-time password</h1>
-		<p>
-		  Cram emailed a six digit one-time password to
-		  <strong>{{.EmailAddress}}</strong>.
-		</p>
-		<form method="post" action="/login/verify">
-		  <input type="hidden" name="request" value="{{.Request}}" />
-		  <label for="one_time_password">One-time password</label>
-		  <input
-			id="one_time_password"
-			type="text"
-			name="one_time_password"
-			inputmode="numeric"
-			autocomplete="one-time-code"
-			autofocus
-			required
-		  />
-		  <button>Sign in</button>
-		</form>
-		<form method="post" action="/login">
-		  <input type="hidden" name="next" value="{{.Next}}" />
-		  <input type="hidden" name="email_address" value="{{.EmailAddress}}" />
-		  <button>Send another one-time password</button>
-		</form>
-	  </body>
-	</html>
-`))
+var oneTimePasswordTmpl = newPageTemplate("password", `
+{{define "title"}}Enter your one-time password{{end}}
+{{define "body"}}
+	<h1>Enter your one-time password</h1>
+	<p>
+	  Cram emailed a six digit one-time password to
+	  <strong>{{.EmailAddress}}</strong>.
+	</p>
+	<form method="post" action="/login/verify">
+	  <input type="hidden" name="request" value="{{.Request}}" />
+	  <label for="one_time_password">One-time password</label>
+	  <input
+		id="one_time_password"
+		type="text"
+		name="one_time_password"
+		inputmode="numeric"
+		autocomplete="one-time-code"
+		autofocus
+		required
+	  />
+	  <button>Sign in</button>
+	</form>
+	<form method="post" action="/login">
+	  <input type="hidden" name="next" value="{{.Next}}" />
+	  <input type="hidden" name="email_address" value="{{.EmailAddress}}" />
+	  <button>Send another one-time password</button>
+	</form>
+{{end}}
+`)
 
 type renderOneTimePasswordPageOptions struct {
 	emailAddress string
@@ -712,50 +658,41 @@ func (a *authServer) renderOneTimePasswordPage(
 		EmailAddress: in.emailAddress,
 	})
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
 	data := struct{ EmailAddress, Next, Request string }{
 		in.emailAddress, in.next, request,
 	}
-	if err := oneTimePasswordTmpl.Execute(w, data); err != nil {
+	err := writePage(w, http.StatusOK, oneTimePasswordTmpl, data)
+	if err != nil {
 		a.logError(r.Context(), err)
 	}
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`
-	<!doctype html>
-	<html lang="en">
-	  <head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Authorize {{.Client}}</title>
-		<style>` + pageStyle + `    </style>
-	  </head>
-	  <body>
-		<h1>Authorize {{.Client}}</h1>
-		<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
-		<dl>
-		  <dt>It will be able to</dt>
-		  <dd>
-			Read, add, change, and delete your topics, and record your quiz
-			attempts.
-		  </dd>
-		  <dt>It will not be able to</dt>
-		  <dd>See your email address, or reach anything else in your account.</dd>
-		  <dt>It identifies itself as</dt>
-		  <dd><code>{{.ClientId}}</code></dd>
-		  <dt>After you approve, you go to</dt>
-		  <dd><code>{{.Redirect}}</code></dd>
-		</dl>
-		<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
-		<form method="post" action="/consent">
-		  <input type="hidden" name="request" value="{{.Request}}" />
-		  <button name="action" value="approve">Approve</button>
-		  <button name="action" value="deny">Deny</button>
-		</form>
-	  </body>
-	</html>
-`))
+var consentTmpl = newPageTemplate("consent", `
+{{define "title"}}Authorize {{.Client}}{{end}}
+{{define "body"}}
+	<h1>Authorize {{.Client}}</h1>
+	<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
+	<dl>
+	  <dt>It will be able to</dt>
+	  <dd>
+		Read, add, change, and delete your topics, and record your quiz
+		attempts.
+	  </dd>
+	  <dt>It will not be able to</dt>
+	  <dd>See your email address, or reach anything else in your account.</dd>
+	  <dt>It identifies itself as</dt>
+	  <dd><code>{{.ClientId}}</code></dd>
+	  <dt>After you approve, you go to</dt>
+	  <dd><code>{{.Redirect}}</code></dd>
+	</dl>
+	<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
+	<form method="post" action="/consent">
+	  <input type="hidden" name="request" value="{{.Request}}" />
+	  <button name="action" value="approve">Approve</button>
+	  <button name="action" value="deny">Deny</button>
+	</form>
+{{end}}
+`)
 
 type renderConsentPageOptions struct {
 	user     uuid.UUID
@@ -775,44 +712,23 @@ func (a *authServer) renderConsentPage(
 		Client: in.client,
 		Return: in.returnTo,
 	})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
 	data := struct{ Client, ClientId, Redirect, Request string }{
 		in.name, in.client, in.redirect, req,
 	}
-	if err := consentTmpl.Execute(w, data); err != nil {
+	if err := writePage(w, http.StatusOK, consentTmpl, data); err != nil {
 		a.logError(r.Context(), err)
 	}
 }
 
-const messagePage = `
-	<!doctype html>
-	<html lang="en">
-	  <head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Cram MCP</title>
-	  </head>
-	  <body
-		style="
-		  font:
-			16px/1.5 system-ui,
-			sans-serif;
-		  margin: 0 auto;
-		  max-width: 32rem;
-		  padding: 3rem 1rem;
-		"
-	  >
-		<p>%s</p>
-	  </body>
-	</html>
-`
+var messageTmpl = newPageTemplate("message", `
+{{define "title"}}Cram MCP{{end}}
+{{define "body"}}
+	<p>{{.Message}}</p>
+{{end}}
+`)
 
 func renderMessagePage(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.WriteHeader(status)
-	fmt.Fprintf(w, messagePage, template.HTMLEscapeString(msg))
+	writePage(w, status, messageTmpl, struct{ Message string }{msg})
 }
 
 func (a *authServer) failPage(
@@ -964,7 +880,7 @@ func checkRedirectURI(raw string) error {
 	if err != nil || !u.IsAbs() {
 		return fmt.Errorf("redirect_uri %q is not absolute", raw)
 	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
+	if strings.Contains(raw, "#") {
 		return fmt.Errorf("redirect_uri %q must not have a fragment", raw)
 	}
 	if strings.EqualFold(u.Scheme, "http") && !isLoopback(u.Hostname()) {
@@ -1081,8 +997,8 @@ func (a *authServer) hashOneTimePassword(
 }
 
 func checkEmailAddress(address string) error {
-	if address == "" || len(address) > 254 {
-		return errors.New("an email address is 1 to 254 characters")
+	if len(address) > 254 {
+		return errors.New("an email address is 254 characters or less")
 	}
 	parsed, err := mail.ParseAddress(address)
 	if err != nil {
@@ -1341,7 +1257,6 @@ func redeemOneTimePassword(
 }
 
 type createAuthorizationCodeOptions struct {
-	Hash      string
 	UserId    uuid.UUID
 	ClientId  string
 	Redirect  string
@@ -1352,8 +1267,9 @@ type createAuthorizationCodeOptions struct {
 func createAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool,
 	in createAuthorizationCodeOptions,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
+) (string, error) {
+	code := randomToken()
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		_, err := tx.Exec(ctx, `
@@ -1367,7 +1283,7 @@ func createAuthorizationCode(
 			)
 		`, pgx.NamedArgs{
 			"id":             uuid.New(),
-			"code_hash":      in.Hash,
+			"code_hash":      hashAuthorizationCode(code),
 			"grant_id":       uuid.New(),
 			"user_id":        in.UserId,
 			"client_id":      in.ClientId,
@@ -1377,6 +1293,10 @@ func createAuthorizationCode(
 		})
 		return err
 	})
+	if err != nil {
+		return "", err
+	}
+	return code, nil
 }
 
 type redeemAuthorizationCodeOptions struct {
@@ -1387,27 +1307,24 @@ type redeemAuthorizationCodeOptions struct {
 }
 
 type redeemAuthorizationCodeResult struct {
+	Redeemed bool
 	GrantId  uuid.UUID
 	UserId   uuid.UUID
-	ClientId string
 }
 
 func redeemAuthorizationCode(
-	ctx context.Context, pool *pgxpool.Pool,
-	in redeemAuthorizationCodeOptions,
+	ctx context.Context, pool *pgxpool.Pool, in redeemAuthorizationCodeOptions,
 ) (redeemAuthorizationCodeResult, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	type authorizationCodeRow struct {
+		GrantId uuid.UUID
+		UserId  uuid.UUID
+	}
+
+	out, err := withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) (redeemAuthorizationCodeResult, error) {
 		var zero redeemAuthorizationCodeResult
-		args := pgx.NamedArgs{
-			"code_hash":      in.Hash,
-			"client_id":      in.ClientId,
-			"redirect_uri":   in.Redirect,
-			"code_challenge": in.Verifier,
-		}
-		grant, err := queryExactlyOneStruct[redeemAuthorizationCodeResult](
-			ctx, tx, `
+		code, err := queryExactlyOneStruct[authorizationCodeRow](ctx, tx, `
 			UPDATE authorization_codes
 			SET used = true
 			WHERE code_hash = @code_hash
@@ -1416,10 +1333,26 @@ func redeemAuthorizationCode(
 				AND client_id = @client_id
 				AND redirect_uri = @redirect_uri
 				AND code_challenge = @code_challenge
-			RETURNING grant_id, user_id, client_id
-		`, args)
+			RETURNING grant_id, user_id
+		`, pgx.NamedArgs{
+			"code_hash":      in.Hash,
+			"client_id":      in.ClientId,
+			"redirect_uri":   in.Redirect,
+			"code_challenge": in.Verifier,
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return zero, errInvalidGrant
+			_, err := tx.Exec(ctx, `
+				DELETE FROM refresh_grants
+				WHERE id = (
+					SELECT grant_id
+					FROM authorization_codes
+					WHERE code_hash = @code_hash AND used = true
+				)
+			`, pgx.NamedArgs{"code_hash": in.Hash})
+			if err != nil {
+				return zero, fmt.Errorf("revoke the replayed grant: %w", err)
+			}
+			return zero, nil
 		}
 		if err != nil {
 			return zero,
@@ -1429,39 +1362,31 @@ func redeemAuthorizationCode(
 			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
 			VALUES (@id, @user_id, @client_id, 0)
 		`, pgx.NamedArgs{
-			"id":        grant.GrantId,
-			"user_id":   grant.UserId,
-			"client_id": grant.ClientId,
+			"id":        code.GrantId,
+			"user_id":   code.UserId,
+			"client_id": in.ClientId,
 		})
 		if err != nil {
 			return zero, fmt.Errorf("insert the refresh grant: %w", err)
 		}
-		return grant, nil
+		return redeemAuthorizationCodeResult{
+			Redeemed: true,
+			GrantId:  code.GrantId,
+			UserId:   code.UserId,
+		}, nil
 	})
-}
-
-func revokeGrantForCode(
-	ctx context.Context, pool *pgxpool.Pool, hash string,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		_, err := tx.Exec(ctx, `
-			DELETE FROM refresh_grants
-			WHERE id = (
-				SELECT grant_id
-				FROM authorization_codes
-				WHERE code_hash = @code_hash AND used = true
-			)
-		`, pgx.NamedArgs{"code_hash": hash})
-		return err
-	})
+	if err != nil {
+		return redeemAuthorizationCodeResult{}, err
+	}
+	if !out.Redeemed {
+		return redeemAuthorizationCodeResult{}, errInvalidGrant
+	}
+	return out, nil
 }
 
 type rotateRefreshGrantResult struct {
-	Id       uuid.UUID
+	Rotated  bool
 	UserId   uuid.UUID
-	ClientId string
 	Rotation int
 }
 
@@ -1469,17 +1394,17 @@ func rotateRefreshGrant(
 	ctx context.Context, pool *pgxpool.Pool,
 	grantId uuid.UUID, clientId string, rotation int,
 ) (rotateRefreshGrantResult, error) {
-	type rotateRefreshGrantRow struct {
+	type refreshGrantRow struct {
 		UserId   uuid.UUID
 		ClientId string
 		Rotation int
 	}
 
-	return withDSQLTransactionResult(ctx, pool, func(
+	out, err := withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) (rotateRefreshGrantResult, error) {
 		var zero rotateRefreshGrantResult
-		row, err := queryExactlyOneStruct[rotateRefreshGrantRow](ctx, tx, `
+		row, err := queryExactlyOneStruct[refreshGrantRow](ctx, tx, `
 			UPDATE refresh_grants
 			SET rotation = rotation + 1
 			WHERE id = @id AND rotation = @rotation
@@ -1488,35 +1413,31 @@ func rotateRefreshGrant(
 			"id":       grantId,
 			"rotation": rotation,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return zero, errInvalidGrant
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return zero, fmt.Errorf("rotate the refresh grant: %w", err)
 		}
-		if err != nil {
-			return zero, err
+		if err == nil && (clientId == "" || clientId == row.ClientId) {
+			return rotateRefreshGrantResult{
+				Rotated:  true,
+				UserId:   row.UserId,
+				Rotation: row.Rotation,
+			}, nil
 		}
-		if clientId != "" && clientId != row.ClientId {
-			return zero, errInvalidGrant
-		}
-		return rotateRefreshGrantResult{
-			Id:       grantId,
-			UserId:   row.UserId,
-			ClientId: row.ClientId,
-			Rotation: row.Rotation,
-		}, nil
-	})
-}
-
-func revokeGrant(
-	ctx context.Context, pool *pgxpool.Pool, grantId uuid.UUID,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		_, err := tx.Exec(ctx,
+		_, err = tx.Exec(ctx,
 			"DELETE FROM refresh_grants WHERE id = @id",
 			pgx.NamedArgs{"id": grantId})
-		return err
+		if err != nil {
+			return zero, fmt.Errorf("revoke the refresh grant: %w", err)
+		}
+		return zero, nil
 	})
+	if err != nil {
+		return rotateRefreshGrantResult{}, err
+	}
+	if !out.Rotated {
+		return rotateRefreshGrantResult{}, errInvalidGrant
+	}
+	return out, nil
 }
 
 func authorizeClient(
