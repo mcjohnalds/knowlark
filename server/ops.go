@@ -32,7 +32,7 @@ func handleOpsPayload(
 func handleMigrateOpsPayload(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 ) (string, error) {
-	if err := migrateDsql(ctx, pool, log, migrateDsqlOptions{}); err != nil {
+	if err := migrateDSQL(ctx, pool, log, migrateDSQLOptions{}); err != nil {
 		return "", err
 	}
 	return "migrated", nil

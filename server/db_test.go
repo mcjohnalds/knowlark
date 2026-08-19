@@ -62,8 +62,8 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
-	opts := migrateDsqlOptions{SkipIndexes: true}
-	if err := migrateDsql(ctx, pool, newLogger(io.Discard), opts); err != nil {
+	opts := migrateDSQLOptions{SkipIndexes: true}
+	if err := migrateDSQL(ctx, pool, newLogger(io.Discard), opts); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
@@ -119,8 +119,8 @@ func TestMigrateRunsTwice(t *testing.T) {
 	pool := testDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
-	opts := migrateDsqlOptions{SkipIndexes: true}
-	if err := migrateDsql(ctx, pool, newLogger(io.Discard), opts); err != nil {
+	opts := migrateDSQLOptions{SkipIndexes: true}
+	if err := migrateDSQL(ctx, pool, newLogger(io.Discard), opts); err != nil {
 		t.Fatal(err)
 	}
 }

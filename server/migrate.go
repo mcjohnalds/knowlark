@@ -14,13 +14,13 @@ import (
 
 const dsqlMigrateTimeout = 5 * time.Minute
 
-type migrateDsqlOptions struct {
+type migrateDSQLOptions struct {
 	SkipIndexes bool
 }
 
-func migrateDsql(
+func migrateDSQL(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts migrateDsqlOptions,
+	opts migrateDSQLOptions,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, dsqlMigrateTimeout)
 	defer cancel()
@@ -35,15 +35,15 @@ func migrateDsql(
 	if err != nil {
 		return fmt.Errorf("create schema_version: %w", err)
 	}
-	current, err := readDsqlVersion(ctx, pool)
+	current, err := readDSQLVersion(ctx, pool)
 	if err != nil {
 		return err
 	}
 
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
-		{8, runDsqlMigration8},
-		{9, runDsqlMigration9},
+		{8, runDSQLMigration8},
+		{9, runDSQLMigration9},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -52,7 +52,7 @@ func migrateDsql(
 		if err := m.run(ctx, pool, log, opts); err != nil {
 			return fmt.Errorf("dsqlMigration %d: %w", m.version, err)
 		}
-		if err := writeDsqlVersion(ctx, pool, log, m.version); err != nil {
+		if err := writeDSQLVersion(ctx, pool, log, m.version); err != nil {
 			return err
 		}
 	}
@@ -62,13 +62,13 @@ func migrateDsql(
 type dsqlMigration struct {
 	version int
 	run     func(
-		context.Context, *pgxpool.Pool, *slog.Logger, migrateDsqlOptions,
+		context.Context, *pgxpool.Pool, *slog.Logger, migrateDSQLOptions,
 	) error
 }
 
-func runDsqlMigration8(
+func runDSQLMigration8(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts migrateDsqlOptions,
+	opts migrateDSQLOptions,
 ) error {
 	err := executeDSQLDDLWithRetry(ctx, pool, []string{
 		"DROP TABLE IF EXISTS users",
@@ -162,23 +162,23 @@ func runDsqlMigration8(
 	if opts.SkipIndexes {
 		return nil
 	}
-	err = createDsqlIndex(
+	err = createDSQLIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
 		return err
 	}
-	err = createDsqlIndex(
+	err = createDSQLIndex(
 		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
 	}
-	return createDsqlIndex(
+	return createDSQLIndex(
 		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
-func runDsqlMigration9(
+func runDSQLMigration9(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts migrateDsqlOptions,
+	opts migrateDSQLOptions,
 ) error {
 	err := executeDSQLDDLWithRetry(ctx, pool, []string{
 		"DROP TABLE IF EXISTS attempts",
@@ -220,21 +220,21 @@ func runDsqlMigration9(
 	if opts.SkipIndexes {
 		return nil
 	}
-	err = createDsqlIndex(
+	err = createDSQLIndex(
 		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
 		return err
 	}
-	err = createDsqlIndex(
+	err = createDSQLIndex(
 		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
 	}
-	return createDsqlIndex(
+	return createDSQLIndex(
 		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
-func createDsqlIndex(
+func createDSQLIndex(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 	name string, target string,
 ) error {
@@ -277,7 +277,7 @@ func createDsqlIndex(
 	return fmt.Errorf("index %s build failed", name)
 }
 
-func readDsqlVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+func readDSQLVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	version, err := queryExactlyOneRow[int](
 		ctx, pool, "SELECT version FROM schema_version WHERE id = 1", nil)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -289,7 +289,7 @@ func readDsqlVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	return version, nil
 }
 
-func writeDsqlVersion(
+func writeDSQLVersion(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, version int,
 ) error {
 	err := executeDSQLWithRetry(ctx, pool, `
