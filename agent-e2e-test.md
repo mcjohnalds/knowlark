@@ -8,16 +8,14 @@ Use `agent-browser --headless`. Never open a page in the user's browser.
 Always run `@modelcontextprotocol/inspector` with the `--cli` flag or else it
 will open in a web browser.
 
-## 1. Read the stack outputs
+## 1. Read the Terraform outputs
 
 ```
 export AWS_PROFILE=sandbox
 region=us-west-2
 base=https://cram-mcp.sandbox.adowen.com
 user=test@cram-mcp.sandbox.adowen.com
-cid=$(aws cloudformation describe-stacks --region $region --stack-name cram \
-  --output text \
-  --query "Stacks[0].Outputs[?OutputKey=='InspectorClientId'].OutputValue")
+cid=$(terraform -chdir=terraform output -raw inspector_client_id)
 ```
 
 ## 2. Build the authorize URL
