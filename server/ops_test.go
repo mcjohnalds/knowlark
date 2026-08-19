@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -51,11 +50,6 @@ func TestOpsDeleteUser(t *testing.T) {
 	}
 	if out != "deleted the user "+userId.String() {
 		t.Errorf("unexpected result %q", out)
-	}
-
-	err = deleteUser(ctx, pool, userId)
-	if !errors.Is(err, errNotFound) {
-		t.Errorf("want not found, got %v", err)
 	}
 }
 

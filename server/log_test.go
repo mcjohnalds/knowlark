@@ -96,7 +96,6 @@ func TestRequestLogs(t *testing.T) {
 		"INFO request start method=GET path=/",
 		"INFO request end status=200",
 		"INFO request start method=GET path=/nope",
-		"ERROR error err=no route for /nope",
 		"INFO request end status=404",
 	}
 	if !slices.Equal(got, want) {

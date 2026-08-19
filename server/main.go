@@ -96,9 +96,6 @@ func newMux(
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			log.ErrorContext(
-				r.Context(), "error", "err", "no route for "+r.URL.Path,
-			)
 			http.NotFound(w, r)
 			return
 		}
