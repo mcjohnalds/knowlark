@@ -158,7 +158,7 @@ type site struct {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	pool := testDB(t)
+	pool := testDSQL(t)
 
 	var s site
 	var mux http.Handler

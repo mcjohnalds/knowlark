@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var db *pgxpool.Pool
+var dsqlPool *pgxpool.Pool
 
 func main() {
 	log := newLogger(os.Stdout)
@@ -61,14 +61,14 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	db, err = openDSQL(ctx, dsqlHost)
+	dsqlPool, err = openDSQL(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	defer db.Close()
+	defer dsqlPool.Close()
 
-	handler := newMux(cfg, db, sesv2.NewFromConfig(awsCfg), log)
+	handler := newMux(cfg, dsqlPool, sesv2.NewFromConfig(awsCfg), log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)

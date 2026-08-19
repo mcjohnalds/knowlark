@@ -23,7 +23,7 @@ func ops(
 
 func TestOpsMigrate(t *testing.T) {
 	t.Parallel()
-	pool := testDB(t)
+	pool := testDSQL(t)
 	out, err := ops(t, pool, map[string]string{"command": "migrate"})
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestOpsMigrate(t *testing.T) {
 
 func TestOpsDeleteUser(t *testing.T) {
 	t.Parallel()
-	pool := testDB(t)
+	pool := testDSQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 
@@ -62,7 +62,7 @@ func TestOpsDeleteUser(t *testing.T) {
 
 func TestOpsRejections(t *testing.T) {
 	t.Parallel()
-	pool := testDB(t)
+	pool := testDSQL(t)
 	payloads := []map[string]string{
 		{"command": "delete-user", "userId": "not-a-uuid"},
 		{"command": "delete-user", "userId": uuid.NewString()},

@@ -23,24 +23,24 @@ const (
 )
 
 var (
-	testDBOnce sync.Once
-	testDBPool *pgxpool.Pool
-	testDBErr  error
+	testDSQLOnce sync.Once
+	testDSQLPool *pgxpool.Pool
+	testDSQLErr  error
 )
 
-func testDB(t *testing.T) *pgxpool.Pool {
+func testDSQL(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	testDBOnce.Do(func() {
-		testDBPool, testDBErr = openTestDB()
-		db = testDBPool
+	testDSQLOnce.Do(func() {
+		testDSQLPool, testDSQLErr = openTestDSQL()
+		dsqlPool = testDSQLPool
 	})
-	if testDBErr != nil {
-		t.Fatalf("no test cluster: %v", testDBErr)
+	if testDSQLErr != nil {
+		t.Fatalf("no test cluster: %v", testDSQLErr)
 	}
-	return testDBPool
+	return testDSQLPool
 }
 
-func openTestDB() (*pgxpool.Pool, error) {
+func openTestDSQL() (*pgxpool.Pool, error) {
 	endpoint := os.Getenv("TEST_CLUSTER_ENDPOINT")
 	if endpoint == "" {
 		return nil, errors.New("TEST_CLUSTER_ENDPOINT is not set")
@@ -67,7 +67,7 @@ func openTestDB() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
-	if err := warmDB(ctx, pool); err != nil {
+	if err := warmDSQL(ctx, pool); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("warm pool: %w", err)
 	}
@@ -92,9 +92,9 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-// warmDB acquires idle database connections. We need to acquire ahead of time
+// warmDSQL acquires idle database connections. We need to acquire ahead of time
 // or else queries would time out.
-func warmDB(ctx context.Context, pool *pgxpool.Pool) error {
+func warmDSQL(ctx context.Context, pool *pgxpool.Pool) error {
 	conns := make([]*pgxpool.Conn, testConns)
 	errs := make([]error, testConns)
 	var wg sync.WaitGroup
@@ -116,7 +116,7 @@ func warmDB(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 func TestMigrateRunsTwice(t *testing.T) {
-	pool := testDB(t)
+	pool := testDSQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 	opts := migrateDSQLOptions{SkipIndexes: true}
@@ -127,7 +127,7 @@ func TestMigrateRunsTwice(t *testing.T) {
 
 func TestDeleteUser(t *testing.T) {
 	t.Parallel()
-	pool := testDB(t)
+	pool := testDSQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
 	defer cancel()
 

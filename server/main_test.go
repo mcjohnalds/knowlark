@@ -37,7 +37,7 @@ func asUser(userId string) mcp.Middleware {
 func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	testDB(t)
+	testDSQL(t)
 	ct, st := mcp.NewInMemoryTransports()
 	server := newServer(newLogger(io.Discard))
 	server.AddReceivingMiddleware(asUser(uuid.NewString()))
@@ -170,7 +170,7 @@ func callToolQuizNext(t *testing.T, cs *mcp.ClientSession) string {
 
 func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	t.Helper()
-	_, err := db.Exec(context.Background(), `
+	_, err := dsqlPool.Exec(context.Background(), `
 		UPDATE attempts SET created_at = @created_at WHERE id = @id
 	`, pgx.NamedArgs{
 		"created_at": at,

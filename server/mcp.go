@@ -318,7 +318,7 @@ func handleQuizNextToolCall(
 	var topics []quizTopic
 	var concepts []quizConcept
 	var attempts []quizAttempt
-	err = withDSQLTransaction(ctx, db, func(
+	err = withDSQLTransaction(ctx, dsqlPool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		var err error
@@ -373,7 +373,7 @@ func handleTopicListToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	topics, err := listTopics(ctx, db, userId)
+	topics, err := listTopics(ctx, dsqlPool, userId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
@@ -401,7 +401,7 @@ func handleTopicGetToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	topic, err := getTopic(ctx, db, userId, topicId)
+	topic, err := getTopic(ctx, dsqlPool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -430,7 +430,7 @@ func handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := createTopic(ctx, db, userId, in.Name, in.Content)
+	topicId, err := createTopic(ctx, dsqlPool, userId, in.Name, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
@@ -457,7 +457,7 @@ func handleTopicUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = updateTopic(ctx, db, updateTopicOptions{
+	err = updateTopic(ctx, dsqlPool, updateTopicOptions{
 		UserId:    userId,
 		TopicId:   topicId,
 		Name:      in.Name,
@@ -488,7 +488,7 @@ func handleTopicDeleteToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = deleteTopic(ctx, db, userId, topicId)
+	err = deleteTopic(ctx, dsqlPool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -514,7 +514,7 @@ func handleConceptCreateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	conceptId, err := createConcept(ctx, db, userId, topicId, in.Name)
+	conceptId, err := createConcept(ctx, dsqlPool, userId, topicId, in.Name)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -541,7 +541,7 @@ func handleConceptGetToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	concept, err := getConcept(ctx, db, userId, conceptId)
+	concept, err := getConcept(ctx, dsqlPool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -577,7 +577,7 @@ func handleConceptListToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	concepts, err := listConcepts(ctx, db, userId, topicId)
+	concepts, err := listConcepts(ctx, dsqlPool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -609,7 +609,7 @@ func handleConceptUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	err = updateConcept(ctx, db, userId, conceptId, in.Name)
+	err = updateConcept(ctx, dsqlPool, userId, conceptId, in.Name)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -634,7 +634,7 @@ func handleConceptDeleteToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	err = deleteConcept(ctx, db, userId, conceptId)
+	err = deleteConcept(ctx, dsqlPool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -661,7 +661,7 @@ func handleAttemptCreateToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attemptId, err := createAttempt(ctx, db, createAttemptOptions{
+	attemptId, err := createAttempt(ctx, dsqlPool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
@@ -698,7 +698,7 @@ func handleAttemptListToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attempts, err := listAttempts(ctx, db, userId, conceptId)
+	attempts, err := listAttempts(ctx, dsqlPool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -730,7 +730,7 @@ func handleAttemptUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
-	err = updateAttempt(ctx, db, userId, attemptId, in.Score)
+	err = updateAttempt(ctx, dsqlPool, userId, attemptId, in.Score)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
