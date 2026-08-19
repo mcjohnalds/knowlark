@@ -1,7 +1,3 @@
-// The CloudFront signature needs the Authorization header, so the caller's
-// bearer token moves to X-Forwarded-Authorization. The signature also covers
-// the body, so this function adds x-amz-content-sha256. On the way back, the
-// function URL renames WWW-Authenticate, and this function renames it back.
 "use strict";
 
 const crypto = require("crypto");
