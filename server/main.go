@@ -136,6 +136,7 @@ func cors(next http.Handler) http.Handler {
 			"Access-Control-Expose-Headers",
 			"Mcp-Session-Id, WWW-Authenticate",
 		)
+		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
