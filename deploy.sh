@@ -13,10 +13,6 @@ die() {
   exit 1
 }
 
-tf() {
-  terraform -chdir=terraform "$@"
-}
-
 cd "$(dirname "$0")" || die "cannot find the repo"
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
@@ -42,16 +38,24 @@ echo "Building."
 ./build.sh || die "build failed"
 
 echo "Deploying."
-tf init -input=false -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$region" || die "terraform init failed"
-tf apply -input=false -auto-approve -var "region=$region" \
-  -var "domain_name=$domain" || die "terraform apply failed"
+terraform -chdir=terraform init -input=false \
+  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  die "terraform init failed"
+terraform -chdir=terraform apply -input=false -auto-approve \
+  -var "region=$region" -var "domain_name=$domain" ||
+  die "terraform apply failed"
 
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "migrate failed"
 
-test_bucket=$(tf output -raw test_bucket) || die "missing an output"
-inspector=$(tf output -raw inspector_client_id) || die "missing an output"
+test_bucket=$(terraform -chdir=terraform output -raw test_bucket) ||
+  die "missing an output"
+inspector=$(terraform -chdir=terraform output -raw inspector_client_id) ||
+  die "missing an output"
+mcp_url=$(terraform -chdir=terraform output -raw mcp_url) ||
+  die "missing an output"
+sign_in_url=$(terraform -chdir=terraform output -raw sign_in_url) ||
+  die "missing an output"
 
 echo "Uploading the client ID metadata document for MCP Inspector."
 jq --arg id "$inspector" '{client_id: $id} + .' mcp-inspector.json \
@@ -61,6 +65,6 @@ aws s3 cp build/client-doc.json "s3://$test_bucket/mcp-inspector.json" \
   die "cannot upload the inspector document"
 
 echo
-echo "MCP endpoint:        $(tf output -raw mcp_url)"
-echo "Sign in:             $(tf output -raw sign_in_url)"
+echo "MCP endpoint:        $mcp_url"
+echo "Sign in:             $sign_in_url"
 echo "Inspector client id: $inspector"

@@ -14,10 +14,6 @@ die() {
   exit 1
 }
 
-tf() {
-  terraform -chdir=terraform "$@"
-}
-
 cd "$(dirname "$0")" || die "cannot find the repo"
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
@@ -38,13 +34,15 @@ account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
 state_bucket=cram-tfstate-$account-$region
 
-tf fmt -check -recursive >/dev/null || die "terraform fmt failed"
-tf init -input=false -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$region" >/dev/null ||
-  die "terraform init failed"
-tf validate >/dev/null || die "terraform validate failed"
+terraform -chdir=terraform fmt -check -recursive >/dev/null ||
+  die "terraform fmt failed"
+terraform -chdir=terraform init -input=false \
+  -backend-config="bucket=$state_bucket" -backend-config="region=$region" \
+  >/dev/null || die "terraform init failed"
+terraform -chdir=terraform validate >/dev/null ||
+  die "terraform validate failed"
 
-bucket=$(tf output -raw artifacts_bucket) ||
+bucket=$(terraform -chdir=terraform output -raw artifacts_bucket) ||
   die "cannot read the artifacts bucket name"
 
 # We run `go test` in AWS because it massively speeds up the tests.
