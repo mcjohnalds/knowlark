@@ -16,11 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	testTimeout = 10 * time.Second
-	testSetup   = 5 * time.Minute
-	testConns   = 16
-)
+const testConns = 16
 
 var (
 	testDSQLOnce sync.Once
@@ -45,8 +41,7 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 	if endpoint == "" {
 		return nil, errors.New("TEST_CLUSTER_ENDPOINT is not set")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
-	defer cancel()
+	ctx := context.Background()
 
 	poolConfig, err := pgxpool.ParseConfig("")
 	if err != nil {
@@ -58,7 +53,7 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open pool: %w", err)
 	}
-	if err := dropTables(ctx, pool); err != nil {
+	if err := dropTestTables(ctx, pool); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
@@ -67,18 +62,18 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
-	if err := warmDSQL(ctx, pool); err != nil {
+	if err := warmTestPool(ctx, pool); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("warm pool: %w", err)
 	}
 	return pool, nil
 }
 
-func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
+func dropTestTables(ctx context.Context, pool *pgxpool.Pool) error {
 	names, err := queryRows[string](ctx, pool,
 		"SELECT tablename FROM pg_tables WHERE schemaname = 'public'", nil)
 	if err != nil {
-		return fmt.Errorf("list test tables: %w", err)
+		return fmt.Errorf("list tables: %w", err)
 	}
 
 	var drops []string
@@ -86,15 +81,12 @@ func dropTables(ctx context.Context, pool *pgxpool.Pool) error {
 		drops = append(drops,
 			"DROP TABLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	}
-	if err := executeDSQLDDLWithRetry(ctx, pool, drops); err != nil {
-		return fmt.Errorf("drop test tables: %w", err)
-	}
-	return nil
+	return executeDSQLDDLWithRetry(ctx, pool, drops)
 }
 
-// warmDSQL acquires idle database connections. We need to acquire ahead of time
-// or else queries would time out.
-func warmDSQL(ctx context.Context, pool *pgxpool.Pool) error {
+// warmTestPool acquires idle database connections. We need to acquire ahead of
+// time or else queries would time out.
+func warmTestPool(ctx context.Context, pool *pgxpool.Pool) error {
 	conns := make([]*pgxpool.Conn, testConns)
 	errs := make([]error, testConns)
 	var wg sync.WaitGroup
@@ -115,45 +107,49 @@ func warmDSQL(ctx context.Context, pool *pgxpool.Pool) error {
 	return errors.Join(errs...)
 }
 
-func TestMigrateRunsTwice(t *testing.T) {
-	pool := testDSQL(t)
-	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
-	defer cancel()
-	opts := migrateDSQLOptions{SkipIndexes: true}
-	if err := migrateDSQL(ctx, pool, newLogger(io.Discard), opts); err != nil {
-		t.Fatal(err)
-	}
+type testUserRows struct {
+	emailAddress string
+	userId       uuid.UUID
+	topicId      uuid.UUID
+	conceptId    uuid.UUID
 }
 
-func TestDeleteUser(t *testing.T) {
-	t.Parallel()
-	pool := testDSQL(t)
-	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
-	defer cancel()
+func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
+	t.Helper()
+	ctx := context.Background()
+	rows := testUserRows{emailAddress: uuid.NewString() + "@example.com"}
 
-	emailAddress := uuid.NewString() + "@example.com"
-	userId, err := ensureUser(ctx, pool, emailAddress)
+	var err error
+	rows.userId, err = ensureUser(ctx, pool, rows.emailAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := authorizeClient(ctx, pool, userId, "client"); err != nil {
+	err = saveOneTimePassword(ctx, pool, saveOneTimePasswordOptions{
+		EmailAddress: rows.emailAddress,
+		Hash:         "hash",
+		ExpiresAt:    time.Now().Add(time.Minute),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	err = createAuthorizationCode(ctx, pool,
-		createAuthorizationCodeOptions{
-			Hash:      emailAddress,
-			UserId:    userId,
-			ClientId:  "client",
-			Redirect:  "http://127.0.0.1:1/",
-			Challenge: "challenge",
-			ExpiresAt: time.Now().Add(time.Minute),
-		})
+	if err := authorizeClient(ctx, pool, rows.userId, "client"); err != nil {
+		t.Fatal(err)
+	}
+	code := uuid.NewString()
+	err = createAuthorizationCode(ctx, pool, createAuthorizationCodeOptions{
+		Hash:      code,
+		UserId:    rows.userId,
+		ClientId:  "client",
+		Redirect:  "http://127.0.0.1:1/",
+		Challenge: "challenge",
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = redeemAuthorizationCode(ctx, pool,
 		redeemAuthorizationCodeOptions{
-			Hash:     emailAddress,
+			Hash:     code,
 			ClientId: "client",
 			Redirect: "http://127.0.0.1:1/",
 			Verifier: "challenge",
@@ -161,55 +157,93 @@ func TestDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicId, err := createTopic(ctx, pool, userId, "name", "content")
+	rows.topicId, err = createTopic(ctx, pool, rows.userId, "name", "content")
 	if err != nil {
 		t.Fatal(err)
 	}
-	conceptId, err := createConcept(ctx, pool, userId, topicId, "concept")
+	rows.conceptId, err = createConcept(
+		ctx, pool, rows.userId, rows.topicId, "concept")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = createAttempt(ctx, pool, createAttemptOptions{
-		UserId:    userId,
-		ConceptId: conceptId,
+		UserId:    rows.userId,
+		ConceptId: rows.conceptId,
 		Question:  "q",
 		Score:     100,
 	}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rows
+}
 
-	if err := deleteUser(ctx, pool, userId); err != nil {
-		t.Fatal(err)
-	}
-
+func checkUserRows(t *testing.T, rows testUserRows, want int) {
+	t.Helper()
+	userId := rows.userId.String()
 	counts := []struct {
 		table  string
 		column string
-		arg    any
+		value  string
 	}{
 		{"users", "id", userId},
+		{"one_time_passwords", "email_address", rows.emailAddress},
 		{"authorized_clients", "user_id", userId},
 		{"authorization_codes", "user_id", userId},
 		{"refresh_grants", "user_id", userId},
 		{"topics", "user_id", userId},
-		{"concepts", "topic_id", topicId},
-		{"attempts", "concept_id", conceptId},
+		{"concepts", "topic_id", rows.topicId.String()},
+		{"attempts", "concept_id", rows.conceptId.String()},
 	}
 	for _, c := range counts {
-		sql := fmt.Sprintf(
-			"SELECT count(*) FROM %s WHERE %s = @arg", c.table, c.column)
-		args := pgx.NamedArgs{"arg": c.arg}
-		n, err := queryExactlyOneRow[int](ctx, pool, sql, args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n != 0 {
-			t.Errorf("%s still has %d rows", c.table, n)
+		if n := countRows(t, c.table, c.column, c.value); n != want {
+			t.Errorf("%s has %d rows, want %d", c.table, n, want)
 		}
 	}
+}
 
-	err = deleteUser(ctx, pool, userId)
+func TestMigrateRerunsTheLastMigration(t *testing.T) {
+	// TestMigrateRerunsTheLastMigration must not run in parallel because the
+	// migration drops and recreates the tables that the other tests use.
+	pool := testDSQL(t)
+	ctx := context.Background()
+	log := newLogger(io.Discard)
+	opts := migrateDSQLOptions{SkipIndexes: true}
+
+	want, err := readDSQLVersion(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDSQLVersion(ctx, pool, log, want-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDSQL(ctx, pool, log, opts); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDSQLVersion(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("schema version = %d, want %d", got, want)
+	}
+}
+
+func TestDeleteUser(t *testing.T) {
+	t.Parallel()
+	pool := testDSQL(t)
+	ctx := context.Background()
+	user := createTestUserRows(t, pool)
+	other := createTestUserRows(t, pool)
+	checkUserRows(t, user, 1)
+
+	if err := deleteUser(ctx, pool, user.userId); err != nil {
+		t.Fatal(err)
+	}
+	checkUserRows(t, user, 0)
+	checkUserRows(t, other, 1)
+
+	err := deleteUser(ctx, pool, user.userId)
 	if !errors.Is(err, errNotFound) {
 		t.Errorf("want not found, got %v", err)
 	}

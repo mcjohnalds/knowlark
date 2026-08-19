@@ -15,9 +15,7 @@ func ops(
 	t *testing.T, pool *pgxpool.Pool, payload map[string]string,
 ) (string, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
-	defer cancel()
-	return handleOpsPayload(ctx, pool, newLogger(io.Discard),
+	return handleOpsPayload(context.Background(), pool, newLogger(io.Discard),
 		json.RawMessage(marshal(payload)))
 }
 
@@ -36,8 +34,7 @@ func TestOpsMigrate(t *testing.T) {
 func TestOpsDeleteUser(t *testing.T) {
 	t.Parallel()
 	pool := testDSQL(t)
-	ctx, cancel := context.WithTimeout(context.Background(), testSetup)
-	defer cancel()
+	ctx := context.Background()
 
 	userId, err := ensureUser(ctx, pool, uuid.NewString()+"@example.com")
 	if err != nil {

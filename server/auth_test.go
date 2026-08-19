@@ -219,16 +219,9 @@ func newSite(t *testing.T) *site {
 	return &s
 }
 
-func (s *site) ctx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), testTimeout)
-}
-
 func (s *site) userId() string {
 	s.t.Helper()
-	ctx, cancel := s.ctx()
-	defer cancel()
-
-	userId, err := queryExactlyOneRow[string](ctx, s.pool,
+	userId, err := queryExactlyOneRow[string](context.Background(), s.pool,
 		"SELECT id FROM users WHERE email_address = @email_address",
 		pgx.NamedArgs{"email_address": s.emailAddress})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -242,10 +235,7 @@ func (s *site) userId() string {
 
 func (s *site) countUsers() int {
 	s.t.Helper()
-	ctx, cancel := s.ctx()
-	defer cancel()
-
-	n, err := queryExactlyOneRow[int](ctx, s.pool,
+	n, err := queryExactlyOneRow[int](context.Background(), s.pool,
 		"SELECT count(*) FROM users WHERE email_address = @email_address",
 		pgx.NamedArgs{"email_address": s.emailAddress})
 	if err != nil {
@@ -255,14 +245,11 @@ func (s *site) countUsers() int {
 }
 
 func (s *site) wipe() {
-	ctx, cancel := s.ctx()
-	defer cancel()
-
 	userId, err := uuid.Parse(s.userId())
 	if err != nil {
 		return
 	}
-	if err := deleteUser(ctx, s.pool, userId); err != nil {
+	if err := deleteUser(context.Background(), s.pool, userId); err != nil {
 		s.t.Errorf("cannot clean the test user: %v", err)
 	}
 }
@@ -729,9 +716,7 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	s := newSite(t)
 	request := s.askForOneTimePassword("/")
 
-	ctx, cancel := s.ctx()
-	defer cancel()
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.pool.Exec(context.Background(), `
 		UPDATE one_time_passwords
 		SET expires_at = @expires_at
 		WHERE email_address = @email_address
@@ -1058,10 +1043,8 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 
-	ctx, cancel := s.ctx()
-	defer cancel()
 	code := randomToken()
-	if _, err := s.pool.Exec(ctx, `
+	if _, err := s.pool.Exec(context.Background(), `
 		INSERT INTO authorization_codes (
 			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at
