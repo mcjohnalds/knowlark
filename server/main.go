@@ -147,7 +147,7 @@ func cors(next http.Handler) http.Handler {
 	})
 }
 
-func marshal(v any) string {
+func marshalJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
 		panic(err)

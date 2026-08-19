@@ -36,11 +36,11 @@ func asUser(userId string) mcp.Middleware {
 	}
 }
 
-func connect(t *testing.T) *mcp.ClientSession {
+func connectTestMCP(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	server := newServer(testDSQL(t), newLogger(io.Discard))
+	server := newMCPServer(testDSQL(t), newLogger(io.Discard))
 	server.AddReceivingMiddleware(asUser(uuid.NewString()))
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
@@ -58,7 +58,7 @@ func connect(t *testing.T) *mcp.ClientSession {
 	return cs
 }
 
-func call(
+func callTool(
 	t *testing.T, cs *mcp.ClientSession, name string, args map[string]any,
 ) *mcp.CallToolResult {
 	t.Helper()
@@ -72,7 +72,7 @@ func call(
 	return res
 }
 
-func text(t *testing.T, res *mcp.CallToolResult) string {
+func resultText(t *testing.T, res *mcp.CallToolResult) string {
 	t.Helper()
 	if len(res.Content) != 1 {
 		t.Fatalf("want one content block, got %d", len(res.Content))
@@ -84,9 +84,9 @@ func text(t *testing.T, res *mcp.CallToolResult) string {
 	return tc.Text
 }
 
-func id(t *testing.T, res *mcp.CallToolResult, key string) string {
+func resultId(t *testing.T, res *mcp.CallToolResult, key string) string {
 	t.Helper()
-	body := text(t, res)
+	body := resultText(t, res)
 	var m map[string]string
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("%s: %v", body, err)
@@ -99,8 +99,8 @@ func id(t *testing.T, res *mcp.CallToolResult, key string) string {
 
 func expectToolError(t *testing.T, cs *mcp.ClientSession, c toolCase) {
 	t.Helper()
-	res := call(t, cs, c.tool, c.args)
-	got := text(t, res)
+	res := callTool(t, cs, c.tool, c.args)
+	got := resultText(t, res)
 	if !res.IsError || !strings.Contains(got, c.want) {
 		t.Errorf("%s = %q, want an error containing %q", c.tool, got, c.want)
 	}
@@ -122,7 +122,7 @@ func createTestTopic(
 	t *testing.T, cs *mcp.ClientSession, name, content string,
 ) string {
 	t.Helper()
-	return id(t, call(t, cs, "topic_create",
+	return resultId(t, callTool(t, cs, "topic_create",
 		map[string]any{"name": name, "content": content}), "topic_id")
 }
 
@@ -130,7 +130,7 @@ func createTestConcept(
 	t *testing.T, cs *mcp.ClientSession, topicId, name string,
 ) string {
 	t.Helper()
-	return id(t, call(t, cs, "concept_create",
+	return resultId(t, callTool(t, cs, "concept_create",
 		map[string]any{"topic_id": topicId, "name": name}), "concept_id")
 }
 
@@ -138,7 +138,7 @@ func createTestAttempt(
 	t *testing.T, cs *mcp.ClientSession, conceptId string, score int,
 ) string {
 	t.Helper()
-	return id(t, call(t, cs, "attempt_create", map[string]any{
+	return resultId(t, callTool(t, cs, "attempt_create", map[string]any{
 		"concept_id": conceptId,
 		"question":   fmt.Sprintf("q%d", score),
 		"score":      score,
@@ -149,13 +149,13 @@ func getTestTopic(
 	t *testing.T, cs *mcp.ClientSession, topicId string,
 ) string {
 	t.Helper()
-	return text(t, call(t, cs, "topic_get",
+	return resultText(t, callTool(t, cs, "topic_get",
 		map[string]any{"topic_id": topicId}))
 }
 
 func exhaustTopic(t *testing.T, cs *mcp.ClientSession, topicId string) {
 	t.Helper()
-	call(t, cs, "topic_update", map[string]any{
+	callTool(t, cs, "topic_update", map[string]any{
 		"topic_id":  topicId,
 		"name":      "t",
 		"content":   "c",
@@ -165,7 +165,7 @@ func exhaustTopic(t *testing.T, cs *mcp.ClientSession, topicId string) {
 
 func quizNext(t *testing.T, cs *mcp.ClientSession) string {
 	t.Helper()
-	got := text(t, call(t, cs, "quiz_next", nil))
+	got := resultText(t, callTool(t, cs, "quiz_next", nil))
 	if strings.ContainsAny(got, "$~") {
 		t.Fatalf("quiz next did not format the instruction: %q", got)
 	}
@@ -185,7 +185,7 @@ func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	}
 }
 
-func idCases(topicId, conceptId, attemptId string) []toolCase {
+func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 	return []toolCase{
 		{
 			"topic_get",
@@ -350,12 +350,12 @@ func TestNextDueConcept(t *testing.T) {
 
 func TestTopicTools(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "Interchange fees", "Issuers charge...")
 
 	want := fmt.Sprintf(
 		`{"topics":[{"topic_id":%q,"name":"Interchange fees"}]}`, topicId)
-	if got := text(t, call(t, cs, "topic_list", nil)); got != want {
+	if got := resultText(t, callTool(t, cs, "topic_list", nil)); got != want {
 		t.Fatalf("topic list = %s, want %s", got, want)
 	}
 
@@ -366,7 +366,7 @@ func TestTopicTools(t *testing.T) {
 		t.Fatalf("topic get = %s, want %s", got, want)
 	}
 
-	if got := text(t, call(t, cs, "topic_update", map[string]any{
+	if got := resultText(t, callTool(t, cs, "topic_update", map[string]any{
 		"topic_id":  topicId,
 		"name":      "new name",
 		"content":   "new content",
@@ -385,14 +385,14 @@ func TestTopicTools(t *testing.T) {
 
 func TestConceptTools(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "Who pays the fee")
 
 	want := fmt.Sprintf(
 		`{"concepts":[{"concept_id":%q,"name":"Who pays the fee"}]}`,
 		conceptId)
-	if got := text(t, call(t, cs, "concept_list",
+	if got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId})); got != want {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}
@@ -400,12 +400,12 @@ func TestConceptTools(t *testing.T) {
 	want = fmt.Sprintf(
 		`{"concept_id":%q,"topic_id":%q,"name":"Who pays the fee"}`,
 		conceptId, topicId)
-	if got := text(t, call(t, cs, "concept_get",
+	if got := resultText(t, callTool(t, cs, "concept_get",
 		map[string]any{"concept_id": conceptId})); got != want {
 		t.Fatalf("concept get = %s, want %s", got, want)
 	}
 
-	if got := text(t, call(t, cs, "concept_update", map[string]any{
+	if got := resultText(t, callTool(t, cs, "concept_update", map[string]any{
 		"concept_id": conceptId,
 		"name":       "new name",
 	})); got != "Updated." {
@@ -415,7 +415,7 @@ func TestConceptTools(t *testing.T) {
 	want = fmt.Sprintf(
 		`{"concept_id":%q,"topic_id":%q,"name":"new name"}`,
 		conceptId, topicId)
-	if got := text(t, call(t, cs, "concept_get",
+	if got := resultText(t, callTool(t, cs, "concept_get",
 		map[string]any{"concept_id": conceptId})); got != want {
 		t.Fatalf("concept get = %s, want %s", got, want)
 	}
@@ -423,7 +423,7 @@ func TestConceptTools(t *testing.T) {
 
 func TestAttemptTools(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	failedId := createTestAttempt(t, cs, conceptId, 40)
@@ -433,7 +433,7 @@ func TestAttemptTools(t *testing.T) {
 	want := fmt.Sprintf(
 		`{"attempts":[{"attempt_id":%q,"question":"q40"},`+
 			`{"attempt_id":%q,"question":"q90"}]}`, failedId, passedId)
-	if got := text(t, call(t, cs, "attempt_list",
+	if got := resultText(t, callTool(t, cs, "attempt_list",
 		map[string]any{"concept_id": conceptId})); got != want {
 		t.Fatalf("attempt list = %s, want %s", got, want)
 	}
@@ -443,7 +443,7 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("quiz next = %q, want %q", got, want)
 	}
 
-	if got := text(t, call(t, cs, "attempt_update", map[string]any{
+	if got := resultText(t, callTool(t, cs, "attempt_update", map[string]any{
 		"attempt_id": passedId,
 		"score":      30,
 	})); got != "Updated." {
@@ -459,16 +459,17 @@ func TestAttemptTools(t *testing.T) {
 
 func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	attemptId := createTestAttempt(t, cs, conceptId, 90)
 
-	if got := text(t, call(t, cs, "topic_delete",
+	if got := resultText(t, callTool(t, cs, "topic_delete",
 		map[string]any{"topic_id": topicId})); got != "Deleted." {
 		t.Fatalf("topic delete = %q", got)
 	}
-	if got := text(t, call(t, cs, "topic_list", nil)); got != `{"topics":[]}` {
+	got := resultText(t, callTool(t, cs, "topic_list", nil))
+	if got != `{"topics":[]}` {
 		t.Errorf("topic list = %s, want no topics", got)
 	}
 	if n := countRows(t, "concepts", "id", conceptId); n != 0 {
@@ -487,16 +488,16 @@ func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
 
 func TestConceptDeleteRemovesAttempts(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	attemptId := createTestAttempt(t, cs, conceptId, 90)
 
-	if got := text(t, call(t, cs, "concept_delete",
+	if got := resultText(t, callTool(t, cs, "concept_delete",
 		map[string]any{"concept_id": conceptId})); got != "Deleted." {
 		t.Fatalf("concept delete = %q", got)
 	}
-	if got := text(t, call(t, cs, "concept_list",
+	if got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId})); got != `{"concepts":[]}` {
 		t.Errorf("concept list = %s, want no concepts", got)
 	}
@@ -513,7 +514,7 @@ func TestConceptDeleteRemovesAttempts(t *testing.T) {
 
 func TestQuizNext(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 
 	want := formatInstruction(instructionNoTopics)
 	if got := quizNext(t, cs); got != want {
@@ -548,7 +549,7 @@ func TestQuizNext(t *testing.T) {
 
 func TestQuizNextSkipsExhaustedTopics(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	firstId := createTestTopic(t, cs, "t", "c")
 	secondId := createTestTopic(t, cs, "t", "c")
 
@@ -566,45 +567,46 @@ func TestQuizNextSkipsExhaustedTopics(t *testing.T) {
 
 func TestToolsHideOtherUsersData(t *testing.T) {
 	t.Parallel()
-	owner := connect(t)
-	other := connect(t)
+	owner := connectTestMCP(t)
+	other := connectTestMCP(t)
 	topicId := createTestTopic(t, owner, "t", "c")
 	conceptId := createTestConcept(t, owner, topicId, "n")
 	attemptId := createTestAttempt(t, owner, conceptId, 90)
 
-	if got := text(t, call(t, other, "topic_list", nil)); got != `{"topics":[]}` {
-		t.Errorf("topic list = %s, want no topics", got)
+	topics := resultText(t, callTool(t, other, "topic_list", nil))
+	if topics != `{"topics":[]}` {
+		t.Errorf("topic list = %s, want no topics", topics)
 	}
 	want := formatInstruction(instructionNoTopics)
 	if got := quizNext(t, other); got != want {
 		t.Errorf("quiz next = %q, want %q", got, want)
 	}
-	for _, c := range idCases(topicId, conceptId, attemptId) {
+	for _, c := range unknownIdCases(topicId, conceptId, attemptId) {
 		expectToolError(t, other, c)
 	}
 }
 
 func TestUnknownIds(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
-	missing := idCases(uuid.NewString(), uuid.NewString(), uuid.NewString())
+	cs := connectTestMCP(t)
+	missing := unknownIdCases(uuid.NewString(), uuid.NewString(), uuid.NewString())
 	for _, c := range missing {
 		expectToolError(t, cs, c)
 	}
-	for _, c := range idCases("nope", "nope", "nope") {
+	for _, c := range unknownIdCases("nope", "nope", "nope") {
 		expectToolError(t, cs, c)
 	}
 }
 
 func TestScoreOutOfRange(t *testing.T) {
 	t.Parallel()
-	cs := connect(t)
+	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	attemptId := createTestAttempt(t, cs, conceptId, 50)
 
 	for _, score := range []int{-1, 101} {
-		res := call(t, cs, "attempt_create", map[string]any{
+		res := callTool(t, cs, "attempt_create", map[string]any{
 			"concept_id": conceptId,
 			"question":   "q",
 			"score":      score,
@@ -612,7 +614,7 @@ func TestScoreOutOfRange(t *testing.T) {
 		if !res.IsError {
 			t.Errorf("attempt create took the score %d", score)
 		}
-		res = call(t, cs, "attempt_update", map[string]any{
+		res = callTool(t, cs, "attempt_update", map[string]any{
 			"attempt_id": attemptId,
 			"score":      score,
 		})

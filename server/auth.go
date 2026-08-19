@@ -1115,7 +1115,7 @@ type claims struct {
 func (a *authServer) signClaims(c *claims) string {
 	header := base64.RawURLEncoding.EncodeToString(
 		[]byte(`{"alg":"HS256","typ":"JWT"}`))
-	payload := base64.RawURLEncoding.EncodeToString([]byte(marshal(c)))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(marshalJSON(c)))
 	body := header + "." + payload
 	return body + "." + base64.RawURLEncoding.EncodeToString(a.computeMac(body))
 }

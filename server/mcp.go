@@ -18,7 +18,7 @@ import (
 
 const passScore = 90
 
-var intervals = []time.Duration{
+var reviewIntervals = []time.Duration{
 	0,
 	// SuperMemo's method.
 	24 * time.Hour,
@@ -93,7 +93,7 @@ type mcpServer struct {
 	pool *pgxpool.Pool
 }
 
-func newServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
+func newMCPServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
 	m := &mcpServer{pool: pool}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
@@ -268,7 +268,7 @@ func newServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
 }
 
 func mcpHandler(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
-	server := newServer(pool, log)
+	server := newMCPServer(pool, log)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -390,7 +390,7 @@ func (m *mcpServer) handleTopicListToolCall(
 	for _, t := range topics {
 		out = append(out, topicHeadOut{t.Id.String(), t.Name})
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		Topics []topicHeadOut `json:"topics"`
 	}{out})), nil, nil
 }
@@ -417,7 +417,7 @@ func (m *mcpServer) handleTopicGetToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		TopicId   string `json:"topic_id"`
 		Name      string `json:"name"`
 		Content   string `json:"content"`
@@ -443,7 +443,7 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		TopicId string `json:"topic_id"`
 	}{topicId.String()})), nil, nil
 }
@@ -530,7 +530,7 @@ func (m *mcpServer) handleConceptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		ConceptId string `json:"concept_id"`
 	}{conceptId.String()})), nil, nil
 }
@@ -557,7 +557,7 @@ func (m *mcpServer) handleConceptGetToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get concept: %w", err)
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		ConceptId string `json:"concept_id"`
 		TopicId   string `json:"topic_id"`
 		Name      string `json:"name"`
@@ -597,7 +597,7 @@ func (m *mcpServer) handleConceptListToolCall(
 	for _, c := range concepts {
 		out = append(out, conceptOut{c.Id.String(), c.Name})
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		Concepts []conceptOut `json:"concepts"`
 	}{out})), nil, nil
 }
@@ -682,7 +682,7 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		AttemptId string `json:"attempt_id"`
 	}{attemptId.String()})), nil, nil
 }
@@ -718,7 +718,7 @@ func (m *mcpServer) handleAttemptListToolCall(
 	for _, a := range attempts {
 		out = append(out, attemptOut{a.Id.String(), a.Question})
 	}
-	return createTextResult(marshal(struct {
+	return createTextResult(marshalJSON(struct {
 		Attempts []attemptOut `json:"attempts"`
 	}{out})), nil, nil
 }
@@ -1267,8 +1267,8 @@ func getConceptDueAt(
 	if len(as) == 0 {
 		return time.Time{}
 	}
-	i := min(getPassStreak(as), len(intervals)-1)
-	return as[len(as)-1].CreatedAt.Add(intervals[i])
+	i := min(getPassStreak(as), len(reviewIntervals)-1)
+	return as[len(as)-1].CreatedAt.Add(reviewIntervals[i])
 }
 
 func getPassStreak(attempts []quizAttempt) int {

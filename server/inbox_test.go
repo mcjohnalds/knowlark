@@ -18,7 +18,7 @@ func TestLogTheEmail(t *testing.T) {
 		"If you did not ask to sign in, ignore this message.\r\n"
 	sink := &logSink{}
 	event := events.SNSEvent{Records: []events.SNSEventRecord{{
-		SNS: events.SNSEntity{Message: marshal(map[string]string{
+		SNS: events.SNSEntity{Message: marshalJSON(map[string]string{
 			"content": email,
 		})},
 	}}}

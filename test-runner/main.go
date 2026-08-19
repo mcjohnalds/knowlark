@@ -19,7 +19,7 @@ const (
 	maxOutput   = 256 << 10
 )
 
-type request struct {
+type runTestsRequest struct {
 	Bucket string `json:"bucket"`
 	Key    string `json:"key"`
 }
@@ -28,7 +28,7 @@ func main() {
 	lambda.Start(runTests)
 }
 
-func runTests(ctx context.Context, req request) (string, error) {
+func runTests(ctx context.Context, req runTestsRequest) (string, error) {
 	if err := downloadBinary(ctx, req); err != nil {
 		return "", err
 	}
@@ -44,7 +44,7 @@ func runTests(ctx context.Context, req request) (string, error) {
 	return string(out), nil
 }
 
-func downloadBinary(ctx context.Context, req request) error {
+func downloadBinary(ctx context.Context, req runTestsRequest) error {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		return fmt.Errorf("load aws config: %w", err)

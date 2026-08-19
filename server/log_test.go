@@ -51,31 +51,31 @@ func (s *logSink) from(t *testing.T, msg string, keys ...string) []string {
 	all := s.lines(t)
 	for i, l := range all {
 		if l["msg"] == msg {
-			return summary(all[i:], keys...)
+			return summarizeLogs(all[i:], keys...)
 		}
 	}
 	t.Fatalf("no %q line in %v", msg, all)
 	return nil
 }
 
-func field(l map[string]any, key string) string {
+func logField(l map[string]any, key string) string {
 	switch v := l[key].(type) {
 	case nil:
 		return "<missing>"
 	case string:
 		return v
 	default:
-		return marshal(v)
+		return marshalJSON(v)
 	}
 }
 
-func summary(lines []map[string]any, keys ...string) []string {
+func summarizeLogs(lines []map[string]any, keys ...string) []string {
 	var out []string
 	for _, l := range lines {
-		parts := []string{field(l, "level"), field(l, "msg")}
+		parts := []string{logField(l, "level"), logField(l, "msg")}
 		for _, k := range keys {
 			if _, ok := l[k]; ok {
-				parts = append(parts, k+"="+field(l, k))
+				parts = append(parts, k+"="+logField(l, k))
 			}
 		}
 		out = append(out, strings.Join(parts, " "))
@@ -86,7 +86,7 @@ func summary(lines []map[string]any, keys ...string) []string {
 func TestRequestLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	body(t, s.get("/"))
+	readBody(t, s.get("/"))
 
 	got := s.logs.from(t, "request start", "method", "path", "status")
 	want := []string{
@@ -116,7 +116,7 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(ctx))
 
 	for _, l := range sink.lines(t) {
-		if got := field(l, "requestId"); got != id {
+		if got := logField(l, "requestId"); got != id {
 			t.Errorf("requestId = %q, want %q", got, id)
 		}
 	}

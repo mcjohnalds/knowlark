@@ -11,18 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func ops(
+func callOps(
 	t *testing.T, pool *pgxpool.Pool, payload map[string]string,
 ) (string, error) {
 	t.Helper()
 	return handleOpsPayload(context.Background(), pool, newLogger(io.Discard),
-		json.RawMessage(marshal(payload)))
+		json.RawMessage(marshalJSON(payload)))
 }
 
 func TestOpsMigrate(t *testing.T) {
 	t.Parallel()
 	pool := testDSQL(t)
-	out, err := ops(t, pool, map[string]string{"command": "migrate"})
+	out, err := callOps(t, pool, map[string]string{"command": "migrate"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestOpsDeleteUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := ops(t, pool, map[string]string{
+	out, err := callOps(t, pool, map[string]string{
 		"command": "delete-user",
 		"userId":  userId.String(),
 	})
@@ -68,7 +68,7 @@ func TestOpsRejections(t *testing.T) {
 		{},
 	}
 	for _, payload := range payloads {
-		if _, err := ops(t, pool, payload); err == nil {
+		if _, err := callOps(t, pool, payload); err == nil {
 			t.Errorf("%v was accepted", payload)
 		}
 	}
