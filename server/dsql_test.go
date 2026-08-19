@@ -28,7 +28,6 @@ func testDSQL(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	testDSQLOnce.Do(func() {
 		testDSQLPool, testDSQLErr = openTestDSQL()
-		dsqlPool = testDSQLPool
 	})
 	if testDSQLErr != nil {
 		t.Fatalf("no test cluster: %v", testDSQLErr)

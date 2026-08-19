@@ -16,8 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var dsqlPool *pgxpool.Pool
-
 func main() {
 	log := newLogger(os.Stdout)
 	ctx := context.Background()
@@ -61,14 +59,14 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	dsqlPool, err = openDSQL(ctx, dsqlHost)
+	pool, err := openDSQL(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-	defer dsqlPool.Close()
+	defer pool.Close()
 
-	handler := newMux(cfg, dsqlPool, sesv2.NewFromConfig(awsCfg), log)
+	handler := newMux(cfg, pool, sesv2.NewFromConfig(awsCfg), log)
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
 		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)
@@ -92,7 +90,9 @@ func newMux(
 
 	a := newAuthServer(cfg, pool, mail, log)
 	a.routes(mux)
-	mux.Handle("/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(log)))))
+	mux.Handle(
+		"/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(pool, log)))),
+	)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {

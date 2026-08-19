@@ -89,7 +89,12 @@ const instructionNoTopics = `
 The user has no learning material. Ask the user to add some.
 `
 
-func newServer(log *slog.Logger) *mcp.Server {
+type mcpServer struct {
+	pool *pgxpool.Pool
+}
+
+func newServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
+	m := &mcpServer{pool: pool}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
 		Title:   "Cram MCP",
@@ -103,12 +108,12 @@ func newServer(log *slog.Logger) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "quiz_next",
 		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, handleQuizNextToolCall)
+	}, m.handleQuizNextToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "topic_list",
 		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, handleTopicListToolCall)
+	}, m.handleTopicListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_get",
@@ -119,7 +124,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, handleTopicGetToolCall)
+	}, m.handleTopicGetToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_create",
@@ -131,7 +136,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"name", "content"},
 		},
-	}, handleTopicCreateToolCall)
+	}, m.handleTopicCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_update",
@@ -145,7 +150,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id", "name", "content", "exhausted"},
 		},
-	}, handleTopicUpdateToolCall)
+	}, m.handleTopicUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "topic_delete",
@@ -156,7 +161,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, handleTopicDeleteToolCall)
+	}, m.handleTopicDeleteToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_create",
@@ -168,7 +173,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id", "name"},
 		},
-	}, handleConceptCreateToolCall)
+	}, m.handleConceptCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_get",
@@ -179,7 +184,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id"},
 		},
-	}, handleConceptGetToolCall)
+	}, m.handleConceptGetToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_list",
@@ -190,7 +195,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"topic_id"},
 		},
-	}, handleConceptListToolCall)
+	}, m.handleConceptListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_update",
@@ -202,7 +207,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id", "name"},
 		},
-	}, handleConceptUpdateToolCall)
+	}, m.handleConceptUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_delete",
@@ -213,7 +218,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id"},
 		},
-	}, handleConceptDeleteToolCall)
+	}, m.handleConceptDeleteToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_create",
@@ -230,7 +235,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id", "question", "score"},
 		},
-	}, handleAttemptCreateToolCall)
+	}, m.handleAttemptCreateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_list",
@@ -241,7 +246,7 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"concept_id"},
 		},
-	}, handleAttemptListToolCall)
+	}, m.handleAttemptListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "attempt_update",
@@ -257,13 +262,13 @@ func newServer(log *slog.Logger) *mcp.Server {
 			},
 			Required: []string{"attempt_id", "score"},
 		},
-	}, handleAttemptUpdateToolCall)
+	}, m.handleAttemptUpdateToolCall)
 
 	return server
 }
 
-func mcpHandler(log *slog.Logger) http.Handler {
-	server := newServer(log)
+func mcpHandler(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
+	server := newServer(pool, log)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -308,7 +313,7 @@ func describeError(res mcp.Result, err error) string {
 
 type quizNextIn struct{}
 
-func handleQuizNextToolCall(
+func (m *mcpServer) handleQuizNextToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, _ quizNextIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -321,7 +326,7 @@ func handleQuizNextToolCall(
 		Attempts []quizAttempt
 	}
 
-	state, err := withDSQLTransactionResult(ctx, dsqlPool, func(
+	state, err := withDSQLTransactionResult(ctx, m.pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) (quizState, error) {
 		var state quizState
@@ -370,14 +375,14 @@ type topicHeadOut struct {
 	Name    string `json:"name"`
 }
 
-func handleTopicListToolCall(
+func (m *mcpServer) handleTopicListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
 	if err != nil {
 		return nil, nil, err
 	}
-	topics, err := listTopics(ctx, dsqlPool, userId)
+	topics, err := listTopics(ctx, m.pool, userId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
@@ -394,7 +399,7 @@ type topicGetIn struct {
 	TopicId string `json:"topic_id"`
 }
 
-func handleTopicGetToolCall(
+func (m *mcpServer) handleTopicGetToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -405,7 +410,7 @@ func handleTopicGetToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	topic, err := getTopic(ctx, dsqlPool, userId, topicId)
+	topic, err := getTopic(ctx, m.pool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -427,14 +432,14 @@ type topicCreateIn struct {
 	Content string `json:"content"`
 }
 
-func handleTopicCreateToolCall(
+func (m *mcpServer) handleTopicCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := createTopic(ctx, dsqlPool, userId, in.Name, in.Content)
+	topicId, err := createTopic(ctx, m.pool, userId, in.Name, in.Content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
@@ -450,7 +455,7 @@ type topicUpdateIn struct {
 	Exhausted bool   `json:"exhausted"`
 }
 
-func handleTopicUpdateToolCall(
+func (m *mcpServer) handleTopicUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -461,7 +466,7 @@ func handleTopicUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = updateTopic(ctx, dsqlPool, updateTopicOptions{
+	err = updateTopic(ctx, m.pool, updateTopicOptions{
 		UserId:    userId,
 		TopicId:   topicId,
 		Name:      in.Name,
@@ -481,7 +486,7 @@ type topicDeleteIn struct {
 	TopicId string `json:"topic_id"`
 }
 
-func handleTopicDeleteToolCall(
+func (m *mcpServer) handleTopicDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -492,7 +497,7 @@ func handleTopicDeleteToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	err = deleteTopic(ctx, dsqlPool, userId, topicId)
+	err = deleteTopic(ctx, m.pool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -507,7 +512,7 @@ type conceptCreateIn struct {
 	Name    string `json:"name"`
 }
 
-func handleConceptCreateToolCall(
+func (m *mcpServer) handleConceptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -518,7 +523,7 @@ func handleConceptCreateToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	conceptId, err := createConcept(ctx, dsqlPool, userId, topicId, in.Name)
+	conceptId, err := createConcept(ctx, m.pool, userId, topicId, in.Name)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -534,7 +539,7 @@ type conceptGetIn struct {
 	ConceptId string `json:"concept_id"`
 }
 
-func handleConceptGetToolCall(
+func (m *mcpServer) handleConceptGetToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptGetIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -545,7 +550,7 @@ func handleConceptGetToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	concept, err := getConcept(ctx, dsqlPool, userId, conceptId)
+	concept, err := getConcept(ctx, m.pool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -570,7 +575,7 @@ type conceptOut struct {
 	Name      string `json:"name"`
 }
 
-func handleConceptListToolCall(
+func (m *mcpServer) handleConceptListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptListIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -581,7 +586,7 @@ func handleConceptListToolCall(
 	if err != nil {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
-	concepts, err := listConcepts(ctx, dsqlPool, userId, topicId)
+	concepts, err := listConcepts(ctx, m.pool, userId, topicId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
 	}
@@ -602,7 +607,7 @@ type conceptUpdateIn struct {
 	Name      string `json:"name"`
 }
 
-func handleConceptUpdateToolCall(
+func (m *mcpServer) handleConceptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -613,7 +618,7 @@ func handleConceptUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	err = updateConcept(ctx, dsqlPool, userId, conceptId, in.Name)
+	err = updateConcept(ctx, m.pool, userId, conceptId, in.Name)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -627,7 +632,7 @@ type conceptDeleteIn struct {
 	ConceptId string `json:"concept_id"`
 }
 
-func handleConceptDeleteToolCall(
+func (m *mcpServer) handleConceptDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -638,7 +643,7 @@ func handleConceptDeleteToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	err = deleteConcept(ctx, dsqlPool, userId, conceptId)
+	err = deleteConcept(ctx, m.pool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -654,7 +659,7 @@ type attemptCreateIn struct {
 	Score     int    `json:"score"`
 }
 
-func handleAttemptCreateToolCall(
+func (m *mcpServer) handleAttemptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -665,7 +670,7 @@ func handleAttemptCreateToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attemptId, err := createAttempt(ctx, dsqlPool, createAttemptOptions{
+	attemptId, err := createAttempt(ctx, m.pool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
@@ -691,7 +696,7 @@ type attemptOut struct {
 	Question  string `json:"question"`
 }
 
-func handleAttemptListToolCall(
+func (m *mcpServer) handleAttemptListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptListIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -702,7 +707,7 @@ func handleAttemptListToolCall(
 	if err != nil {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
-	attempts, err := listAttempts(ctx, dsqlPool, userId, conceptId)
+	attempts, err := listAttempts(ctx, m.pool, userId, conceptId)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
 	}
@@ -723,7 +728,7 @@ type attemptUpdateIn struct {
 	Score     int    `json:"score"`
 }
 
-func handleAttemptUpdateToolCall(
+func (m *mcpServer) handleAttemptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(req)
@@ -734,7 +739,7 @@ func handleAttemptUpdateToolCall(
 	if err != nil {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}
-	err = updateAttempt(ctx, dsqlPool, userId, attemptId, in.Score)
+	err = updateAttempt(ctx, m.pool, userId, attemptId, in.Score)
 	if errors.Is(err, errNotFound) {
 		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
 	}

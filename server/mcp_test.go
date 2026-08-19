@@ -39,9 +39,8 @@ func asUser(userId string) mcp.Middleware {
 func connect(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	testDSQL(t)
 	ct, st := mcp.NewInMemoryTransports()
-	server := newServer(newLogger(io.Discard))
+	server := newServer(testDSQL(t), newLogger(io.Discard))
 	server.AddReceivingMiddleware(asUser(uuid.NewString()))
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
@@ -111,7 +110,7 @@ func countRows(t *testing.T, table, column, value string) int {
 	t.Helper()
 	sql := fmt.Sprintf(
 		"SELECT count(*) FROM %s WHERE %s = @value", table, column)
-	n, err := queryExactlyOneRow[int](context.Background(), dsqlPool, sql,
+	n, err := queryExactlyOneRow[int](context.Background(), testDSQL(t), sql,
 		pgx.NamedArgs{"value": value})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +174,7 @@ func quizNext(t *testing.T, cs *mcp.ClientSession) string {
 
 func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	t.Helper()
-	_, err := dsqlPool.Exec(context.Background(), `
+	_, err := testDSQL(t).Exec(context.Background(), `
 		UPDATE attempts SET created_at = @created_at WHERE id = @id
 	`, pgx.NamedArgs{
 		"created_at": at,
