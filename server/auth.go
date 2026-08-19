@@ -579,61 +579,67 @@ func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
 }
 
 const pageStyle = `
-body {
-  font: 16px/1.5 system-ui, sans-serif;
-  margin: 0 auto;
-  max-width: 32rem;
-  padding: 3rem 1rem;
-}
-dt {
-  font-weight: 600;
-  margin-top: 1rem;
-}
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-button {
-  font: inherit;
-  padding: .5rem 1.25rem;
-  margin-right: .5rem;
-}
-input {
-  font: inherit;
-  padding: .5rem;
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 1rem;
-}
+	body {
+	  font:
+		16px/1.5 system-ui,
+		sans-serif;
+	  margin: 0 auto;
+	  max-width: 32rem;
+	  padding: 3rem 1rem;
+	}
+	dt {
+	  font-weight: 600;
+	  margin-top: 1rem;
+	}
+	dd {
+	  margin: 0;
+	  overflow-wrap: anywhere;
+	}
+	button {
+	  font: inherit;
+	  padding: 0.5rem 1.25rem;
+	  margin-right: 0.5rem;
+	}
+	input {
+	  font: inherit;
+	  padding: 0.5rem;
+	  width: 100%;
+	  box-sizing: border-box;
+	  margin-bottom: 1rem;
+	}
 `
 
-var emailAddressTmpl = template.Must(
-	template.New("address").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in to Cram MCP</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Sign in to Cram MCP</h1>
-<p>Enter your email address. Cram emails you a six digit one-time password.</p>
-<form method="post" action="/login">
-<input type="hidden" name="next" value="{{.Next}}">
-<label for="email_address">Email address</label>
-<input
-  id="email_address"
-  type="email"
-  name="email_address"
-  autocomplete="email"
-  autofocus
-  required>
-<button>Send the one-time password</button>
-</form>
-</body>
-</html>`),
-)
+var emailAddressTmpl = template.Must(template.New("address").Parse(`
+	<!doctype html>
+	<html lang="en">
+	  <head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Sign in to Cram MCP</title>
+		<style>` + pageStyle + `</style>
+	  </head>
+	  <body>
+		<h1>Sign in to Cram MCP</h1>
+		<p>
+		  Enter your email address. Cram emails you a six digit one-time
+		  password.
+		</p>
+		<form method="post" action="/login">
+		  <input type="hidden" name="next" value="{{.Next}}" />
+		  <label for="email_address">Email address</label>
+		  <input
+			id="email_address"
+			type="email"
+			name="email_address"
+			autocomplete="email"
+			autofocus
+			required
+		  />
+		  <button>Send the one-time password</button>
+		</form>
+	  </body>
+	</html>
+`))
 
 func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
@@ -646,40 +652,43 @@ func (a *authServer) renderEmailAddressPage(
 	}
 }
 
-var oneTimePasswordTmpl = template.Must(
-	template.New("password").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Enter your one-time password</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Enter your one-time password</h1>
-<p>Cram emailed a six digit one-time password to
-<strong>{{.EmailAddress}}</strong>.</p>
-<form method="post" action="/login/verify">
-<input type="hidden" name="request" value="{{.Request}}">
-<label for="one_time_password">One-time password</label>
-<input
-  id="one_time_password"
-  type="text"
-  name="one_time_password"
-  inputmode="numeric"
-  autocomplete="one-time-code"
-  autofocus
-  required>
-<button>Sign in</button>
-</form>
-<form method="post" action="/login">
-<input type="hidden" name="next" value="{{.Next}}">
-<input type="hidden" name="email_address" value="{{.EmailAddress}}">
-<button>Send another one-time password</button>
-</form>
-</body>
-</html>`),
-)
+var oneTimePasswordTmpl = template.Must(template.New("password").Parse(`
+	<!doctype html>
+	<html lang="en">
+	  <head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Enter your one-time password</title>
+		<style>` + pageStyle + `    </style>
+	  </head>
+	  <body>
+		<h1>Enter your one-time password</h1>
+		<p>
+		  Cram emailed a six digit one-time password to
+		  <strong>{{.EmailAddress}}</strong>.
+		</p>
+		<form method="post" action="/login/verify">
+		  <input type="hidden" name="request" value="{{.Request}}" />
+		  <label for="one_time_password">One-time password</label>
+		  <input
+			id="one_time_password"
+			type="text"
+			name="one_time_password"
+			inputmode="numeric"
+			autocomplete="one-time-code"
+			autofocus
+			required
+		  />
+		  <button>Sign in</button>
+		</form>
+		<form method="post" action="/login">
+		  <input type="hidden" name="next" value="{{.Next}}" />
+		  <input type="hidden" name="email_address" value="{{.EmailAddress}}" />
+		  <button>Send another one-time password</button>
+		</form>
+	  </body>
+	</html>
+`))
 
 type renderOneTimePasswordPageOptions struct {
 	emailAddress string
@@ -713,36 +722,40 @@ func (a *authServer) renderOneTimePasswordPage(
 	}
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize {{.Client}}</title>
-<style>` + pageStyle + `</style>
-</head>
-<body>
-<h1>Authorize {{.Client}}</h1>
-<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
-<dl>
-<dt>It will be able to</dt>
-<dd>Read, add, change, and delete your topics, and record your quiz
-attempts.</dd>
-<dt>It will not be able to</dt>
-<dd>See your email address, or reach anything else in your account.</dd>
-<dt>It identifies itself as</dt>
-<dd><code>{{.ClientId}}</code></dd>
-<dt>After you approve, you go to</dt>
-<dd><code>{{.Redirect}}</code></dd>
-</dl>
-<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
-<form method="post" action="/consent">
-<input type="hidden" name="request" value="{{.Request}}">
-<button name="action" value="approve">Approve</button>
-<button name="action" value="deny">Deny</button>
-</form>
-</body>
-</html>`))
+var consentTmpl = template.Must(template.New("consent").Parse(`
+	<!doctype html>
+	<html lang="en">
+	  <head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Authorize {{.Client}}</title>
+		<style>` + pageStyle + `    </style>
+	  </head>
+	  <body>
+		<h1>Authorize {{.Client}}</h1>
+		<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
+		<dl>
+		  <dt>It will be able to</dt>
+		  <dd>
+			Read, add, change, and delete your topics, and record your quiz
+			attempts.
+		  </dd>
+		  <dt>It will not be able to</dt>
+		  <dd>See your email address, or reach anything else in your account.</dd>
+		  <dt>It identifies itself as</dt>
+		  <dd><code>{{.ClientId}}</code></dd>
+		  <dt>After you approve, you go to</dt>
+		  <dd><code>{{.Redirect}}</code></dd>
+		</dl>
+		<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
+		<form method="post" action="/consent">
+		  <input type="hidden" name="request" value="{{.Request}}" />
+		  <button name="action" value="approve">Approve</button>
+		  <button name="action" value="deny">Deny</button>
+		</form>
+	  </body>
+	</html>
+`))
 
 type renderConsentPageOptions struct {
 	user     uuid.UUID
@@ -772,21 +785,34 @@ func (a *authServer) renderConsentPage(
 	}
 }
 
+const messagePage = `
+	<!doctype html>
+	<html lang="en">
+	  <head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Cram MCP</title>
+	  </head>
+	  <body
+		style="
+		  font:
+			16px/1.5 system-ui,
+			sans-serif;
+		  margin: 0 auto;
+		  max-width: 32rem;
+		  padding: 3rem 1rem;
+		"
+	  >
+		<p>%s</p>
+	  </body>
+	</html>
+`
+
 func renderMessagePage(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(
-		w,
-		`<!doctype html><html lang="en"><head><meta charset="utf-8">`+
-			`<meta name="viewport" `+
-			`content="width=device-width, initial-scale=1">`+
-			`<title>Cram MCP</title></head>`+
-			`<body style="font: 16px/1.5 system-ui, sans-serif; `+
-			`margin: 0 auto; max-width: 32rem; padding: 3rem 1rem">`+
-			`<p>%s</p></body></html>`,
-		template.HTMLEscapeString(msg),
-	)
+	fmt.Fprintf(w, messagePage, template.HTMLEscapeString(msg))
 }
 
 func (a *authServer) failPage(
