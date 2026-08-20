@@ -20,7 +20,8 @@ const passScore = 90
 
 var reviewIntervals = []time.Duration{
 	0,
-	// SuperMemo's method.
+	time.Minute,
+	10 * time.Minute,
 	24 * time.Hour,
 	6 * 24 * time.Hour,
 	15 * 24 * time.Hour,

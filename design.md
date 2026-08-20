@@ -28,5 +28,5 @@ High level design for tools and workflows in Cram.
 ## Schedule
 
 A concept falls due at its last attempt plus an interval that grows with the
-passes in a row: 1, 6, 15, 37, then 92 days. A score under 90 fails and makes
-the concept due at once.
+passes in a row: 1 minute, 10 minutes, then 1, 6, 15, 37, and 92 days. A score
+under 90 fails and makes the concept due at once.

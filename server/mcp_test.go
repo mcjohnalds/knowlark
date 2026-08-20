@@ -274,14 +274,15 @@ func TestConceptDueDate(t *testing.T) {
 	}{
 		{"never attempted", nil, 0},
 		{"failed", []int{40}, 0},
-		{"passed once", []int{90}, 24 * time.Hour},
-		{"passed twice", []int{90, 90}, 6 * 24 * time.Hour},
-		{"passed three times", []int{90, 90, 90}, 15 * 24 * time.Hour},
+		{"passed once", []int{90}, time.Minute},
+		{"passed twice", []int{90, 90}, 10 * time.Minute},
+		{"passed three times", []int{90, 90, 90}, 24 * time.Hour},
+		{"passed four times", []int{90, 90, 90, 90}, 6 * 24 * time.Hour},
 		{"failure resets the streak", []int{90, 90, 40}, 0},
-		{"streak restarts after a failure", []int{40, 90}, 24 * time.Hour},
+		{"streak restarts after a failure", []int{40, 90}, time.Minute},
 		{
 			"long streak stops at the last interval",
-			[]int{90, 90, 90, 90, 90, 90, 90},
+			[]int{90, 90, 90, 90, 90, 90, 90, 90, 90},
 			92 * 24 * time.Hour,
 		},
 	}
@@ -342,7 +343,7 @@ func TestNextDueConcept(t *testing.T) {
 	}
 
 	concepts = []quizConcept{recent}
-	attempts = []quizAttempt{passedAgo(recent, time.Hour)}
+	attempts = []quizAttempt{passedAgo(recent, 30*time.Second)}
 	if got := getNextDueConcept(concepts, attempts, now); got != nil {
 		t.Errorf("a concept is due before its interval passed")
 	}
