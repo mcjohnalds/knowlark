@@ -1,93 +1,3 @@
-resource "aws_s3_bucket" "source" {
-  bucket = "${var.name}-source-${local.account}-${var.region}"
-}
-
-resource "aws_s3_bucket_ownership_controls" "source" {
-  bucket = aws_s3_bucket.source.id
-
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "source" {
-  bucket                  = aws_s3_bucket.source.id
-  block_public_acls       = true
-  ignore_public_acls      = true
-  block_public_policy     = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_versioning" "source" {
-  bucket = aws_s3_bucket.source.id
-
-  versioning_configuration {
-    status = "Enabled"
-  }
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "source" {
-  bucket = aws_s3_bucket.source.id
-
-  rule {
-    id     = "expire-old-source"
-    status = "Enabled"
-
-    filter {}
-
-    expiration {
-      days = 7
-    }
-
-    noncurrent_version_expiration {
-      noncurrent_days = 1
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 1
-    }
-  }
-}
-
-resource "aws_s3_bucket" "cache" {
-  bucket = "${var.name}-cache-${local.account}-${var.region}"
-}
-
-resource "aws_s3_bucket_ownership_controls" "cache" {
-  bucket = aws_s3_bucket.cache.id
-
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "cache" {
-  bucket                  = aws_s3_bucket.cache.id
-  block_public_acls       = true
-  ignore_public_acls      = true
-  block_public_policy     = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "cache" {
-  bucket = aws_s3_bucket.cache.id
-
-  rule {
-    id     = "expire-old-cache"
-    status = "Enabled"
-
-    filter {}
-
-    expiration {
-      days = 30
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 1
-    }
-  }
-}
-
 data "aws_iam_policy_document" "codebuild_assume_role" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -140,14 +50,14 @@ resource "aws_cloudwatch_log_group" "deploy" {
 
 resource "aws_codebuild_project" "deploy" {
   name                   = "${var.name}-deploy"
-  description            = "Build Cram MCP and apply the stack."
+  description            = "Check, test, and apply Cram MCP."
   service_role           = aws_iam_role.deploy.arn
   build_timeout          = 30
   concurrent_build_limit = 1
 
   source {
     type      = "S3"
-    location  = "${aws_s3_bucket.source.bucket}/source.zip"
+    location  = "${aws_s3_bucket.build.bucket}/source/source.zip"
     buildspec = "buildspec.yml"
   }
 
@@ -162,7 +72,12 @@ resource "aws_codebuild_project" "deploy" {
 
     environment_variable {
       name  = "CACHE_BUCKET"
-      value = aws_s3_bucket.cache.bucket
+      value = aws_s3_bucket.build.bucket
+    }
+
+    environment_variable {
+      name  = "TEST_CLUSTER_ENDPOINT"
+      value = local.test_dsql
     }
   }
 

@@ -30,10 +30,6 @@ output "test_cluster_endpoint" {
   value = local.test_dsql
 }
 
-output "artifacts_bucket" {
-  value = aws_s3_bucket.artifacts.bucket
-}
-
 output "test_bucket" {
   value = aws_s3_bucket.test.bucket
 }

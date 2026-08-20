@@ -19,8 +19,7 @@ locals {
   from_address = "no-reply@${var.domain_name}"
   test_address = "test@${var.domain_name}"
 
-  server_zip      = "${path.module}/../build/server.zip"
-  test_runner_zip = "${path.module}/../build/test-runner.zip"
+  server_zip = "${path.module}/../build/server.zip"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
   test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${var.region}.on.aws"
@@ -415,31 +414,31 @@ resource "aws_route53_record" "mail" {
   records = ["10 inbound-smtp.${var.region}.amazonaws.com"]
 }
 
-resource "aws_s3_bucket" "artifacts" {
-  bucket = "${var.name}-artifacts-${local.account}-${var.region}"
+resource "aws_s3_bucket" "build" {
+  bucket = "${var.name}-build-${local.account}-${var.region}"
 }
 
-resource "aws_s3_bucket_ownership_controls" "artifacts" {
-  bucket = aws_s3_bucket.artifacts.id
+resource "aws_s3_bucket_ownership_controls" "build" {
+  bucket = aws_s3_bucket.build.id
 
   rule {
     object_ownership = "BucketOwnerEnforced"
   }
 }
 
-resource "aws_s3_bucket_public_access_block" "artifacts" {
-  bucket                  = aws_s3_bucket.artifacts.id
+resource "aws_s3_bucket_public_access_block" "build" {
+  bucket                  = aws_s3_bucket.build.id
   block_public_acls       = true
   ignore_public_acls      = true
   block_public_policy     = true
   restrict_public_buckets = true
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
-  bucket = aws_s3_bucket.artifacts.id
+resource "aws_s3_bucket_lifecycle_configuration" "build" {
+  bucket = aws_s3_bucket.build.id
 
   rule {
-    id     = "expire-old-artifacts"
+    id     = "expire-old-objects"
     status = "Enabled"
 
     filter {}
@@ -449,23 +448,16 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
     }
 
     abort_incomplete_multipart_upload {
-      days_after_initiation = 7
+      days_after_initiation = 1
     }
   }
 }
 
 resource "aws_s3_object" "server" {
-  bucket      = aws_s3_bucket.artifacts.id
-  key         = "server.zip"
+  bucket      = aws_s3_bucket.build.id
+  key         = "artifacts/server.zip"
   source      = local.server_zip
   source_hash = filemd5(local.server_zip)
-}
-
-resource "aws_s3_object" "test_runner" {
-  bucket      = aws_s3_bucket.artifacts.id
-  key         = "test-runner.zip"
-  source      = local.test_runner_zip
-  source_hash = filemd5(local.test_runner_zip)
 }
 
 resource "aws_s3_bucket" "test" {
@@ -505,68 +497,6 @@ resource "aws_s3_bucket_policy" "test" {
   policy = data.aws_iam_policy_document.test_bucket.json
 
   depends_on = [aws_s3_bucket_public_access_block.test]
-}
-
-resource "aws_iam_role" "test_runner" {
-  name_prefix        = "${var.name}-test-runner-"
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
-}
-
-resource "aws_iam_role_policy_attachment" "test_runner_basic" {
-  role       = aws_iam_role.test_runner.name
-  policy_arn = data.aws_iam_policy.basic_execution.arn
-}
-
-data "aws_iam_policy_document" "connect_to_the_test_database" {
-  statement {
-    actions   = ["dsql:DbConnectAdmin"]
-    resources = [aws_dsql_cluster.test.arn]
-  }
-}
-
-resource "aws_iam_role_policy" "connect_to_the_test_database" {
-  name   = "connect-to-the-test-database"
-  role   = aws_iam_role.test_runner.id
-  policy = data.aws_iam_policy_document.connect_to_the_test_database.json
-}
-
-data "aws_iam_policy_document" "read_the_test_binary" {
-  statement {
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.artifacts.arn}/*"]
-  }
-}
-
-resource "aws_iam_role_policy" "read_the_test_binary" {
-  name   = "read-the-test-binary"
-  role   = aws_iam_role.test_runner.id
-  policy = data.aws_iam_policy_document.read_the_test_binary.json
-}
-
-resource "aws_cloudwatch_log_group" "test_runner" {
-  name              = "/aws/lambda/${var.name}-test-runner"
-  retention_in_days = 90
-}
-
-resource "aws_lambda_function" "test_runner" {
-  function_name    = "${var.name}-test-runner"
-  runtime          = "provided.al2023"
-  handler          = "bootstrap"
-  architectures    = ["arm64"]
-  memory_size      = 1024
-  timeout          = 60
-  role             = aws_iam_role.test_runner.arn
-  s3_bucket        = aws_s3_object.test_runner.bucket
-  s3_key           = aws_s3_object.test_runner.key
-  source_code_hash = filebase64sha256(local.test_runner_zip)
-
-  environment {
-    variables = {
-      TEST_CLUSTER_ENDPOINT = local.test_dsql
-    }
-  }
-
-  depends_on = [aws_cloudwatch_log_group.test_runner]
 }
 
 resource "aws_sns_topic" "test_inbox" {

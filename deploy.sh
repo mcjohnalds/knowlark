@@ -18,7 +18,7 @@ cd "$(dirname "$0")" || die "cannot find the repo"
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
-source_bucket=cram-source-$account-$region
+bucket=cram-build-$account-$region
 
 mkdir -p build || die "cannot create the build directory"
 rm -f build/source.zip
@@ -27,12 +27,11 @@ zip -qXr build/source.zip . \
   die "cannot zip the working tree"
 
 echo "Uploading the source."
-version=$(aws s3api put-object --bucket "$source_bucket" --key source.zip \
-  --body build/source.zip --query VersionId --output text) ||
-  die "cannot upload the source to s3://$source_bucket/source.zip"
+aws s3 cp build/source.zip "s3://$bucket/source/source.zip" >/dev/null ||
+  die "cannot upload the source to s3://$bucket/source/source.zip"
 
 id=$(aws codebuild start-build --region "$region" --project-name "$project" \
-  --source-version "$version" --query build.id --output text) ||
+  --query build.id --output text) ||
   die "cannot start the build"
 echo "Started $id."
 

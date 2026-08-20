@@ -20,7 +20,21 @@ account=$(aws sts get-caller-identity --query Account --output text) ||
 state_bucket=cram-tfstate-$account-$region
 
 echo "Building."
-./build.sh || die "build failed"
+mkdir -p build || die "cannot create the build directory"
+
+# -s -w drops the debug info. We do this to speed up the upload.
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+  go build -trimpath -ldflags="-s -w" -o build/bootstrap ./server ||
+  die "cannot build the server"
+
+rm -f build/server.zip
+
+# Pin the zip mtime so the zip stays byte-identical across builds. Without
+# this, terraform thinks we change the Lambda code on every deploy, which slows
+# down deploy.
+touch -t 198001010000 build/bootstrap || die "cannot set the timestamp"
+
+zip -qXj build/server.zip build/bootstrap || die "cannot zip the server"
 
 echo "Deploying."
 terraform -chdir=terraform init -input=false \

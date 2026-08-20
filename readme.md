@@ -29,7 +29,9 @@ AWS_PROFILE=sandbox ./bootstrap.sh
 
 ## Deploy
 
-Deploy via CI:
+One CodeBuild project runs the checks, the tests, and the apply. A failed check
+or test stops the deploy. Your machine only uploads the source and streams the
+log.
 
 ```
 AWS_PROFILE=sandbox ./deploy.sh
@@ -42,12 +44,6 @@ The ops Lambda runs admin commands:
 ```
 AWS_PROFILE=sandbox ./invoke-ops.sh migrate
 AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
-```
-
-## Test
-
-```
-AWS_PROFILE=sandbox ./test.sh
 ```
 
 ## E2E Test

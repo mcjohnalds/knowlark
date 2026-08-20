@@ -5,6 +5,8 @@ env:
     GOCACHE: /go/build-cache
     GOMODCACHE: /go/pkg/mod
     TERRAFORM_VERSION: 1.15.8
+    SHFMT_VERSION: 3.13.1
+    PRETTIER_VERSION: 3.9.6
 
 phases:
   build:
