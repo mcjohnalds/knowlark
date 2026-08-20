@@ -144,7 +144,8 @@ resource "aws_lambda_function" "main" {
   memory_size      = 256
   timeout          = 30
   role             = aws_iam_role.main.arn
-  filename         = local.server_zip
+  s3_bucket        = aws_s3_object.server.bucket
+  s3_key           = aws_s3_object.server.key
   source_code_hash = filebase64sha256(local.server_zip)
 
   environment {
@@ -181,7 +182,8 @@ resource "aws_lambda_function" "ops" {
   memory_size      = 256
   timeout          = 600
   role             = aws_iam_role.main.arn
-  filename         = local.server_zip
+  s3_bucket        = aws_s3_object.server.bucket
+  s3_key           = aws_s3_object.server.key
   source_code_hash = filebase64sha256(local.server_zip)
 
   environment {
@@ -452,6 +454,20 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
   }
 }
 
+resource "aws_s3_object" "server" {
+  bucket      = aws_s3_bucket.artifacts.id
+  key         = "server.zip"
+  source      = local.server_zip
+  source_hash = filemd5(local.server_zip)
+}
+
+resource "aws_s3_object" "test_runner" {
+  bucket      = aws_s3_bucket.artifacts.id
+  key         = "test-runner.zip"
+  source      = local.test_runner_zip
+  source_hash = filemd5(local.test_runner_zip)
+}
+
 resource "aws_s3_bucket" "test" {
   bucket = "${var.name}-test-${local.account}-${var.region}"
 }
@@ -540,7 +556,8 @@ resource "aws_lambda_function" "test_runner" {
   memory_size      = 1024
   timeout          = 60
   role             = aws_iam_role.test_runner.arn
-  filename         = local.test_runner_zip
+  s3_bucket        = aws_s3_object.test_runner.bucket
+  s3_key           = aws_s3_object.test_runner.key
   source_code_hash = filebase64sha256(local.test_runner_zip)
 
   environment {
@@ -617,7 +634,8 @@ resource "aws_lambda_function" "test_inbox" {
   memory_size      = 256
   timeout          = 30
   role             = aws_iam_role.main.arn
-  filename         = local.server_zip
+  s3_bucket        = aws_s3_object.server.bucket
+  s3_key           = aws_s3_object.server.key
   source_code_hash = filebase64sha256(local.server_zip)
 
   environment {

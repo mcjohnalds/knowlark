@@ -41,6 +41,7 @@ echo "Deploying."
 terraform -chdir=terraform init -input=false \
   -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
   die "terraform init failed"
+
 terraform -chdir=terraform apply -input=false -auto-approve \
   -var "region=$region" -var "domain_name=$domain" ||
   die "terraform apply failed"
@@ -48,13 +49,15 @@ terraform -chdir=terraform apply -input=false -auto-approve \
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "migrate failed"
 
-test_bucket=$(terraform -chdir=terraform output -raw test_bucket) ||
+outputs=$(terraform -chdir=terraform output -json) ||
+  die "cannot read the Terraform outputs"
+test_bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
   die "missing an output"
-inspector=$(terraform -chdir=terraform output -raw inspector_client_id) ||
+inspector=$(printf '%s' "$outputs" | jq -re .inspector_client_id.value) ||
   die "missing an output"
-mcp_url=$(terraform -chdir=terraform output -raw mcp_url) ||
+mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
   die "missing an output"
-sign_in_url=$(terraform -chdir=terraform output -raw sign_in_url) ||
+sign_in_url=$(printf '%s' "$outputs" | jq -re .sign_in_url.value) ||
   die "missing an output"
 
 echo "Uploading the client ID metadata document for MCP Inspector."
