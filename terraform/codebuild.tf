@@ -14,33 +14,9 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy = data.aws_iam_policy_document.codebuild_assume_role.json
 }
 
-data "aws_iam_policy_document" "deploy" {
-  statement {
-    resources = ["*"]
-
-    actions = [
-      "acm:*",
-      "cloudfront:*",
-      "codebuild:*",
-      "dsql:*",
-      "iam:*",
-      "kms:*",
-      "lambda:*",
-      "logs:*",
-      "route53:*",
-      "s3:*",
-      "secretsmanager:*",
-      "ses:*",
-      "sns:*",
-      "sts:GetCallerIdentity",
-    ]
-  }
-}
-
-resource "aws_iam_role_policy" "deploy" {
-  name   = "deploy-the-stack"
-  role   = aws_iam_role.deploy.id
-  policy = data.aws_iam_policy_document.deploy.json
+resource "aws_iam_role_policy_attachment" "deploy" {
+  role       = aws_iam_role.deploy.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/AdministratorAccess"
 }
 
 resource "aws_cloudwatch_log_group" "deploy" {

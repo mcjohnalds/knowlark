@@ -27,11 +27,7 @@ First-time deploy:
 AWS_PROFILE=sandbox ./bootstrap.sh
 ```
 
-## Deploy
-
-One CodeBuild project runs the checks, the tests, and the apply. A failed check
-or test stops the deploy. Your machine only uploads the source and streams the
-log.
+## Run tests and deploy
 
 ```
 AWS_PROFILE=sandbox ./deploy.sh

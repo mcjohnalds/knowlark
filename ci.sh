@@ -1,6 +1,5 @@
 #!/bin/sh
 # Check, test, and apply the stack in CodeBuild.
-# Developers run ./deploy.sh instead.
 #
 #   ./ci.sh
 
