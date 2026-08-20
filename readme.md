@@ -21,7 +21,15 @@ AWS_PROFILE=sandbox aws route53 create-hosted-zone \
 
 Add name servers to `adowen.com` DNS.
 
+First-time deploy:
+
+```
+AWS_PROFILE=sandbox ./bootstrap.sh
+```
+
 ## Deploy
+
+Deploy via CI:
 
 ```
 AWS_PROFILE=sandbox ./deploy.sh

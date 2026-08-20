@@ -1,0 +1,33 @@
+version: 0.2
+
+env:
+  variables:
+    GOCACHE: /go/build-cache
+    GOMODCACHE: /go/pkg/mod
+    TERRAFORM_VERSION: 1.15.8
+
+phases:
+  install:
+    commands:
+      - terraform_base=https://releases.hashicorp.com/terraform
+      - terraform_name=terraform_${TERRAFORM_VERSION}_linux_arm64.zip
+      - curl -sSfLo /tmp/terraform.zip
+        "$terraform_base/$TERRAFORM_VERSION/$terraform_name"
+      - unzip -qod /usr/local/bin /tmp/terraform.zip
+      - go_version=$(awk '/^go /{print $2}' go.mod)
+      - go_url=https://go.dev/dl/go$go_version.linux-arm64.tar.gz
+      - rm -rf /usr/local/go
+      - curl -sSfL "$go_url" | tar -C /usr/local -xz
+      - export PATH=/usr/local/go/bin:$PATH
+  pre_build:
+    commands:
+      - go_cache=s3://$CACHE_BUCKET/go-$(sha256sum go.sum | cut -c1-16).tgz
+      - aws s3 cp "$go_cache" - | tar -C / -xz && hit=yes || hit=no
+      - echo "Go cache hit=$hit for $go_cache."
+  build:
+    commands:
+      - ./apply.sh
+  post_build:
+    commands:
+      - test "$CODEBUILD_BUILD_SUCCEEDING" = 1 || exit 0
+      - test "$hit" = yes || tar -C / -cz go | aws s3 cp - "$go_cache"

@@ -1,12 +1,13 @@
 #!/bin/sh
-# Build Cram MCP and deploy it to AWS.
+# Deploy Cram MCP with CodeBuild.
 #
 #   AWS_PROFILE=sandbox ./deploy.sh
 
 set -o pipefail
 
 region=us-west-2
-domain=cram-mcp.sandbox.adowen.com
+project=cram-deploy
+log_group=/aws/codebuild/cram-deploy
 
 die() {
   echo "deploy: $*" >&2
@@ -17,57 +18,44 @@ cd "$(dirname "$0")" || die "cannot find the repo"
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
-state_bucket=cram-tfstate-$account-$region
+source_bucket=cram-source-$account-$region
 
-if ! aws s3api head-bucket --bucket "$state_bucket" >/dev/null 2>&1; then
-  echo "Creating s3://$state_bucket for the Terraform state."
-  aws s3api create-bucket --bucket "$state_bucket" --region "$region" \
-    --create-bucket-configuration "LocationConstraint=$region" \
-    >/dev/null || die "cannot create the state bucket"
-  aws s3api put-bucket-versioning --bucket "$state_bucket" \
-    --versioning-configuration Status=Enabled ||
-    die "cannot turn on versioning for the state bucket"
-  block=BlockPublicAcls=true,IgnorePublicAcls=true
-  block=$block,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  aws s3api put-public-access-block --bucket "$state_bucket" \
-    --public-access-block-configuration "$block" ||
-    die "cannot block public access to the state bucket"
-fi
+mkdir -p build || die "cannot create the build directory"
+rm -f build/source.zip
+zip -qXr build/source.zip . \
+  -x '.git/*' 'build/*' 'terraform/.terraform/*' 'cram-mcp' '*.DS_Store' ||
+  die "cannot zip the working tree"
 
-echo "Building."
-./build.sh || die "build failed"
+echo "Uploading the source."
+version=$(aws s3api put-object --bucket "$source_bucket" --key source.zip \
+  --body build/source.zip --query VersionId --output text) ||
+  die "cannot upload the source to s3://$source_bucket/source.zip"
 
-echo "Deploying."
-terraform -chdir=terraform init -input=false \
-  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
-  die "terraform init failed"
+id=$(aws codebuild start-build --region "$region" --project-name "$project" \
+  --source-version "$version" --query build.id --output text) ||
+  die "cannot start the build"
+echo "Started $id."
 
-terraform -chdir=terraform apply -input=false -auto-approve \
-  -var "region=$region" -var "domain_name=$domain" ||
-  die "terraform apply failed"
+stream=${id#*:}
+position=--start-from-head
+status=IN_PROGRESS
 
-echo "Migrating the database."
-./invoke-ops.sh migrate || die "migrate failed"
+while :; do
+  status=$(aws codebuild batch-get-builds --region "$region" --ids "$id" \
+    --query 'builds[0].buildStatus' --output text) ||
+    die "cannot read the build status"
 
-outputs=$(terraform -chdir=terraform output -json) ||
-  die "cannot read the Terraform outputs"
-test_bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
-  die "missing an output"
-inspector=$(printf '%s' "$outputs" | jq -re .inspector_client_id.value) ||
-  die "missing an output"
-mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
-  die "missing an output"
-sign_in_url=$(printf '%s' "$outputs" | jq -re .sign_in_url.value) ||
-  die "missing an output"
+  events=$(aws logs get-log-events --region "$region" \
+    --log-group-name "$log_group" --log-stream-name "$stream" \
+    $position --output json 2>/dev/null)
 
-echo "Uploading the client ID metadata document for MCP Inspector."
-jq --arg id "$inspector" '{client_id: $id} + .' mcp-inspector.json \
-  >build/client-doc.json || die "cannot build the inspector document"
-aws s3 cp build/client-doc.json "s3://$test_bucket/mcp-inspector.json" \
-  --content-type application/json --cache-control max-age=300 >/dev/null ||
-  die "cannot upload the inspector document"
+  if [ -n "$events" ]; then
+    printf '%s' "$events" | jq -j '.events[].message'
+    position="--next-token $(printf '%s' "$events" | jq -r .nextForwardToken)"
+  fi
 
-echo
-echo "MCP endpoint:        $mcp_url"
-echo "Sign in:             $sign_in_url"
-echo "Inspector client id: $inspector"
+  [ "$status" = IN_PROGRESS ] || break
+  sleep 1
+done
+
+[ "$status" = SUCCEEDED ] || die "the build finished as $status"

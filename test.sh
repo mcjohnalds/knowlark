@@ -17,8 +17,8 @@ die() {
 cd "$(dirname "$0")" || die "cannot find the repo"
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
-shfmt -i 2 -ci -l build.sh deploy.sh invoke-ops.sh test.sh ||
-  die "shfmt failed"
+shfmt -i 2 -ci -l apply.sh bootstrap.sh build.sh deploy.sh invoke-ops.sh \
+  test.sh || die "shfmt failed"
 
 prettier --check --prose-wrap always $(git ls-files '*.md') >/dev/null ||
   die "prettier failed on markdown"
