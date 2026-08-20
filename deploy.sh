@@ -40,6 +40,8 @@ stream=${id#*:}
 position=--start-from-head
 status=IN_PROGRESS
 
+# The two calls below take about a second, which is a short enough gap between
+# log reads that no extra sleep is needed.
 while :; do
   status=$(aws codebuild batch-get-builds --region "$region" --ids "$id" \
     --query 'builds[0].buildStatus' --output text) ||
@@ -55,7 +57,6 @@ while :; do
   fi
 
   [ "$status" = IN_PROGRESS ] || break
-  sleep 1
 done
 
 [ "$status" = SUCCEEDED ] || die "the build finished as $status"
