@@ -10,6 +10,20 @@ quizzes you on it using mastery learning and spaced repetition.
 
 See `./design.md` for high-level explanation of tools and workflows.
 
+## System requirements
+
+- Go 1.26 or later.
+- Node.js 20 or later.
+- Prettier 3.9 or later
+- shfmt 3.13 or later.
+- Terraform 1.11 or later.
+- jq.
+- AWS CLI.
+- agent-browser.
+- curl.
+- nc.
+- AWS account with admin permission.
+
 ## First time setup
 
 Create zone:
