@@ -96,6 +96,16 @@ resource "aws_codebuild_project" "ci" {
     type         = "ARM_CONTAINER"
     compute_type = "BUILD_GENERAL1_LARGE"
     image        = "aws/codebuild/amazonlinux-aarch64-standard:3.0"
+
+    environment_variable {
+      name  = "STATE_BUCKET"
+      value = var.state_bucket
+    }
+
+    environment_variable {
+      name  = "BUILD_BUCKET"
+      value = aws_s3_bucket.build.bucket
+    }
   }
 
   logs_config {

@@ -3,8 +3,6 @@
 
 set -o pipefail
 
-region=us-west-2
-
 die() {
   echo "deploy-app-via-ci: $*" >&2
   exit 1
@@ -12,9 +10,10 @@ die() {
 
 cd "$(dirname "$0")" || die "cannot find the repo"
 
-account=$(aws sts get-caller-identity --query Account --output text) ||
-  die "cannot read the AWS account id"
-bucket=cram-build-$account-$region
+. ./config.sh || die "cannot read config.sh"
+
+build_bucket=$(terraform -chdir=terraform/ci output -raw build_bucket) ||
+  die "cannot read the build bucket"
 
 mkdir -p build || die "cannot create the build directory"
 rm -f build/source.zip
@@ -23,29 +22,41 @@ zip -qXr build/source.zip . \
   die "cannot zip the working tree"
 
 echo "Uploading the source."
-aws s3 cp build/source.zip "s3://$bucket/source/source.zip" >/dev/null ||
-  die "cannot upload the source to s3://$bucket/source/source.zip"
+aws s3 cp build/source.zip "s3://$build_bucket/source/source.zip" >/dev/null ||
+  die "cannot upload the source to s3://$build_bucket/source/source.zip"
 
-id=$(aws codebuild start-build --region "$region" --project-name cram-ci \
+id=$(aws codebuild start-build --project-name cram-ci \
   --query build.id --output text) || die "cannot start the build"
 echo "Started $id."
 
-stream=${id#*:}
-position=--start-from-head
-status=IN_PROGRESS
+log=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].logs' \
+  --output json) || die "cannot find the build log"
+group=$(printf '%s' "$log" | jq -re .groupName) ||
+  die "cannot read the log group name"
+stream=$(printf '%s' "$log" | jq -re .streamName) ||
+  die "cannot read the log stream name"
+token=
+
+read_log_events() {
+  if [ -z "$token" ]; then
+    set -- --start-from-head
+  else
+    set -- --next-token "$token"
+  fi
+  aws logs get-log-events --log-group-name "$group" \
+    --log-stream-name "$stream" "$@" --output json 2>/dev/null
+}
 
 while :; do
-  status=$(aws codebuild batch-get-builds --region "$region" --ids "$id" \
+  status=$(aws codebuild batch-get-builds --ids "$id" \
     --query 'builds[0].buildStatus' --output text) ||
     die "cannot read the build status"
 
-  events=$(aws logs get-log-events --region "$region" \
-    --log-group-name /aws/codebuild/cram-ci --log-stream-name "$stream" \
-    $position --output json 2>/dev/null)
+  events=$(read_log_events)
 
   if [ -n "$events" ]; then
     printf '%s' "$events" | jq -j '.events[].message'
-    position="--next-token $(printf '%s' "$events" | jq -r .nextForwardToken)"
+    token=$(printf '%s' "$events" | jq -r .nextForwardToken)
   fi
 
   [ "$status" = IN_PROGRESS ] || break

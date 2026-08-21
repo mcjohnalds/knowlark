@@ -1,44 +1,56 @@
 #!/bin/sh
 set -o pipefail
 
-region=us-west-2
-domain=cram-mcp.sandbox.adowen.com
-go_version=1.26.5
 terraform_version=1.15.8
 shfmt_version=3.13.1
 prettier_version=3.9.6
-
-curl="curl -sSfL --retry 10 --retry-all-errors"
 
 die() {
   echo "deploy-app: $*" >&2
   exit 1
 }
 
+fetch() {
+  curl -sSfL --retry 10 --retry-all-errors "$@"
+}
+
+wait_for() {
+  wait "$2" || {
+    cat "build/$1-install.log" >&2
+    die "cannot install $1"
+  }
+}
+
 cd "$(dirname "$0")" || die "cannot find the repo"
+
+. ./config.sh || die "cannot read config.sh"
+
+go_version=$(awk '$1 == "go" { print $2; exit }' go.mod) ||
+  die "cannot read the Go version from go.mod"
+[ -n "$go_version" ] || die "go.mod has no go directive"
 
 mkdir -p build || die "cannot create the build directory"
 
 rm -rf /usr/local/go || die "cannot clear the old Go"
 
 {
-  $curl "https://go.dev/dl/go$go_version.linux-arm64.tar.gz" |
+  fetch "https://go.dev/dl/go$go_version.linux-arm64.tar.gz" |
     tar -C /usr/local -xz
 } >build/go-install.log 2>&1 &
 go_pid=$!
 
 {
-  base=https://releases.hashicorp.com/terraform
-  name=terraform_${terraform_version}_linux_arm64.zip
-  $curl -o build/terraform.zip "$base/$terraform_version/$name" &&
+  file=terraform_${terraform_version}_linux_arm64.zip
+  fetch -o build/terraform.zip \
+    "https://releases.hashicorp.com/terraform/$terraform_version/$file" &&
     unzip -qod /usr/local/bin build/terraform.zip
 } >build/terraform-install.log 2>&1 &
 terraform_pid=$!
 
 {
-  base=https://github.com/mvdan/sh/releases/download
-  $curl -o /usr/local/bin/shfmt \
-    "$base/v$shfmt_version/shfmt_v${shfmt_version}_linux_arm64" &&
+  file=shfmt_v${shfmt_version}_linux_arm64
+  fetch -o /usr/local/bin/shfmt \
+    "https://github.com/mvdan/sh/releases/download/v$shfmt_version/$file" &&
     chmod +x /usr/local/bin/shfmt
 } >build/shfmt-install.log 2>&1 &
 shfmt_pid=$!
@@ -48,14 +60,10 @@ shfmt_pid=$!
 } >build/prettier-install.log 2>&1 &
 prettier_pid=$!
 
-for tool in go:$go_pid terraform:$terraform_pid shfmt:$shfmt_pid \
-  prettier:$prettier_pid; do
-  name=${tool%:*}
-  wait "${tool#*:}" || {
-    cat "build/$name-install.log" >&2
-    die "cannot install $name"
-  }
-done
+wait_for go "$go_pid"
+wait_for terraform "$terraform_pid"
+wait_for shfmt "$shfmt_pid"
+wait_for prettier "$prettier_pid"
 
 echo "Installed go $go_version, terraform $terraform_version," \
   "shfmt $shfmt_version, prettier $prettier_version."
@@ -65,13 +73,7 @@ GOCACHE=/go/build-cache
 GOMODCACHE=/go/pkg/mod
 export PATH GOCACHE GOMODCACHE
 
-account=$(aws sts get-caller-identity --query Account --output text) ||
-  die "cannot read the AWS account id"
-
-state_bucket=cram-tfstate-$account-$region
-build_bucket=cram-build-$account-$region
-
-cache=s3://$build_bucket/cache/gomod-$(sha256sum go.sum | cut -c1-16).tgz
+cache=s3://$BUILD_BUCKET/cache/gomod-$(sha256sum go.sum | cut -c1-16).tgz
 
 # Restore Go module cache
 {
@@ -83,11 +85,11 @@ modules_pid=$!
 
 echo "Applying terraform/test."
 terraform -chdir=terraform/test init -input=false \
-  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION" ||
   die "cannot initialize terraform/test"
 
 terraform -chdir=terraform/test apply -input=false -auto-approve \
-  -var "region=$region" || die "cannot apply terraform/test"
+  -var "region=$AWS_REGION" || die "cannot apply terraform/test"
 
 wait "$modules_pid" || {
   cat build/go.log >&2
@@ -131,12 +133,11 @@ zip -qXj build/server.zip build/bootstrap || die "cannot zip the server"
 
 echo "Applying terraform/app."
 terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION" ||
   die "cannot initialize terraform/app"
 
 terraform -chdir=terraform/app apply -input=false -auto-approve \
-  -var "region=$region" -var "domain_name=$domain" ||
-  die "cannot apply terraform/app"
+  -var "region=$AWS_REGION" || die "cannot apply terraform/app"
 
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "cannot migrate the database"
@@ -166,5 +167,5 @@ echo "Inspector client id: $inspector"
 echo
 
 [ "$(cat build/go-cache-hit)" = yes ] ||
-  tar -C / -cz go/pkg/mod | aws s3 cp - "$cache" ||
+  tar -C / -cz "${GOMODCACHE#/}" | aws s3 cp - "$cache" ||
   die "cannot save the module cache"

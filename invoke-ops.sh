@@ -6,13 +6,14 @@
 
 set -o pipefail
 
-lambda=cram-ops
-region=us-west-2
-
 die() {
   echo "invoke-ops: $*" >&2
   exit 1
 }
+
+cd "$(dirname "$0")" || die "cannot find the repo"
+
+. ./config.sh || die "cannot read config.sh"
 
 case "$1" in
   migrate)
@@ -31,10 +32,10 @@ esac
 out=$(mktemp) || die "cannot create a temporary file"
 trap 'rm -f "$out"' EXIT
 
-error=$(aws lambda invoke --region "$region" --function-name "$lambda" \
+error=$(aws lambda invoke --function-name cram-ops \
   --cli-binary-format raw-in-base64-out --cli-read-timeout 0 \
   --payload "$payload" --query FunctionError --output text "$out") ||
-  die "cannot invoke $lambda"
+  die "cannot invoke cram-ops"
 [ "$error" = "None" ] || die "$(cat "$out")"
 
 cat "$out"

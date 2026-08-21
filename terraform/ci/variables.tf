@@ -4,6 +4,9 @@ variable "name" {
 }
 
 variable "region" {
-  type    = string
-  default = "us-west-2"
+  type = string
+}
+
+variable "state_bucket" {
+  type = string
 }

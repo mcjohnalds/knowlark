@@ -12,10 +12,11 @@ will open in a web browser.
 
 ```
 export AWS_PROFILE=sandbox
-region=us-west-2
-base=https://cram-mcp.sandbox.adowen.com
-user=test@cram-mcp.sandbox.adowen.com
-cid=$(terraform -chdir=terraform/app output -raw inspector_client_id)
+. ./config.sh
+out() { terraform -chdir=terraform/app output -raw "$1"; }
+base=$(out site_url)
+user=$(out test_email_address)
+cid=$(out inspector_client_id)
 ```
 
 ## 2. Build the authorize URL
@@ -53,8 +54,8 @@ Do these steps in order.
    log, so run the command again until it prints.
 
    ```
-   aws logs tail /aws/lambda/cram-test-inbox --region $region --since 1m \
-     --format short | grep -o "password is [0-9]*"
+   aws logs tail /aws/lambda/cram-test-inbox --since 1m --format short |
+     grep -o "password is [0-9]*"
    ```
 
 5. On the page "Enter your one-time password", fill the box with the password.
