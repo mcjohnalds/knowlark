@@ -20,7 +20,7 @@ locals {
   test_address = "test@${var.domain_name}"
 
   server_zip   = "${path.module}/../../build/server.zip"
-  build_bucket = "${var.name}-build-${local.account}-${var.region}"
+  build_bucket = "cram-build-${local.account}-${var.region}"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
 
@@ -31,7 +31,7 @@ locals {
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
 
-  edge_log_group = "/aws/lambda/us-east-1.${var.name}-edge"
+  edge_log_group = "/aws/lambda/us-east-1.cram-edge"
 
   edge_log_regions = [
     "ap-northeast-1",
@@ -80,7 +80,7 @@ ephemeral "aws_secretsmanager_random_password" "key" {
 }
 
 resource "aws_secretsmanager_secret" "signing_key" {
-  name_prefix = "${var.name}-signing-key-"
+  name_prefix = "cram-signing-key-"
   description = "The HMAC key for tokens and sessions."
 }
 
@@ -91,7 +91,7 @@ resource "aws_secretsmanager_secret_version" "signing_key" {
 }
 
 resource "aws_iam_role" "main" {
-  name_prefix        = "${var.name}-main-"
+  name_prefix        = "cram-main-"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
 }
 
@@ -149,12 +149,12 @@ resource "aws_iam_role_policy" "send_sign_in_code" {
 }
 
 resource "aws_cloudwatch_log_group" "main" {
-  name              = "/aws/lambda/${var.name}-main"
+  name              = "/aws/lambda/cram-main"
   retention_in_days = 90
 }
 
 resource "aws_lambda_function" "main" {
-  function_name    = "${var.name}-main"
+  function_name    = "cram-main"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
@@ -187,12 +187,12 @@ resource "aws_lambda_function_url" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "ops" {
-  name              = "/aws/lambda/${var.name}-ops"
+  name              = "/aws/lambda/cram-ops"
   retention_in_days = 90
 }
 
 resource "aws_lambda_function" "ops" {
-  function_name    = "${var.name}-ops"
+  function_name    = "cram-ops"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
@@ -229,7 +229,7 @@ data "aws_iam_policy_document" "edge_assume_role" {
 }
 
 resource "aws_iam_role" "edge" {
-  name_prefix        = "${var.name}-edge-"
+  name_prefix        = "cram-edge-"
   assume_role_policy = data.aws_iam_policy_document.edge_assume_role.json
 }
 
@@ -246,7 +246,7 @@ data "archive_file" "edge" {
 
 resource "aws_lambda_function" "edge" {
   region           = "us-east-1"
-  function_name    = "${var.name}-edge"
+  function_name    = "cram-edge"
   runtime          = "nodejs22.x"
   handler          = "index.handler"
   role             = aws_iam_role.edge.arn
@@ -304,7 +304,7 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_origin_access_control" "main" {
-  name                              = "${var.name}-main"
+  name                              = "cram-main"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -448,7 +448,7 @@ resource "aws_s3_object" "server" {
 }
 
 resource "aws_s3_bucket" "test" {
-  bucket = "${var.name}-test-${local.account}-${var.region}"
+  bucket = "cram-test-${local.account}-${var.region}"
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -487,7 +487,7 @@ resource "aws_s3_bucket_policy" "test" {
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  name = "${var.name}-test-inbox"
+  name = "cram-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
@@ -514,11 +514,11 @@ resource "aws_sns_topic_policy" "test_inbox" {
 }
 
 resource "aws_ses_receipt_rule_set" "test_inbox" {
-  rule_set_name = "${var.name}-test-inbox"
+  rule_set_name = "cram-test-inbox"
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  name          = "${var.name}-test-inbox"
+  name          = "cram-test-inbox"
   rule_set_name = aws_ses_receipt_rule_set.test_inbox.rule_set_name
   enabled       = true
   scan_enabled  = false
@@ -539,12 +539,12 @@ resource "aws_ses_active_receipt_rule_set" "test_inbox" {
 }
 
 resource "aws_cloudwatch_log_group" "test_inbox" {
-  name              = "/aws/lambda/${var.name}-test-inbox"
+  name              = "/aws/lambda/cram-test-inbox"
   retention_in_days = 90
 }
 
 resource "aws_lambda_function" "test_inbox" {
-  function_name    = "${var.name}-test-inbox"
+  function_name    = "cram-test-inbox"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
