@@ -10,7 +10,7 @@ output "sign_in_url" {
   value = "${local.base_url}/login"
 }
 
-output "email_from_address" {
+output "from_email_address" {
   value = local.from_address
 }
 

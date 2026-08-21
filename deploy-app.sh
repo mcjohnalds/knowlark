@@ -1,8 +1,4 @@
 #!/bin/sh
-# Test and deploy.
-#
-#   ./toolchain.sh
-
 set -o pipefail
 
 region=us-west-2
@@ -15,7 +11,7 @@ prettier_version=3.9.6
 curl="curl -sSfL --retry 10 --retry-all-errors"
 
 die() {
-  echo "toolchain: $*" >&2
+  echo "deploy-app: $*" >&2
   exit 1
 }
 
@@ -61,7 +57,7 @@ for tool in go:$go_pid terraform:$terraform_pid shfmt:$shfmt_pid \
   }
 done
 
-echo "toolchain: installed go $go_version, terraform $terraform_version," \
+echo "Installed go $go_version, terraform $terraform_version," \
   "shfmt $shfmt_version, prettier $prettier_version."
 
 PATH=/usr/local/go/bin:$PATH
@@ -72,24 +68,26 @@ export PATH GOCACHE GOMODCACHE
 account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
 
-cache=s3://cram-build-$account-$region/cache/gomod-$(
-  sha256sum go.sum | cut -c1-16
-).tgz
+state_bucket=cram-tfstate-$account-$region
+build_bucket=cram-build-$account-$region
+
+cache=s3://$build_bucket/cache/gomod-$(sha256sum go.sum | cut -c1-16).tgz
 
 # Restore Go module cache
 {
   aws s3 cp "$cache" - | tar -C / -xz && hit=yes || hit=no
-  echo "toolchain: module cache hit=$hit for $cache."
+  echo "Restored the module cache, hit=$hit for $cache."
   echo "$hit" >build/go-cache-hit
 } >build/go.log 2>&1 &
 modules_pid=$!
 
+echo "Applying terraform/test."
 terraform -chdir=terraform/test init -input=false \
-  -backend-config="bucket=cram-tfstate-$account-$region" \
-  -backend-config="region=$region" || die "cannot initialise terraform"
+  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  die "cannot initialize terraform/test"
 
 terraform -chdir=terraform/test apply -input=false -auto-approve \
-  -var "region=$region" || die "cannot apply the test infrastructure"
+  -var "region=$region" || die "cannot apply terraform/test"
 
 wait "$modules_pid" || {
   cat build/go.log >&2
@@ -112,8 +110,8 @@ go vet ./... || die "go vet failed"
 node --test edge/ >/dev/null || die "the edge tests failed"
 
 TEST_CLUSTER_ENDPOINT=$(
-  terraform -chdir=terraform/test output -raw cluster_endpoint
-) go test ./server || die "the tests failed"
+  terraform -chdir=terraform/test output -raw test_cluster_endpoint
+) go test ./server || die "the server tests failed"
 
 echo "Building the server."
 
@@ -131,28 +129,28 @@ touch -t 198001010000 build/bootstrap || die "cannot set the timestamp"
 
 zip -qXj build/server.zip build/bootstrap || die "cannot zip the server"
 
-echo "Deploying."
+echo "Applying terraform/app."
 terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=cram-tfstate-$account-$region" \
-  -backend-config="region=$region" || die "terraform init failed"
+  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  die "cannot initialize terraform/app"
 
 terraform -chdir=terraform/app apply -input=false -auto-approve \
   -var "region=$region" -var "domain_name=$domain" ||
-  die "terraform apply failed"
+  die "cannot apply terraform/app"
 
 echo "Migrating the database."
-./invoke-ops.sh migrate || die "migrate failed"
+./invoke-ops.sh migrate || die "cannot migrate the database"
 
 outputs=$(terraform -chdir=terraform/app output -json) ||
-  die "cannot read the Terraform outputs"
+  die "cannot read the terraform/app outputs"
 test_bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
-  die "missing an output"
+  die "cannot read the test_bucket output"
 inspector=$(printf '%s' "$outputs" | jq -re .inspector_client_id.value) ||
-  die "missing an output"
+  die "cannot read the inspector_client_id output"
 mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
-  die "missing an output"
+  die "cannot read the mcp_url output"
 sign_in_url=$(printf '%s' "$outputs" | jq -re .sign_in_url.value) ||
-  die "missing an output"
+  die "cannot read the sign_in_url output"
 
 echo "Uploading the client ID metadata document for MCP Inspector."
 jq --arg id "$inspector" '{client_id: $id} + .' mcp-inspector.json \

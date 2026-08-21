@@ -1,14 +1,12 @@
 #!/bin/sh
-# Deploy Cram MCP.
-#
-#   AWS_PROFILE=sandbox ./deploy.sh
+#   AWS_PROFILE=sandbox ./deploy-app-via-ci.sh
 
 set -o pipefail
 
 region=us-west-2
 
 die() {
-  echo "deploy: $*" >&2
+  echo "deploy-app-via-ci: $*" >&2
   exit 1
 }
 
@@ -28,7 +26,7 @@ echo "Uploading the source."
 aws s3 cp build/source.zip "s3://$bucket/source/source.zip" >/dev/null ||
   die "cannot upload the source to s3://$bucket/source/source.zip"
 
-id=$(aws codebuild start-build --region "$region" --project-name cram-deploy \
+id=$(aws codebuild start-build --region "$region" --project-name cram-ci \
   --query build.id --output text) || die "cannot start the build"
 echo "Started $id."
 
@@ -42,7 +40,7 @@ while :; do
     die "cannot read the build status"
 
   events=$(aws logs get-log-events --region "$region" \
-    --log-group-name /aws/codebuild/cram-deploy --log-stream-name "$stream" \
+    --log-group-name /aws/codebuild/cram-ci --log-stream-name "$stream" \
     $position --output json 2>/dev/null)
 
   if [ -n "$events" ]; then

@@ -91,20 +91,20 @@ resource "aws_iam_role_policy" "read_signing_key" {
   policy = data.aws_iam_policy_document.read_signing_key.json
 }
 
-data "aws_iam_policy_document" "connect_to_the_database" {
+data "aws_iam_policy_document" "connect_to_database" {
   statement {
     actions   = ["dsql:DbConnectAdmin"]
     resources = [aws_dsql_cluster.main.arn]
   }
 }
 
-resource "aws_iam_role_policy" "connect_to_the_database" {
-  name   = "connect-to-the-database"
+resource "aws_iam_role_policy" "connect_to_database" {
+  name   = "connect-to-database"
   role   = aws_iam_role.main.id
-  policy = data.aws_iam_policy_document.connect_to_the_database.json
+  policy = data.aws_iam_policy_document.connect_to_database.json
 }
 
-data "aws_iam_policy_document" "send_the_sign_in_code" {
+data "aws_iam_policy_document" "send_sign_in_code" {
   statement {
     actions = ["ses:SendEmail"]
 
@@ -120,10 +120,10 @@ data "aws_iam_policy_document" "send_the_sign_in_code" {
   }
 }
 
-resource "aws_iam_role_policy" "send_the_sign_in_code" {
-  name   = "send-the-sign-in-code"
+resource "aws_iam_role_policy" "send_sign_in_code" {
+  name   = "send-sign-in-code"
   role   = aws_iam_role.main.id
-  policy = data.aws_iam_policy_document.send_the_sign_in_code.json
+  policy = data.aws_iam_policy_document.send_sign_in_code.json
 }
 
 resource "aws_cloudwatch_log_group" "main" {
@@ -274,7 +274,7 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_origin_access_control" "main" {
-  name                              = var.name
+  name                              = "${var.name}-main"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -346,7 +346,7 @@ resource "aws_cloudfront_distribution" "main" {
   depends_on = [aws_acm_certificate_validation.main]
 }
 
-resource "aws_lambda_permission" "url" {
+resource "aws_lambda_permission" "main_url" {
   statement_id           = "AllowCloudFrontUrl"
   function_name          = aws_lambda_function.main.function_name
   action                 = "lambda:InvokeFunctionUrl"
@@ -355,7 +355,7 @@ resource "aws_lambda_permission" "url" {
   source_arn             = aws_cloudfront_distribution.main.arn
 }
 
-resource "aws_lambda_permission" "invoke" {
+resource "aws_lambda_permission" "main_invoke" {
   statement_id             = "AllowCloudFrontInvoke"
   function_name            = aws_lambda_function.main.function_name
   action                   = "lambda:InvokeFunction"
@@ -437,7 +437,7 @@ resource "aws_s3_bucket_public_access_block" "test" {
   restrict_public_buckets = false
 }
 
-data "aws_iam_policy_document" "test_bucket" {
+data "aws_iam_policy_document" "test" {
   statement {
     principals {
       type        = "AWS"
@@ -451,13 +451,13 @@ data "aws_iam_policy_document" "test_bucket" {
 
 resource "aws_s3_bucket_policy" "test" {
   bucket = aws_s3_bucket.test.id
-  policy = data.aws_iam_policy_document.test_bucket.json
+  policy = data.aws_iam_policy_document.test.json
 
   depends_on = [aws_s3_bucket_public_access_block.test]
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  name_prefix = "${var.name}-test-inbox-"
+  name = "${var.name}-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
@@ -488,7 +488,7 @@ resource "aws_ses_receipt_rule_set" "test_inbox" {
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  name          = "test-inbox"
+  name          = "${var.name}-test-inbox"
   rule_set_name = aws_ses_receipt_rule_set.test_inbox.rule_set_name
   enabled       = true
   scan_enabled  = false

@@ -1,14 +1,12 @@
 #!/bin/sh
-# Create/update CI pipeline.
-#
-#   AWS_PROFILE=sandbox ./bootstrap.sh
+#   AWS_PROFILE=sandbox ./deploy-ci.sh
 
 set -o pipefail
 
 region=us-west-2
 
 die() {
-  echo "bootstrap: $*" >&2
+  echo "deploy-ci: $*" >&2
   exit 1
 }
 
@@ -33,10 +31,10 @@ if ! aws s3api head-bucket --bucket "$state_bucket" >/dev/null 2>&1; then
     die "cannot block public access to the state bucket"
 fi
 
-echo "Creating the CI resources."
+echo "Applying terraform/ci."
 terraform -chdir=terraform/ci init -input=false \
   -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
-  die "terraform init failed"
+  die "cannot initialize terraform/ci"
 
 terraform -chdir=terraform/ci apply -input=false -auto-approve \
-  -var "region=$region" || die "cannot create the CI resources"
+  -var "region=$region" || die "cannot apply terraform/ci"

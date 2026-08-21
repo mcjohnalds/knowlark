@@ -61,25 +61,24 @@ data "aws_iam_policy_document" "codebuild_assume_role" {
   }
 }
 
-resource "aws_iam_role" "deploy" {
-  name_prefix        = "${var.name}-deploy-"
+resource "aws_iam_role" "ci" {
+  name_prefix        = "${var.name}-ci-"
   assume_role_policy = data.aws_iam_policy_document.codebuild_assume_role.json
 }
 
-resource "aws_iam_role_policy_attachment" "deploy" {
-  role       = aws_iam_role.deploy.name
+resource "aws_iam_role_policy_attachment" "ci" {
+  role       = aws_iam_role.ci.name
   policy_arn = "arn:${local.partition}:iam::aws:policy/AdministratorAccess"
 }
 
-resource "aws_cloudwatch_log_group" "deploy" {
-  name              = "/aws/codebuild/${var.name}-deploy"
+resource "aws_cloudwatch_log_group" "ci" {
+  name              = "/aws/codebuild/${var.name}-ci"
   retention_in_days = 30
 }
 
-resource "aws_codebuild_project" "deploy" {
-  name                   = "${var.name}-deploy"
-  description            = "Check, test, and apply Cram MCP."
-  service_role           = aws_iam_role.deploy.arn
+resource "aws_codebuild_project" "ci" {
+  name                   = "${var.name}-ci"
+  service_role           = aws_iam_role.ci.arn
   build_timeout          = 30
   concurrent_build_limit = 1
 
@@ -101,9 +100,9 @@ resource "aws_codebuild_project" "deploy" {
 
   logs_config {
     cloudwatch_logs {
-      group_name = aws_cloudwatch_log_group.deploy.name
+      group_name = aws_cloudwatch_log_group.ci.name
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.deploy]
+  depends_on = [aws_cloudwatch_log_group.ci]
 }

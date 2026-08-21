@@ -10,7 +10,7 @@ quizzes you on it using mastery learning and spaced repetition.
 
 See `./design.md` for high-level explanation of tools and workflows.
 
-## Bootstrap
+## First time setup
 
 Create zone:
 
@@ -21,17 +21,26 @@ AWS_PROFILE=sandbox aws route53 create-hosted-zone \
 
 Add name servers to `adowen.com` DNS.
 
-Create CI:
+Deploy CI and app:
 
 ```
-AWS_PROFILE=sandbox ./bootstrap.sh
+AWS_PROFILE=sandbox ./deploy-ci.sh
+AWS_PROFILE=sandbox ./deploy-app-via-ci.sh
 ```
 
-## Run tests and deploy
+## Deploy CI
 
 ```
-AWS_PROFILE=sandbox ./deploy.sh
+AWS_PROFILE=sandbox ./deploy-ci.sh
 ```
+
+## Deploy app
+
+```
+AWS_PROFILE=sandbox ./deploy-app-via-ci.sh
+```
+
+This also runs the tests.
 
 ## Ops
 
