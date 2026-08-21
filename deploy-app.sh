@@ -16,8 +16,8 @@ fetch() {
 
 wait_for() {
   wait "$2" || {
-    cat "build/$1-install.log" >&2
-    die "cannot install $1"
+    cat "build/$1.log" >&2
+    die "$1 failed"
   }
 }
 
@@ -32,6 +32,30 @@ go_version=$(awk '$1 == "go" { print $2; exit }' go.mod) ||
 mkdir -p build || die "cannot create the build directory"
 
 rm -rf /usr/local/go || die "cannot clear the old Go"
+
+# Optimization: Make Go use same flags for vet, test, and build. Different
+# flags would give each command its own copy of every compiled dependency in
+# the build cache.
+GOCACHE=/cache/go/build
+GOMODCACHE=/cache/go/mod
+PATH=/usr/local/go/bin:$PATH
+CGO_ENABLED=0
+GOFLAGS=-trimpath
+export GOCACHE GOMODCACHE PATH CGO_ENABLED GOFLAGS
+
+# Optimization: cache module and build cache.
+deps_key=$(cat go.mod go.sum | sha256sum | cut -c1-16) ||
+  die "cannot hash the dependencies"
+deps=s3://$BUILD_BUCKET/cache/deps-$go_version-$deps_key.tgz
+
+mkdir -p "$GOCACHE" "$GOMODCACHE" || die "cannot create the Go cache"
+
+{
+  aws s3 cp "$deps" - | tar -C /cache/go -xz && hit=yes || hit=no
+  echo "Restored the Go dependencies, hit=$hit for $deps."
+  echo "$hit" >build/deps-hit
+} >build/deps.log 2>&1 &
+deps_pid=$!
 
 {
   fetch "https://go.dev/dl/go$go_version.linux-arm64.tar.gz" |
@@ -60,42 +84,33 @@ shfmt_pid=$!
 } >build/prettier-install.log 2>&1 &
 prettier_pid=$!
 
-wait_for go "$go_pid"
-wait_for terraform "$terraform_pid"
-wait_for shfmt "$shfmt_pid"
-wait_for prettier "$prettier_pid"
+# Terraform has the longest job ahead of it, so it starts as soon as it lands.
+# The rest of the toolchain arrives while terraform runs.
+wait_for terraform-install "$terraform_pid"
+
+echo "Initializing terraform and applying terraform/test."
+{
+  terraform -chdir=terraform/test init -input=false \
+    -backend-config="bucket=$STATE_BUCKET" \
+    -backend-config="region=$AWS_REGION" &&
+    terraform -chdir=terraform/test apply -input=false -auto-approve \
+      -var "region=$AWS_REGION"
+} >build/terraform-test.log 2>&1 &
+test_pid=$!
+
+{
+  terraform -chdir=terraform/app init -input=false \
+    -backend-config="bucket=$STATE_BUCKET" \
+    -backend-config="region=$AWS_REGION"
+} >build/terraform-app.log 2>&1 &
+app_pid=$!
+
+wait_for go-install "$go_pid"
+wait_for shfmt-install "$shfmt_pid"
+wait_for prettier-install "$prettier_pid"
 
 echo "Installed go $go_version, terraform $terraform_version," \
   "shfmt $shfmt_version, prettier $prettier_version."
-
-PATH=/usr/local/go/bin:$PATH
-GOCACHE=/go/build-cache
-GOMODCACHE=/go/pkg/mod
-export PATH GOCACHE GOMODCACHE
-
-cache=s3://$BUILD_BUCKET/cache/gomod-$(sha256sum go.sum | cut -c1-16).tgz
-
-# Restore Go module cache
-{
-  aws s3 cp "$cache" - | tar -C / -xz && hit=yes || hit=no
-  echo "Restored the module cache, hit=$hit for $cache."
-  echo "$hit" >build/go-cache-hit
-} >build/go.log 2>&1 &
-modules_pid=$!
-
-echo "Applying terraform/test."
-terraform -chdir=terraform/test init -input=false \
-  -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION" ||
-  die "cannot initialize terraform/test"
-
-terraform -chdir=terraform/test apply -input=false -auto-approve \
-  -var "region=$AWS_REGION" || die "cannot apply terraform/test"
-
-wait "$modules_pid" || {
-  cat build/go.log >&2
-  die "cannot restore the Go module cache"
-}
-cat build/go.log
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
 shfmt -i 2 -ci -d *.sh >/dev/null || die "shfmt failed"
@@ -108,19 +123,23 @@ prettier --check edge/*.js *.json >/dev/null ||
 terraform -chdir=terraform fmt -check -recursive >/dev/null ||
   die "terraform fmt failed"
 
-go vet ./... || die "go vet failed"
-node --test edge/ >/dev/null || die "the edge tests failed"
+wait_for deps "$deps_pid"
+cat build/deps.log
 
-TEST_CLUSTER_ENDPOINT=$(
-  terraform -chdir=terraform/test output -raw test_cluster_endpoint
-) go test ./server || die "the server tests failed"
+echo "Vetting and building the server."
 
-echo "Building the server."
+go vet ./... >build/vet.log 2>&1 &
+vet_pid=$!
+
+node --test edge/ >build/edge-test.log 2>&1 &
+edge_pid=$!
 
 # -s -w drops the debug info. We do this to speed up the upload.
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags="-s -w" -o build/bootstrap ./server ||
+GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o build/bootstrap ./server ||
   die "cannot build the server"
+
+wait_for vet "$vet_pid"
+wait_for edge-test "$edge_pid"
 
 rm -f build/server.zip
 
@@ -131,11 +150,15 @@ touch -t 198001010000 build/bootstrap || die "cannot set the timestamp"
 
 zip -qXj build/server.zip build/bootstrap || die "cannot zip the server"
 
-echo "Applying terraform/app."
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION" ||
-  die "cannot initialize terraform/app"
+wait_for terraform-test "$test_pid"
+wait_for terraform-app "$app_pid"
+cat build/terraform-test.log build/terraform-app.log
 
+TEST_CLUSTER_ENDPOINT=$(
+  terraform -chdir=terraform/test output -raw test_cluster_endpoint
+) go test ./server || die "the server tests failed"
+
+echo "Applying terraform/app."
 terraform -chdir=terraform/app apply -input=false -auto-approve \
   -var "region=$AWS_REGION" || die "cannot apply terraform/app"
 
@@ -166,6 +189,8 @@ echo "Sign in:             $sign_in_url"
 echo "Inspector client id: $inspector"
 echo
 
-[ "$(cat build/go-cache-hit)" = yes ] ||
-  tar -C / -cz "${GOMODCACHE#/}" | aws s3 cp - "$cache" ||
-  die "cannot save the module cache"
+if [ "$(cat build/deps-hit 2>/dev/null)" = no ]; then
+  echo "Saving the Go dependencies to $deps."
+  tar -C /cache/go -cz build mod | aws s3 cp - "$deps" >/dev/null ||
+    die "cannot save the Go dependencies"
+fi
