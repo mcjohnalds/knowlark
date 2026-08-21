@@ -110,6 +110,13 @@ func (a *authServer) verifyToken(
 	if err == nil && c.Aud != a.resource() {
 		err = fmt.Errorf("wrong audience %q", c.Aud)
 	}
+	var userId uuid.UUID
+	if err == nil {
+		userId, err = uuid.Parse(c.Sub)
+	}
+	if err == nil {
+		err = checkUserExistsInPool(ctx, a.pool, userId)
+	}
 	if err != nil {
 		a.logError(ctx, err)
 		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
@@ -512,6 +519,10 @@ func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
 	}
 	user, err := uuid.Parse(s.Sub)
 	if err != nil {
+		return uuid.Nil, false
+	}
+	if err := checkUserExistsInPool(r.Context(), a.pool, user); err != nil {
+		a.logError(r.Context(), err)
 		return uuid.Nil, false
 	}
 	return user, true
