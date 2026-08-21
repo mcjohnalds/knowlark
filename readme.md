@@ -51,6 +51,12 @@ AWS_PROFILE=sandbox ./invoke-ops.sh migrate
 AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
 ```
 
+## Lint
+
+```
+./lint.sh
+```
+
 ## E2E Test
 
 Follow steps in `./agent-e2e-test.md`.

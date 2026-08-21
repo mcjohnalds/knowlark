@@ -3,32 +3,22 @@
 
 set -o pipefail
 
-die() {
-  echo "deploy-ci: $*" >&2
-  exit 1
-}
+. "$(dirname "$0")/lib.sh" || exit 1
 
-cd "$(dirname "$0")" || die "cannot find the repo"
+create_state_bucket() {
+  if ! aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; then
+    echo "Creating s3://$1 for the Terraform state."
+    aws s3api create-bucket --bucket "$1" \
+      --create-bucket-configuration "LocationConstraint=$AWS_REGION" \
+      >/dev/null || die "cannot create the state bucket"
+  fi
 
-. ./config.sh || die "cannot read config.sh"
+  aws s3api put-bucket-versioning --bucket "$1" \
+    --versioning-configuration Status=Enabled ||
+    die "cannot turn on versioning for the state bucket"
 
-account=$(aws sts get-caller-identity --query Account --output text) ||
-  die "cannot read the AWS account id"
-state_bucket=cram-tfstate-$account-$AWS_REGION
-
-if ! aws s3api head-bucket --bucket "$state_bucket" >/dev/null 2>&1; then
-  echo "Creating s3://$state_bucket for the Terraform state."
-  aws s3api create-bucket --bucket "$state_bucket" \
-    --create-bucket-configuration "LocationConstraint=$AWS_REGION" \
-    >/dev/null || die "cannot create the state bucket"
-fi
-
-aws s3api put-bucket-versioning --bucket "$state_bucket" \
-  --versioning-configuration Status=Enabled ||
-  die "cannot turn on versioning for the state bucket"
-
-public_access=$(
-  cat <<'JSON'
+  public_access=$(
+    cat <<'JSON'
 {
   "BlockPublicAcls": true,
   "IgnorePublicAcls": true,
@@ -36,14 +26,14 @@ public_access=$(
   "RestrictPublicBuckets": true
 }
 JSON
-)
+  )
 
-aws s3api put-public-access-block --bucket "$state_bucket" \
-  --public-access-block-configuration "$public_access" ||
-  die "cannot block public access to the state bucket"
+  aws s3api put-public-access-block --bucket "$1" \
+    --public-access-block-configuration "$public_access" ||
+    die "cannot block public access to the state bucket"
 
-lifecycle=$(
-  cat <<'JSON'
+  lifecycle=$(
+    cat <<'JSON'
 {
   "Rules": [
     {
@@ -61,11 +51,18 @@ lifecycle=$(
   ]
 }
 JSON
-)
+  )
 
-aws s3api put-bucket-lifecycle-configuration --bucket "$state_bucket" \
-  --lifecycle-configuration "$lifecycle" ||
-  die "cannot set the lifecycle rule for the state bucket"
+  aws s3api put-bucket-lifecycle-configuration --bucket "$1" \
+    --lifecycle-configuration "$lifecycle" ||
+    die "cannot set the lifecycle rule for the state bucket"
+}
+
+account=$(aws sts get-caller-identity --query Account --output text) ||
+  die "cannot read the AWS account id"
+state_bucket=cram-tfstate-$account-$AWS_REGION
+
+create_state_bucket "$state_bucket"
 
 echo "Applying terraform/ci."
 terraform -chdir=terraform/ci init -input=false \

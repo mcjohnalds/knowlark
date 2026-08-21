@@ -3,56 +3,57 @@
 
 set -o pipefail
 
-die() {
-  echo "deploy-app-via-ci: $*" >&2
-  exit 1
+. "$(dirname "$0")/lib.sh" || exit 1
+
+upload_source() {
+  build_bucket=$(terraform -chdir=terraform/ci output -raw build_bucket) ||
+    die "cannot read the build bucket"
+
+  mkdir -p build || die "cannot create the build directory"
+  rm -f build/source.zip
+  zip -qXr build/source.zip . \
+    -x '.git/*' 'build/*' 'terraform/*/.terraform/*' 'cram-mcp' '*.DS_Store' ||
+    die "cannot zip the working tree"
+
+  echo "Uploading the source."
+  aws s3 cp build/source.zip "s3://$build_bucket/source/source.zip" \
+    >/dev/null ||
+    die "cannot upload the source to s3://$build_bucket/source/source.zip"
 }
 
-cd "$(dirname "$0")" || die "cannot find the repo"
+build_field() {
+  aws codebuild batch-get-builds --ids "$1" \
+    --query "builds[0].$2" --output "$3"
+}
 
-. ./config.sh || die "cannot read config.sh"
+read_log_events() {
+  if [ -z "$3" ]; then
+    aws logs get-log-events --log-group-name "$1" --log-stream-name "$2" \
+      --start-from-head --output json 2>/dev/null
+  else
+    aws logs get-log-events --log-group-name "$1" --log-stream-name "$2" \
+      --next-token "$3" --output json 2>/dev/null
+  fi
+}
 
-build_bucket=$(terraform -chdir=terraform/ci output -raw build_bucket) ||
-  die "cannot read the build bucket"
-
-mkdir -p build || die "cannot create the build directory"
-rm -f build/source.zip
-zip -qXr build/source.zip . \
-  -x '.git/*' 'build/*' 'terraform/*/.terraform/*' 'cram-mcp' '*.DS_Store' ||
-  die "cannot zip the working tree"
-
-echo "Uploading the source."
-aws s3 cp build/source.zip "s3://$build_bucket/source/source.zip" >/dev/null ||
-  die "cannot upload the source to s3://$build_bucket/source/source.zip"
+upload_source
 
 id=$(aws codebuild start-build --project-name cram-ci \
   --query build.id --output text) || die "cannot start the build"
 echo "Started $id."
 
-log=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].logs' \
-  --output json) || die "cannot find the build log"
-group=$(printf '%s' "$log" | jq -re .groupName) ||
+logs=$(build_field "$id" logs json) || die "cannot find the build log"
+group=$(printf '%s' "$logs" | jq -re .groupName) ||
   die "cannot read the log group name"
-stream=$(printf '%s' "$log" | jq -re .streamName) ||
+stream=$(printf '%s' "$logs" | jq -re .streamName) ||
   die "cannot read the log stream name"
 token=
 
-read_log_events() {
-  if [ -z "$token" ]; then
-    set -- --start-from-head
-  else
-    set -- --next-token "$token"
-  fi
-  aws logs get-log-events --log-group-name "$group" \
-    --log-stream-name "$stream" "$@" --output json 2>/dev/null
-}
-
 while :; do
-  status=$(aws codebuild batch-get-builds --ids "$id" \
-    --query 'builds[0].buildStatus' --output text) ||
+  status=$(build_field "$id" buildStatus text) ||
     die "cannot read the build status"
 
-  events=$(read_log_events)
+  events=$(read_log_events "$group" "$stream" "$token")
 
   if [ -n "$events" ]; then
     printf '%s' "$events" | jq -j '.events[].message'

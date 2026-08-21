@@ -6,14 +6,7 @@
 
 set -o pipefail
 
-die() {
-  echo "invoke-ops: $*" >&2
-  exit 1
-}
-
-cd "$(dirname "$0")" || die "cannot find the repo"
-
-. ./config.sh || die "cannot read config.sh"
+. "$(dirname "$0")/lib.sh" || exit 1
 
 case "$1" in
   migrate)
