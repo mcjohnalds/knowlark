@@ -221,9 +221,13 @@ func newSite(t *testing.T) *site {
 
 func (s *site) userId() string {
 	s.t.Helper()
-	userId, err := queryExactlyOneRow[string](context.Background(), s.pool,
-		"SELECT id FROM users WHERE email_address = @email_address",
-		pgx.NamedArgs{"email_address": s.emailAddress})
+	userId, err := withDSQLTransactionResult(
+		context.Background(), s.pool,
+		func(ctx context.Context, tx pgx.Tx) (string, error) {
+			return queryExactlyOneRow[string](ctx, tx,
+				"SELECT id FROM users WHERE email_address = @email_address",
+				pgx.NamedArgs{"email_address": s.emailAddress})
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ""
 	}
@@ -235,9 +239,14 @@ func (s *site) userId() string {
 
 func (s *site) countUsers() int {
 	s.t.Helper()
-	n, err := queryExactlyOneRow[int](context.Background(), s.pool,
-		"SELECT count(*) FROM users WHERE email_address = @email_address",
-		pgx.NamedArgs{"email_address": s.emailAddress})
+	n, err := withDSQLTransactionResult(
+		context.Background(), s.pool,
+		func(ctx context.Context, tx pgx.Tx) (int, error) {
+			return queryExactlyOneRow[int](ctx, tx,
+				"SELECT count(*) FROM users "+
+					"WHERE email_address = @email_address",
+				pgx.NamedArgs{"email_address": s.emailAddress})
+		})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -716,7 +725,7 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	s := newSite(t)
 	request := s.askForOneTimePassword("/")
 
-	_, err := s.pool.Exec(context.Background(), `
+	err := executeDSQLWithRetry(context.Background(), s.pool, `
 		UPDATE one_time_passwords
 		SET expires_at = @expires_at
 		WHERE email_address = @email_address
@@ -1044,7 +1053,7 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	verifier, challenge := pkce()
 
 	code := randomToken()
-	if _, err := s.pool.Exec(context.Background(), `
+	if err := executeDSQLWithRetry(context.Background(), s.pool, `
 		INSERT INTO authorization_codes (
 			id, code_hash, grant_id, user_id, client_id,
 			redirect_uri, code_challenge, used, expires_at

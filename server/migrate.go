@@ -243,9 +243,13 @@ func createDSQLIndex(
 
 	var job *string
 	err := occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
-		var err error
-		job, err = queryExactlyOneRow[*string](ctx, pool, stmt, nil)
+		rows, err := pool.Query(ctx, stmt)
+		if err != nil {
+			return err
+		}
+		job, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[*string])
 		if errors.Is(err, pgx.ErrNoRows) {
+			job = nil
 			return nil
 		}
 		return err
@@ -259,9 +263,16 @@ func createDSQLIndex(
 	log.InfoContext(ctx, "waiting for an index build",
 		"index", name, "job", *job)
 
-	built, err := queryExactlyOneRow[bool](
-		ctx, pool, "CALL sys.wait_for_job(@job)",
-		pgx.NamedArgs{"job": *job})
+	var built bool
+	err = occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
+		rows, err := pool.Query(ctx, "CALL sys.wait_for_job(@job)",
+			pgx.NamedArgs{"job": *job})
+		if err != nil {
+			return err
+		}
+		built, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("wait for index %s: %w", name, err)
 	}
@@ -278,8 +289,12 @@ func createDSQLIndex(
 }
 
 func readDSQLVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
-	version, err := queryExactlyOneRow[int](
-		ctx, pool, "SELECT version FROM schema_version WHERE id = 1", nil)
+	version, err := withDSQLTransactionResult(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (int, error) {
+		return queryExactlyOneRow[int](ctx, tx,
+			"SELECT version FROM schema_version WHERE id = 1", nil)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}

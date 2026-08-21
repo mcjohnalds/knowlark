@@ -110,8 +110,12 @@ func countRows(t *testing.T, table, column, value string) int {
 	t.Helper()
 	sql := fmt.Sprintf(
 		"SELECT count(*) FROM %s WHERE %s = @value", table, column)
-	n, err := queryExactlyOneRow[int](context.Background(), testDSQL(t), sql,
-		pgx.NamedArgs{"value": value})
+	n, err := withDSQLTransactionResult(
+		context.Background(), testDSQL(t),
+		func(ctx context.Context, tx pgx.Tx) (int, error) {
+			return queryExactlyOneRow[int](ctx, tx, sql,
+				pgx.NamedArgs{"value": value})
+		})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +178,7 @@ func quizNext(t *testing.T, cs *mcp.ClientSession) string {
 
 func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	t.Helper()
-	_, err := testDSQL(t).Exec(context.Background(), `
+	err := executeDSQLWithRetry(context.Background(), testDSQL(t), `
 		UPDATE attempts SET created_at = @created_at WHERE id = @id
 	`, pgx.NamedArgs{
 		"created_at": at,

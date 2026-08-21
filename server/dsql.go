@@ -65,14 +65,10 @@ func withDSQLTransactionResult[T any](
 	return result, nil
 }
 
-type querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
-
 func queryStructs[T any](
-	ctx context.Context, dsql querier, sql string, args pgx.NamedArgs,
+	ctx context.Context, tx pgx.Tx, sql string, args pgx.NamedArgs,
 ) ([]T, error) {
-	rows, err := dsql.Query(ctx, sql, args)
+	rows, err := tx.Query(ctx, sql, args)
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +76,9 @@ func queryStructs[T any](
 }
 
 func queryExactlyOneStruct[T any](
-	ctx context.Context, dsql querier, sql string, args pgx.NamedArgs,
+	ctx context.Context, tx pgx.Tx, sql string, args pgx.NamedArgs,
 ) (T, error) {
-	rows, err := dsql.Query(ctx, sql, args)
+	rows, err := tx.Query(ctx, sql, args)
 	if err != nil {
 		var zero T
 		return zero, err
@@ -91,9 +87,9 @@ func queryExactlyOneStruct[T any](
 }
 
 func queryRows[T any](
-	ctx context.Context, dsql querier, sql string, args pgx.NamedArgs,
+	ctx context.Context, tx pgx.Tx, sql string, args pgx.NamedArgs,
 ) ([]T, error) {
-	rows, err := dsql.Query(ctx, sql, args)
+	rows, err := tx.Query(ctx, sql, args)
 	if err != nil {
 		return nil, err
 	}
@@ -101,9 +97,9 @@ func queryRows[T any](
 }
 
 func queryExactlyOneRow[T any](
-	ctx context.Context, dsql querier, sql string, args pgx.NamedArgs,
+	ctx context.Context, tx pgx.Tx, sql string, args pgx.NamedArgs,
 ) (T, error) {
-	rows, err := dsql.Query(ctx, sql, args)
+	rows, err := tx.Query(ctx, sql, args)
 	if err != nil {
 		var zero T
 		return zero, err
