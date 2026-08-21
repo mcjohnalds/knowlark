@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -309,13 +310,22 @@ func TestConceptDueDate(t *testing.T) {
 				CreatedAt: start.Add(time.Hour),
 				Score:     40,
 			})
-			if got := getConceptDueAt(attempts, conceptId); !got.Equal(want) {
-				t.Errorf("due at = %v, want %v", got, want)
-			}
 			wantMastered := c.want > 0
-			if got := isConceptMastered(attempts, conceptId); got !=
-				wantMastered {
-				t.Errorf("mastered = %v, want %v", got, wantMastered)
+			reversed := slices.Clone(attempts)
+			slices.Reverse(reversed)
+			orders := map[string][]quizAttempt{
+				"sorted":   attempts,
+				"reversed": reversed,
+			}
+			for name, as := range orders {
+				if got := getConceptDueAt(as, conceptId); !got.Equal(want) {
+					t.Errorf("%s due at = %v, want %v", name, got, want)
+				}
+				if got := isConceptMastered(as, conceptId); got !=
+					wantMastered {
+					t.Errorf("%s mastered = %v, want %v", name, got,
+						wantMastered)
+				}
 			}
 		})
 	}

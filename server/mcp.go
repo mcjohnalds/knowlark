@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -1259,7 +1260,13 @@ func getConceptDueAt(
 	if len(as) == 0 {
 		return time.Time{}
 	}
-	return as[len(as)-1].CreatedAt.Add(getReviewInterval(as))
+	last := as[0]
+	for _, a := range as[1:] {
+		if last.CreatedAt.Before(a.CreatedAt) {
+			last = a
+		}
+	}
+	return last.CreatedAt.Add(getReviewInterval(as))
 }
 
 func isConceptMastered(attempts []quizAttempt, conceptId uuid.UUID) bool {
@@ -1284,9 +1291,13 @@ func getReviewInterval(attempts []quizAttempt) time.Duration {
 }
 
 func getPassStreak(attempts []quizAttempt) int {
+	as := slices.Clone(attempts)
+	slices.SortFunc(as, func(a, b quizAttempt) int {
+		return b.CreatedAt.Compare(a.CreatedAt)
+	})
 	n := 0
-	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].Score < passScore {
+	for _, a := range as {
+		if a.Score < passScore {
 			break
 		}
 		n++
