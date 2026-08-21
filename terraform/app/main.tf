@@ -30,6 +30,28 @@ locals {
   dkim_tokens = aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
+
+  edge_log_group = "/aws/lambda/us-east-1.${var.name}-edge"
+
+  edge_log_regions = [
+    "ap-northeast-1",
+    "ap-northeast-2",
+    "ap-northeast-3",
+    "ap-south-1",
+    "ap-southeast-1",
+    "ap-southeast-2",
+    "ca-central-1",
+    "eu-central-1",
+    "eu-north-1",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-west-3",
+    "sa-east-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-1",
+    "us-west-2",
+  ]
 }
 
 data "aws_iam_policy" "basic_execution" {
@@ -233,6 +255,14 @@ resource "aws_lambda_function" "edge" {
   filename         = data.archive_file.edge.output_path
   source_code_hash = data.archive_file.edge.output_base64sha256
   publish          = true
+}
+
+resource "aws_cloudwatch_log_group" "edge" {
+  for_each = toset(local.edge_log_regions)
+
+  region            = each.value
+  name              = local.edge_log_group
+  retention_in_days = 30
 }
 
 resource "aws_acm_certificate" "main" {
