@@ -39,8 +39,12 @@ You can add learning material to Cram MCP or ask quiz questions.
 
 - Topic: Learning material. A topic is exhausted when its content holds no idea
   that a concept does not already cover.
-- Concept: An idea that you derive from a topic. Cram will mark a concept as
-  due when it's ready for use in a quiz.
+- Concept: One thing the user learns, derived from a topic. Cram will mark a
+  concept as due when it's ready for use in a quiz. Either atomic or
+  integrative.
+- Atomic concept: The smallest piece of knowledge that is worth learning on its
+  own.
+- Integrative concept: Relates two or more concepts that the user mastered.
 - Attempt: The user's attempt at answering a question you asked, scored between
   0 and 100.
 - Quiz: a process you follow where you ask the user a question and score their
@@ -75,10 +79,19 @@ tests the concept from a different angle than the questions you already asked.
 
 const instructionNewConcept = `
 Nothing is due. Call ~topic_get({"topic_id": "$topic_id"})~ and
-~concept_list({"topic_id": "$topic_id"})~. Look for an idea in the content that
-no concept name covers. If you find one, call ~concept_create~ and ask the user
-a question about it. If you find none, call ~topic_update~ for the topic with
-the exhausted flag set, then call ~quiz_next~ again.
+~concept_list({"topic_id": "$topic_id"})~.
+
+If two or more mastered concepts relate to each other, and no concept covers
+that relation, write it as an integrative concept.
+
+Otherwise, if the content holds a knowledge component that no concept covers,
+write it as an atomic concept.
+
+Otherwise, call ~topic_update~ for the topic with the exhausted flag set, call
+~quiz_next~ again, and stop here.
+
+Call ~concept_create~ with the concept you wrote, then ask the user a question
+about it.
 `
 
 const instructionResting = `
@@ -574,6 +587,7 @@ type conceptListIn struct {
 type conceptOut struct {
 	ConceptId string `json:"concept_id"`
 	Name      string `json:"name"`
+	Mastered  bool   `json:"mastered"`
 }
 
 func (m *mcpServer) handleConceptListToolCall(
@@ -596,7 +610,7 @@ func (m *mcpServer) handleConceptListToolCall(
 	}
 	out := []conceptOut{}
 	for _, c := range concepts {
-		out = append(out, conceptOut{c.Id.String(), c.Name})
+		out = append(out, conceptOut{c.Id.String(), c.Name, c.Mastered})
 	}
 	return createTextResult(marshalJSON(struct {
 		Concepts []conceptOut `json:"concepts"`
@@ -923,9 +937,15 @@ func createConcept(
 	return conceptId, err
 }
 
-type listConceptsResult struct {
+type conceptRow struct {
 	Id   uuid.UUID
 	Name string
+}
+
+type listConceptsResult struct {
+	Id       uuid.UUID
+	Name     string
+	Mastered bool
 }
 
 func listConcepts(
@@ -937,15 +957,39 @@ func listConcepts(
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
 			return nil, fmt.Errorf("check topic exists: %w", err)
 		}
-		concepts, err := queryStructs[listConceptsResult](ctx, tx, `
+		concepts, err := queryStructs[conceptRow](ctx, tx, `
 			SELECT id, name FROM concepts WHERE topic_id = @topic_id
 			ORDER BY id
 		`, pgx.NamedArgs{"topic_id": topicId})
 		if err != nil {
 			return nil, fmt.Errorf("select concepts: %w", err)
 		}
-		return concepts, nil
+		attempts, err := selectTopicAttempts(ctx, tx, topicId)
+		if err != nil {
+			return nil, fmt.Errorf("select attempts: %w", err)
+		}
+		out := []listConceptsResult{}
+		for _, c := range concepts {
+			out = append(out, listConceptsResult{
+				Id:       c.Id,
+				Name:     c.Name,
+				Mastered: isConceptMastered(attempts, c.Id),
+			})
+		}
+		return out, nil
 	})
+}
+
+func selectTopicAttempts(
+	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
+) ([]quizAttempt, error) {
+	return queryStructs[quizAttempt](ctx, tx, `
+		SELECT a.concept_id, a.created_at, a.score
+		FROM attempts a
+		JOIN concepts c ON c.id = a.concept_id
+		WHERE c.topic_id = @topic_id
+		ORDER BY a.created_at, a.id
+	`, pgx.NamedArgs{"topic_id": topicId})
 }
 
 type getConceptResult struct {
@@ -1211,17 +1255,32 @@ func getNextDueConcept(
 func getConceptDueAt(
 	attempts []quizAttempt, conceptId uuid.UUID,
 ) time.Time {
+	as := selectConceptAttempts(attempts, conceptId)
+	if len(as) == 0 {
+		return time.Time{}
+	}
+	return as[len(as)-1].CreatedAt.Add(getReviewInterval(as))
+}
+
+func isConceptMastered(attempts []quizAttempt, conceptId uuid.UUID) bool {
+	return getPassStreak(selectConceptAttempts(attempts, conceptId)) > 0
+}
+
+func selectConceptAttempts(
+	attempts []quizAttempt, conceptId uuid.UUID,
+) []quizAttempt {
 	var as []quizAttempt
 	for _, a := range attempts {
 		if a.ConceptId == conceptId {
 			as = append(as, a)
 		}
 	}
-	if len(as) == 0 {
-		return time.Time{}
-	}
-	i := min(getPassStreak(as), len(reviewIntervals)-1)
-	return as[len(as)-1].CreatedAt.Add(reviewIntervals[i])
+	return as
+}
+
+func getReviewInterval(attempts []quizAttempt) time.Duration {
+	i := min(getPassStreak(attempts), len(reviewIntervals)-1)
+	return reviewIntervals[i]
 }
 
 func getPassStreak(attempts []quizAttempt) int {

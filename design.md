@@ -5,9 +5,18 @@ High level design for tools and workflows in Cram.
 ## Resources
 
 - Topic: learning material.
-- Concept: an idea derived from a topic. The model quizes the user on concepts.
-- Attempt: a quiz question asked by the model and the score for the user's
-  answer.
+- Concept: One thing the user learns, derived from a topic. Cram will mark a
+  concept as due when it's ready for use in a quiz. Either atomic or
+  integrative.
+- Atomic concept: The smallest piece of knowledge that is worth learning on its
+  own.
+- Integrative concept: Relates two or more concepts that the user mastered.
+- Attempt: The user's attempt at answering a question you asked, scored between
+  0 and 100.
+
+A concept is mastered while its most recent attempt passed. `concept_list`
+reports mastery per concept. The model builds an integrative concept only from
+mastered concepts.
 
 ## Tools
 

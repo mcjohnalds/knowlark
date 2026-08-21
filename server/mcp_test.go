@@ -312,6 +312,11 @@ func TestConceptDueDate(t *testing.T) {
 			if got := getConceptDueAt(attempts, conceptId); !got.Equal(want) {
 				t.Errorf("due at = %v, want %v", got, want)
 			}
+			wantMastered := c.want > 0
+			if got := isConceptMastered(attempts, conceptId); got !=
+				wantMastered {
+				t.Errorf("mastered = %v, want %v", got, wantMastered)
+			}
 		})
 	}
 }
@@ -395,8 +400,8 @@ func TestConceptTools(t *testing.T) {
 	conceptId := createTestConcept(t, cs, topicId, "Who pays the fee")
 
 	want := fmt.Sprintf(
-		`{"concepts":[{"concept_id":%q,"name":"Who pays the fee"}]}`,
-		conceptId)
+		`{"concepts":[{"concept_id":%q,"name":"Who pays the fee",`+
+			`"mastered":false}]}`, conceptId)
 	if got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId})); got != want {
 		t.Fatalf("concept list = %s, want %s", got, want)
@@ -423,6 +428,36 @@ func TestConceptTools(t *testing.T) {
 	if got := resultText(t, callTool(t, cs, "concept_get",
 		map[string]any{"concept_id": conceptId})); got != want {
 		t.Fatalf("concept get = %s, want %s", got, want)
+	}
+}
+
+func TestConceptListReportsMastery(t *testing.T) {
+	t.Parallel()
+	cs := connectTestMCP(t)
+	topicId := createTestTopic(t, cs, "t", "c")
+	conceptId := createTestConcept(t, cs, topicId, "n")
+	start := time.Now().Add(-time.Hour)
+
+	attempt := func(i, score int) {
+		attemptId := createTestAttempt(t, cs, conceptId, score)
+		setAttemptTime(t, attemptId, start.Add(time.Duration(i)*time.Minute))
+	}
+	mastered := func() bool {
+		got := resultText(t, callTool(t, cs, "concept_list",
+			map[string]any{"topic_id": topicId}))
+		return strings.Contains(got, `"mastered":true`)
+	}
+
+	if mastered() {
+		t.Fatal("a concept with no attempts is mastered")
+	}
+	attempt(0, 90)
+	if !mastered() {
+		t.Fatal("a concept is not mastered after a pass")
+	}
+	attempt(1, 40)
+	if mastered() {
+		t.Fatal("a concept is still mastered after a failure")
 	}
 }
 
