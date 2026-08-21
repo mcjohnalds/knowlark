@@ -221,7 +221,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, ok := a.sessionUserId(r)
+	user, ok := a.getRequestUserId(r)
 	if !ok {
 		http.Redirect(w, r, "/login?"+url.Values{
 			"next": {"/authorize?" + r.URL.RawQuery},
@@ -270,7 +270,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
-	user, ok := a.sessionUserId(r)
+	user, ok := a.getRequestUserId(r)
 	if !ok {
 		a.failPage(w, r, http.StatusUnauthorized,
 			"You are signed out. Start again.", nil)
@@ -508,7 +508,7 @@ func (a *authServer) startSession(
 	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
 }
 
-func (a *authServer) sessionUserId(r *http.Request) (uuid.UUID, bool) {
+func (a *authServer) getRequestUserId(r *http.Request) (uuid.UUID, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return uuid.Nil, false
