@@ -76,7 +76,7 @@ func main() {
 	if addr == "" {
 		addr = "localhost:8080"
 	}
-	log.Info("listening", "addr", addr)
+	log.Info("listening on", "addr", addr)
 	if err := http.ListenAndServe(addr, handler); err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

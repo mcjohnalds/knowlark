@@ -19,10 +19,10 @@ locals {
   from_address = "no-reply@${var.domain_name}"
   test_address = "test@${var.domain_name}"
 
-  server_zip = "${path.module}/../build/server.zip"
+  server_zip   = "${path.module}/../../build/server.zip"
+  build_bucket = "${var.name}-build-${local.account}-${var.region}"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
-  test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${var.region}.on.aws"
 
   signing_key = ephemeral.aws_secretsmanager_random_password.key.random_password
 
@@ -49,10 +49,6 @@ data "aws_iam_policy_document" "lambda_assume_role" {
 }
 
 resource "aws_dsql_cluster" "main" {
-  deletion_protection_enabled = false
-}
-
-resource "aws_dsql_cluster" "test" {
   deletion_protection_enabled = false
 }
 
@@ -222,8 +218,8 @@ resource "aws_iam_role_policy_attachment" "edge_basic" {
 
 data "archive_file" "edge" {
   type        = "zip"
-  source_file = "${path.module}/../edge/index.js"
-  output_path = "${path.module}/../build/edge.zip"
+  source_file = "${path.module}/../../edge/index.js"
+  output_path = "${path.module}/../../build/edge.zip"
 }
 
 resource "aws_lambda_function" "edge" {
@@ -414,47 +410,8 @@ resource "aws_route53_record" "mail" {
   records = ["10 inbound-smtp.${var.region}.amazonaws.com"]
 }
 
-resource "aws_s3_bucket" "build" {
-  bucket = "${var.name}-build-${local.account}-${var.region}"
-}
-
-resource "aws_s3_bucket_ownership_controls" "build" {
-  bucket = aws_s3_bucket.build.id
-
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "build" {
-  bucket                  = aws_s3_bucket.build.id
-  block_public_acls       = true
-  ignore_public_acls      = true
-  block_public_policy     = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "build" {
-  bucket = aws_s3_bucket.build.id
-
-  rule {
-    id     = "expire-old-objects"
-    status = "Enabled"
-
-    filter {}
-
-    expiration {
-      days = 30
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 1
-    }
-  }
-}
-
 resource "aws_s3_object" "server" {
-  bucket      = aws_s3_bucket.build.id
+  bucket      = local.build_bucket
   key         = "artifacts/server.zip"
   source      = local.server_zip
   source_hash = filemd5(local.server_zip)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create the Terraform state bucket, then deploy Cram MCP from this machine.
+# Create/update CI pipeline.
 #
 #   AWS_PROFILE=sandbox ./bootstrap.sh
 
@@ -33,4 +33,10 @@ if ! aws s3api head-bucket --bucket "$state_bucket" >/dev/null 2>&1; then
     die "cannot block public access to the state bucket"
 fi
 
-./apply.sh || die "apply failed"
+echo "Creating the CI resources."
+terraform -chdir=terraform/ci init -input=false \
+  -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
+  die "terraform init failed"
+
+terraform -chdir=terraform/ci apply -input=false -auto-approve \
+  -var "region=$region" || die "cannot create the CI resources"

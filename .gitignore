@@ -1,3 +1,3 @@
 /cram-mcp
 /build
-/terraform/.terraform
+/terraform/*/.terraform

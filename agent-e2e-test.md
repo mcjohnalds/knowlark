@@ -15,7 +15,7 @@ export AWS_PROFILE=sandbox
 region=us-west-2
 base=https://cram-mcp.sandbox.adowen.com
 user=test@cram-mcp.sandbox.adowen.com
-cid=$(terraform -chdir=terraform output -raw inspector_client_id)
+cid=$(terraform -chdir=terraform/app output -raw inspector_client_id)
 ```
 
 ## 2. Build the authorize URL

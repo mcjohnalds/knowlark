@@ -37,18 +37,18 @@ touch -t 198001010000 build/bootstrap || die "cannot set the timestamp"
 zip -qXj build/server.zip build/bootstrap || die "cannot zip the server"
 
 echo "Deploying."
-terraform -chdir=terraform init -input=false \
+terraform -chdir=terraform/app init -input=false \
   -backend-config="bucket=$state_bucket" -backend-config="region=$region" ||
   die "terraform init failed"
 
-terraform -chdir=terraform apply -input=false -auto-approve \
+terraform -chdir=terraform/app apply -input=false -auto-approve \
   -var "region=$region" -var "domain_name=$domain" ||
   die "terraform apply failed"
 
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "migrate failed"
 
-outputs=$(terraform -chdir=terraform output -json) ||
+outputs=$(terraform -chdir=terraform/app output -json) ||
   die "cannot read the Terraform outputs"
 test_bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
   die "missing an output"
