@@ -63,18 +63,30 @@ You can add learning material to Cram MCP or ask quiz questions.
 - Ask the user if they would like another quiz question. If they do, call
   ~quiz_next~ again.
 
+Score only what the question asked. Never deduct for facts the question did not
+require.
+
 # Topics
 
 When the user wants to add learning material to Cram, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
 
 Whenever you add content to a topic, clear its exhausted flag.
+
+Before you create, update, or delete a topic, show the user a preview of the
+change you will make and ask the user to confirm.
 `
 
 const instructionDueConcept = `
 The concept ~$concept~ is due. Call ~topic_get($topic_get_args)~ and
 ~attempt_list($attempt_list_args)~. Ask the user a question that tests the
 concept from a different angle than the questions you already asked.
+
+Never ask a double-barreled question.
+
+Bad: "How does the filter work, and where does it run?"
+
+Good: "How does the filter work?"
 `
 
 const instructionNewConcept = `
@@ -93,6 +105,12 @@ Otherwise, call ~topic_update~ for the topic with the exhausted flag set, call
 Call ~concept_create~ with the concept you wrote, then ask the user a question
 about it. Set ~integrated_concept_ids~ to concepts that the new concept
 integrates. For an atomic concept, set it to an empty list.
+
+Never ask a double-barreled question.
+
+Bad: "How does the filter work, and where does it run?"
+
+Good: "How does the filter work?"
 `
 
 const instructionResting = `
@@ -454,9 +472,12 @@ func (m *mcpServer) handleTopicCreateToolCall(
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
 	addLog(ctx, "topic_id", topicId.String())
-	return createTextResult(marshalJSON(struct {
-		TopicId string `json:"topic_id"`
-	}{topicId.String()})), nil, nil
+	return createTextResult(
+		"Created topic.",
+		marshalJSON(struct {
+			TopicId string `json:"topic_id"`
+		}{topicId.String()}),
+	), nil, nil
 }
 
 type topicUpdateIn struct {
@@ -489,7 +510,7 @@ func (m *mcpServer) handleTopicUpdateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("update topic: %w", err)
 	}
-	return createTextResult("Updated."), nil, nil
+	return createTextResult("Updated topic."), nil, nil
 }
 
 type topicDeleteIn struct {

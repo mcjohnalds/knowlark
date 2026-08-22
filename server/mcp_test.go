@@ -67,29 +67,42 @@ func callTool(
 	return res
 }
 
+func resultTexts(t *testing.T, res *mcp.CallToolResult) []string {
+	t.Helper()
+	texts := []string{}
+	for _, c := range res.Content {
+		tc, ok := c.(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("want text content, got %T", c)
+		}
+		texts = append(texts, tc.Text)
+	}
+	return texts
+}
+
 func resultText(t *testing.T, res *mcp.CallToolResult) string {
 	t.Helper()
-	if len(res.Content) != 1 {
-		t.Fatalf("want one content block, got %d", len(res.Content))
+	texts := resultTexts(t, res)
+	if len(texts) != 1 {
+		t.Fatalf("want one content block, got %d", len(texts))
 	}
-	tc, ok := res.Content[0].(*mcp.TextContent)
-	if !ok {
-		t.Fatalf("want text content, got %T", res.Content[0])
-	}
-	return tc.Text
+	return texts[0]
 }
 
 func resultId(t *testing.T, res *mcp.CallToolResult, key string) string {
 	t.Helper()
-	body := resultText(t, res)
-	var m map[string]string
-	if err := json.Unmarshal([]byte(body), &m); err != nil {
-		t.Fatalf("%s: %v", body, err)
+	texts := resultTexts(t, res)
+	for _, body := range texts {
+		var m map[string]string
+		if json.Unmarshal([]byte(body), &m) != nil {
+			continue
+		}
+		if m[key] != "" {
+			return m[key]
+		}
 	}
-	if m[key] == "" {
-		t.Fatalf("result %s has no %s", body, key)
-	}
-	return m[key]
+	t.Fatalf("no content block in %q has %s", texts, key)
+	return ""
 }
 
 func expectToolError(t *testing.T, cs *mcp.ClientSession, c toolCase) {
@@ -380,12 +393,12 @@ func TestTopicTools(t *testing.T) {
 		t.Fatalf("topic get = %s, want %s", got, want)
 	}
 
-	if got := resultText(t, callTool(t, cs, "topic_update", map[string]any{
+	if got := resultTexts(t, callTool(t, cs, "topic_update", map[string]any{
 		"topic_id":  topicId,
 		"name":      "new name",
 		"content":   "new content",
 		"exhausted": true,
-	})); got != "Updated." {
+	}))[0]; got != "Updated topic." {
 		t.Fatalf("topic update = %q", got)
 	}
 
