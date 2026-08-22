@@ -77,4 +77,7 @@ Follow steps in `./agent-e2e-test.md`.
 
 ## Guidelines
 
-If your change raises cold start time, benchmark before and after.
+- One wide log per request.
+- Max 80 characters per line.
+- Function names must be actions, not things.
+- Top-level names must be unambiguous.
