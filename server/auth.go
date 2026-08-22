@@ -81,9 +81,13 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	)
 	mux.Handle(
 		"/.well-known/oauth-authorization-server",
-		cors(a.requireMethod(http.MethodGet, a.handleServerMetadata)),
+		withCorsMiddleware(a.withRequireMethodMiddleware(
+			http.MethodGet, a.handleServerMetadata,
+		)),
 	)
-	mux.Handle("/token", cors(a.requireMethod(http.MethodPost, a.handleToken)))
+	mux.Handle("/token", withCorsMiddleware(a.withRequireMethodMiddleware(
+		http.MethodPost, a.handleToken,
+	)))
 	mux.HandleFunc("GET /authorize", a.handleAuthorize)
 	mux.HandleFunc("POST /consent", a.handleConsent)
 	mux.HandleFunc("GET /login", a.handleLogin)
@@ -92,7 +96,9 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /logout", a.handleLogout)
 }
 
-func (a *authServer) requireToken(next http.Handler) http.Handler {
+func (a *authServer) withRequireTokenMiddleware(
+	next http.Handler,
+) http.Handler {
 	return sdkauth.RequireBearerToken(
 		a.verifyToken,
 		&sdkauth.RequireBearerTokenOptions{
@@ -109,7 +115,9 @@ type credential struct {
 
 type credentialKey struct{}
 
-func (a *authServer) authenticate(next http.Handler) http.Handler {
+func (a *authServer) withAuthenticateMiddleware(
+	next http.Handler,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := a.readCredential(r)
 		if !ok {
@@ -211,7 +219,7 @@ func (a *authServer) resourceMetadataHandler() http.Handler {
 	)
 }
 
-func (a *authServer) requireMethod(
+func (a *authServer) withRequireMethodMiddleware(
 	method string, next http.HandlerFunc,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -117,7 +117,7 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 		Instructions: formatInstruction(initializeInstructions),
 	})
 
-	server.AddReceivingMiddleware(logMiddleware())
+	server.AddReceivingMiddleware(withLogMcpMiddleware())
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "quiz_next",
@@ -289,7 +289,7 @@ func mcpHandler(pool *pgxpool.Pool) http.Handler {
 	)
 }
 
-func logMiddleware() mcp.Middleware {
+func withLogMcpMiddleware() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(
 			ctx context.Context, method string, req mcp.Request,

@@ -91,7 +91,10 @@ func newMux(
 	a := newAuthServer(cfg, pool, mail)
 	a.routes(mux)
 	mux.Handle(
-		"/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(pool)))),
+		"/mcp",
+		withCorsMiddleware(withForwardAuthorizationMiddleware(
+			a.withRequireTokenMiddleware(mcpHandler(pool)),
+		)),
 	)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -109,10 +112,10 @@ func newMux(
 			cfg.baseURL,
 		)
 	})
-	return logRequests(log, a.authenticate(mux))
+	return withLogRequestMiddleware(log, a.withAuthenticateMiddleware(mux))
 }
 
-func forwardedAuth(next http.Handler) http.Handler {
+func withForwardAuthorizationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
 			r.Header.Set("Authorization", v)
@@ -121,7 +124,7 @@ func forwardedAuth(next http.Handler) http.Handler {
 	})
 }
 
-func cors(next http.Handler) http.Handler {
+func withCorsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set(

@@ -20,7 +20,7 @@ type toolCase struct {
 	want string
 }
 
-func asUser(userId uuid.UUID) mcp.Middleware {
+func withUserMiddleware(userId uuid.UUID) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(
 			ctx context.Context, method string, req mcp.Request,
@@ -36,7 +36,7 @@ func connectTestMCP(t *testing.T) *mcp.ClientSession {
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	server := newMCPServer(testDSQL(t))
-	server.AddReceivingMiddleware(asUser(uuid.New()))
+	server.AddReceivingMiddleware(withUserMiddleware(uuid.New()))
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)

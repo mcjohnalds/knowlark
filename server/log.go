@@ -58,7 +58,9 @@ func addLog(ctx context.Context, key string, value any) {
 	event.fields[key] = value
 }
 
-func logRequests(log *slog.Logger, next http.Handler) http.Handler {
+func withLogRequestMiddleware(
+	log *slog.Logger, next http.Handler,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		event := &logEvent{fields: map[string]any{
 			"requestMethod": r.Method,
