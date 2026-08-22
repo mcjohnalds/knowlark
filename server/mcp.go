@@ -43,7 +43,7 @@ You can add learning material to Cram MCP or ask quiz questions.
   integrative.
 - Atomic concept: The smallest piece of knowledge that is worth learning on its
   own.
-- Integrative concept: Relates two or more concepts that the user mastered.
+- Integrative concept: Relates concepts that the user mastered.
 - Attempt: The user's attempt at answering a question you asked.
 
 # How to quiz the user
