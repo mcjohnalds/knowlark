@@ -117,7 +117,7 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 		Instructions: formatInstruction(initializeInstructions),
 	})
 
-	server.AddReceivingMiddleware(withLogMcpMiddleware())
+	server.AddReceivingMiddleware(withLogMethodMiddleware())
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "quiz_next",
@@ -289,7 +289,7 @@ func mcpHandler(pool *pgxpool.Pool) http.Handler {
 	)
 }
 
-func withLogMcpMiddleware() mcp.Middleware {
+func withLogMethodMiddleware() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(
 			ctx context.Context, method string, req mcp.Request,
@@ -299,28 +299,24 @@ func withLogMcpMiddleware() mcp.Middleware {
 				addLog(ctx, "mcpTool", p.Name)
 			}
 			res, err := next(ctx, method, req)
-			if failure := findToolError(res, err); failure != nil {
-				addLog(ctx, "error", failure.Error())
+			ctr, isCall := res.(*mcp.CallToolResult)
+			if err != nil {
+				addLog(ctx, "error", err.Error())
+			} else if isCall && ctr.IsError {
+				addLog(ctx, "error", getFirstTextResult(ctr))
 			}
 			return res, err
 		}
 	}
 }
 
-func findToolError(res mcp.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	ctr, ok := res.(*mcp.CallToolResult)
-	if !ok || !ctr.IsError {
-		return nil
-	}
-	for _, c := range ctr.Content {
+func getFirstTextResult(res *mcp.CallToolResult) string {
+	for _, c := range res.Content {
 		if t, ok := c.(*mcp.TextContent); ok {
-			return errors.New(t.Text)
+			return t.Text
 		}
 	}
-	return errors.New("tool failed")
+	return "empty error"
 }
 
 type quizNextIn struct{}
