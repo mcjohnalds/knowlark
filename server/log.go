@@ -33,7 +33,7 @@ func (h logHandler) WithGroup(name string) slog.Handler {
 func newLogger(w io.Writer) *slog.Logger {
 	return slog.New(logHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.TimeKey {
+			if a.Key == slog.TimeKey || a.Key == slog.LevelKey {
 				return slog.Attr{}
 			}
 			return a
@@ -81,15 +81,11 @@ func logRequest(
 ) {
 	event.mu.Lock()
 	defer event.mu.Unlock()
-	level := slog.LevelInfo
-	if event.fields["error"] != nil {
-		level = slog.LevelError
-	}
 	var attributes []any
 	for _, key := range slices.Sorted(maps.Keys(event.fields)) {
 		attributes = append(attributes, key, event.fields[key])
 	}
-	log.Log(ctx, level, "request", attributes...)
+	log.InfoContext(ctx, "request", attributes...)
 }
 
 type statusWriter struct {

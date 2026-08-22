@@ -35,7 +35,7 @@ func TestTheInboxLogsEveryEmail(t *testing.T) {
 	}
 
 	got := summarizeLogs(sink.lines(t))
-	want := []string{"INFO " + first, "INFO " + second}
+	want := []string{first, second}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}

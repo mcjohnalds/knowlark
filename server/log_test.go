@@ -70,7 +70,7 @@ func logField(l map[string]any, key string) string {
 func summarizeLogs(lines []map[string]any, keys ...string) []string {
 	var out []string
 	for _, l := range lines {
-		parts := []string{logField(l, "level"), logField(l, "msg")}
+		parts := []string{logField(l, "msg")}
 		for _, k := range keys {
 			if _, ok := l[k]; ok {
 				parts = append(parts, k+"="+logField(l, k))
@@ -92,8 +92,8 @@ func TestRequestLogs(t *testing.T) {
 		lines, "requestMethod", "requestPath", "error", "requestStatus",
 	)
 	want := []string{
-		"INFO request requestMethod=GET requestPath=/ requestStatus=200",
-		"INFO request requestMethod=GET requestPath=/nope requestStatus=404",
+		"request requestMethod=GET requestPath=/ requestStatus=200",
+		"request requestMethod=GET requestPath=/nope requestStatus=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
@@ -101,6 +101,9 @@ func TestRequestLogs(t *testing.T) {
 	for _, l := range lines {
 		if _, ok := l[slog.TimeKey]; ok {
 			t.Errorf("a log line carries a time field: %v", l)
+		}
+		if _, ok := l[slog.LevelKey]; ok {
+			t.Errorf("a log line carries a level field: %v", l)
 		}
 	}
 }
@@ -149,7 +152,7 @@ func TestToolErrorLogs(t *testing.T) {
 
 	got := s.logs.last(t, "requestPath", "requestUserId", "mcpTool",
 		"topicId", "error", "requestStatus")
-	want := "ERROR request requestPath=/mcp requestUserId=" + s.userId() +
+	want := "request requestPath=/mcp requestUserId=" + s.userId() +
 		" mcpTool=topic_get topicId=missing" +
 		" error=unknown topic missing requestStatus=200"
 	if got != want {
