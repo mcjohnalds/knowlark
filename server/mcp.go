@@ -58,7 +58,7 @@ You can add learning material to Cram MCP or ask quiz questions.
   ~quiz_next~ again.
 
 Mark only what the question asked. Never mark an answer incorrect for facts the
-question did not require.
+question did not require. If the answer misses a key detail, mark it incorrect.
 
 # Topics
 
@@ -66,9 +66,6 @@ When the user wants to add learning material to Cram, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
 
 Whenever you add content to a topic, clear its exhausted flag.
-
-Before you create, update, or delete a topic, show the user a preview of the
-change you will make and ask the user to confirm.
 `
 
 const instructionDueConcept = `
