@@ -154,7 +154,7 @@ func TestToolErrorLogs(t *testing.T) {
 		"topic_id", "error", "request_status")
 	want := "request request_path=/mcp request_user_id=" + s.userId() +
 		" mcp_tool=topic_get topic_id=missing" +
-		" error=unknown topic missing request_status=200"
+		" error=parse topic id: invalid UUID length: 7 request_status=200"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

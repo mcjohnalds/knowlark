@@ -20,8 +20,6 @@ const (
 	dsqlDDLAttempts = 5
 )
 
-var errNotFound = errors.New("not found")
-
 func openDSQL(ctx context.Context, host string) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, dsqlOpenTimeout)
 	defer cancel()
@@ -188,9 +186,6 @@ func deleteUser(
 		_, err := queryExactlyOneRow[int](ctx, tx,
 			"SELECT 1 FROM users WHERE id = @user_id",
 			pgx.NamedArgs{"user_id": userId})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
-		}
 		if err != nil {
 			return fmt.Errorf("select user: %w", err)
 		}

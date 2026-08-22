@@ -402,12 +402,9 @@ func (m *mcpServer) handleTopicGetToolCall(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
 	topic, err := getTopic(ctx, m.pool, userId, topicId)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
@@ -461,7 +458,7 @@ func (m *mcpServer) handleTopicUpdateToolCall(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
 	err = updateTopic(ctx, m.pool, updateTopicOptions{
 		UserId:    userId,
@@ -470,9 +467,6 @@ func (m *mcpServer) handleTopicUpdateToolCall(
 		Content:   in.Content,
 		Exhausted: in.Exhausted,
 	})
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("update topic: %w", err)
 	}
@@ -493,12 +487,9 @@ func (m *mcpServer) handleTopicDeleteToolCall(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
 	err = deleteTopic(ctx, m.pool, userId, topicId)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("delete topic: %w", err)
 	}
@@ -520,12 +511,9 @@ func (m *mcpServer) handleConceptCreateToolCall(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
 	conceptId, err := createConcept(ctx, m.pool, userId, topicId, in.Name)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
@@ -555,12 +543,9 @@ func (m *mcpServer) handleConceptListToolCall(
 	}
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
 	concepts, err := listConcepts(ctx, m.pool, userId, topicId)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown topic %s", in.TopicId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("list concepts: %w", err)
 	}
@@ -587,12 +572,9 @@ func (m *mcpServer) handleConceptDeleteToolCall(
 	}
 	conceptId, err := uuid.Parse(in.ConceptId)
 	if err != nil {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
 	err = deleteConcept(ctx, m.pool, userId, conceptId)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("delete concept: %w", err)
 	}
@@ -616,7 +598,7 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	}
 	conceptId, err := uuid.Parse(in.ConceptId)
 	if err != nil {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
 	attemptId, err := createAttempt(ctx, m.pool, createAttemptOptions{
 		UserId:    userId,
@@ -624,9 +606,6 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 		Question:  in.Question,
 		Score:     in.Score,
 	}, time.Now())
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
@@ -655,12 +634,9 @@ func (m *mcpServer) handleAttemptListToolCall(
 	}
 	conceptId, err := uuid.Parse(in.ConceptId)
 	if err != nil {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
+		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
 	attempts, err := listAttempts(ctx, m.pool, userId, conceptId)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("list attempts: %w", err)
 	}
@@ -689,12 +665,9 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	}
 	attemptId, err := uuid.Parse(in.AttemptId)
 	if err != nil {
-		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
+		return nil, nil, fmt.Errorf("parse attempt id: %w", err)
 	}
 	err = updateAttempt(ctx, m.pool, userId, attemptId, in.Score)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown attempt %s", in.AttemptId), nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("update attempt: %w", err)
 	}
@@ -745,9 +718,6 @@ func getTopic(
 			"topic_id": topicId,
 			"user_id":  userId,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return getTopicResult{}, errNotFound
-		}
 		return topic, err
 	})
 }
@@ -798,7 +768,7 @@ func updateTopic(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return errors.New("unknown topic")
 		}
 		return nil
 	})
@@ -838,9 +808,6 @@ func checkTopicExists(
 		"topic_id": topicId,
 		"user_id":  userId,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
-	}
 	return err
 }
 
@@ -867,7 +834,7 @@ func createConcept(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return errors.New("unknown topic")
 		}
 		return nil
 	})
@@ -974,9 +941,6 @@ func checkConceptExists(
 		"concept_id": conceptId,
 		"user_id":    userId,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
-	}
 	return err
 }
 
@@ -1015,7 +979,7 @@ func createAttempt(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return errors.New("unknown concept")
 		}
 		return nil
 	})
@@ -1074,7 +1038,7 @@ func updateAttempt(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return errors.New("unknown attempt")
 		}
 		return nil
 	})
@@ -1201,15 +1165,6 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 		res.Content = append(res.Content, &mcp.TextContent{Text: t})
 	}
 	return res
-}
-
-func createErrorResult(format string, a ...any) *mcp.CallToolResult {
-	return &mcp.CallToolResult{
-		IsError: true,
-		Content: []mcp.Content{
-			&mcp.TextContent{Text: fmt.Sprintf(format, a...)},
-		},
-	}
 }
 
 func formatInstruction(s string, placeholderValuePairs ...string) string {

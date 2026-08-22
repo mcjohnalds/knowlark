@@ -247,7 +247,7 @@ func TestDeleteUser(t *testing.T) {
 	checkUserRows(t, other, 1)
 
 	err := deleteUser(ctx, pool, user.userId)
-	if !errors.Is(err, errNotFound) {
-		t.Errorf("want not found, got %v", err)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("want no rows, got %v", err)
 	}
 }

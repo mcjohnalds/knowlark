@@ -189,7 +189,7 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 		{
 			"topic_get",
 			map[string]any{"topic_id": topicId},
-			"unknown topic",
+			"get topic",
 		},
 		{
 			"topic_update",
@@ -199,27 +199,27 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 				"content":   "c",
 				"exhausted": false,
 			},
-			"unknown topic",
+			"update topic",
 		},
 		{
 			"topic_delete",
 			map[string]any{"topic_id": topicId},
-			"unknown topic",
+			"delete topic",
 		},
 		{
 			"concept_create",
 			map[string]any{"topic_id": topicId, "name": "n"},
-			"unknown topic",
+			"create concept",
 		},
 		{
 			"concept_list",
 			map[string]any{"topic_id": topicId},
-			"unknown topic",
+			"list concepts",
 		},
 		{
 			"concept_delete",
 			map[string]any{"concept_id": conceptId},
-			"unknown concept",
+			"delete concept",
 		},
 		{
 			"attempt_create",
@@ -228,17 +228,17 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 				"question":   "q",
 				"score":      50,
 			},
-			"unknown concept",
+			"create attempt",
 		},
 		{
 			"attempt_list",
 			map[string]any{"concept_id": conceptId},
-			"unknown concept",
+			"list attempts",
 		},
 		{
 			"attempt_update",
 			map[string]any{"attempt_id": attemptId, "score": 50},
-			"unknown attempt",
+			"update attempt",
 		},
 	}
 }
@@ -495,7 +495,7 @@ func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
 	expectToolError(t, cs, toolCase{
 		"topic_delete",
 		map[string]any{"topic_id": topicId},
-		"unknown topic",
+		"delete topic",
 	})
 }
 
@@ -521,7 +521,7 @@ func TestConceptDeleteRemovesAttempts(t *testing.T) {
 	expectToolError(t, cs, toolCase{
 		"concept_delete",
 		map[string]any{"concept_id": conceptId},
-		"unknown concept",
+		"delete concept",
 	})
 }
 
@@ -608,6 +608,7 @@ func TestUnknownIds(t *testing.T) {
 		expectToolError(t, cs, c)
 	}
 	for _, c := range unknownIdCases("nope", "nope", "nope") {
+		c.want = "parse "
 		expectToolError(t, cs, c)
 	}
 }

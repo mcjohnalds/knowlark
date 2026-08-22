@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -66,7 +67,7 @@ func TestOpsRejections(t *testing.T) {
 		{`{"command": "delete-user", "user_id": 7}`, "cannot unmarshal"},
 		{
 			`{"command": "delete-user", "user_id": "` + missing + `"}`,
-			errNotFound.Error(),
+			pgx.ErrNoRows.Error(),
 		},
 	} {
 		_, err := callOps(t, pool, c.payload)
