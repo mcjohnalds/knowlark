@@ -4,7 +4,11 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambdacontext"
 )
@@ -37,16 +41,55 @@ func newLogger(w io.Writer) *slog.Logger {
 	})})
 }
 
+type logEvent struct {
+	mu     sync.Mutex
+	fields map[string]any
+}
+
+type logEventKey struct{}
+
+func addLog(ctx context.Context, key string, value any) {
+	event, ok := ctx.Value(logEventKey{}).(*logEvent)
+	if !ok {
+		return
+	}
+	event.mu.Lock()
+	defer event.mu.Unlock()
+	event.fields[key] = value
+}
+
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.InfoContext(
-			r.Context(), "request start",
-			"method", r.Method, "path", r.URL.Path,
-		)
-		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(sw, r)
-		log.InfoContext(r.Context(), "request end", "status", sw.status)
+		event := &logEvent{fields: map[string]any{
+			"requestMethod": r.Method,
+			"requestPath":   r.URL.Path,
+		}}
+		ctx := context.WithValue(r.Context(), logEventKey{}, event)
+		start := time.Now()
+		writer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			addLog(ctx, "requestStatus", writer.status)
+			addLog(ctx, "requestDuration", time.Since(start).Milliseconds())
+			logRequest(ctx, log, event)
+		}()
+		next.ServeHTTP(writer, r.WithContext(ctx))
 	})
+}
+
+func logRequest(
+	ctx context.Context, log *slog.Logger, event *logEvent,
+) {
+	event.mu.Lock()
+	defer event.mu.Unlock()
+	level := slog.LevelInfo
+	if event.fields["error"] != nil {
+		level = slog.LevelError
+	}
+	var attributes []any
+	for _, key := range slices.Sorted(maps.Keys(event.fields)) {
+		attributes = append(attributes, key, event.fields[key])
+	}
+	log.Log(ctx, level, "request", attributes...)
 }
 
 type statusWriter struct {

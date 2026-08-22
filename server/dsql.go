@@ -179,38 +179,19 @@ func executeDSQLDDL(
 	return failure
 }
 
-func checkUserExists(
-	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
-) error {
-	_, err := queryExactlyOneRow[int](ctx, tx,
-		"SELECT 1 FROM users WHERE id = @user_id",
-		pgx.NamedArgs{"user_id": userId})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
-	}
-	return err
-}
-
-func checkUserExistsInPool(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		return checkUserExists(ctx, tx, userId)
-	})
-}
-
 func deleteUser(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		if err := checkUserExists(ctx, tx, userId); err != nil {
-			if errors.Is(err, errNotFound) {
-				return err
-			}
+		_, err := queryExactlyOneRow[int](ctx, tx,
+			"SELECT 1 FROM users WHERE id = @user_id",
+			pgx.NamedArgs{"user_id": userId})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
 			return fmt.Errorf("select user: %w", err)
 		}
 		stmts := []string{`

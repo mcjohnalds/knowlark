@@ -47,16 +47,13 @@ func (s *logSink) lines(t *testing.T) []map[string]any {
 	return out
 }
 
-func (s *logSink) since(t *testing.T, msg string, keys ...string) []string {
+func (s *logSink) last(t *testing.T, keys ...string) string {
 	t.Helper()
 	all := s.lines(t)
-	for i, l := range all {
-		if l["msg"] == msg {
-			return summarizeLogs(all[i:], keys...)
-		}
+	if len(all) == 0 {
+		t.Fatal("no log lines")
 	}
-	t.Fatalf("no %q line in %v", msg, all)
-	return nil
+	return summarizeLogs(all[len(all)-1:], keys...)[0]
 }
 
 func logField(l map[string]any, key string) string {
@@ -91,12 +88,12 @@ func TestRequestLogs(t *testing.T) {
 	readBody(t, s.get("/nope"))
 
 	lines := s.logs.lines(t)
-	got := summarizeLogs(lines, "method", "path", "err", "status")
+	got := summarizeLogs(
+		lines, "requestMethod", "requestPath", "error", "requestStatus",
+	)
 	want := []string{
-		"INFO request start method=GET path=/",
-		"INFO request end status=200",
-		"INFO request start method=GET path=/nope",
-		"INFO request end status=404",
+		"INFO request requestMethod=GET requestPath=/ requestStatus=200",
+		"INFO request requestMethod=GET requestPath=/nope requestStatus=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
@@ -116,7 +113,7 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	h := logRequests(
 		log,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			log.ErrorContext(r.Context(), "boom")
+			addLog(r.Context(), "error", "boom")
 		}),
 	)
 
@@ -127,13 +124,11 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(ctx))
 
 	lines := sink.lines(t)
-	if len(lines) != 3 {
-		t.Fatalf("want a start, a boom and an end line, got %v", lines)
+	if len(lines) != 1 {
+		t.Fatalf("want one wide line, got %v", lines)
 	}
-	for _, l := range lines {
-		if got := logField(l, "requestId"); got != id {
-			t.Errorf("requestId = %q, want %q", got, id)
-		}
+	if got := logField(lines[0], "requestId"); got != id {
+		t.Errorf("requestId = %q, want %q", got, id)
 	}
 }
 
@@ -152,14 +147,12 @@ func TestToolErrorLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := s.logs.since(t, "tool call start", "tool", "err", "status")
-	want := []string{
-		"INFO tool call start tool=topic_get",
-		"ERROR error err=unknown topic missing",
-		"INFO tool call end",
-		"INFO request end status=200",
-	}
-	if !slices.Equal(got, want) {
+	got := s.logs.last(t, "requestPath", "requestUserId", "mcpTool",
+		"topicId", "error", "requestStatus")
+	want := "ERROR request requestPath=/mcp requestUserId=" + s.userId() +
+		" mcpTool=topic_get topicId=missing" +
+		" error=unknown topic missing requestStatus=200"
+	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

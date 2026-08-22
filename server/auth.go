@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -65,13 +64,12 @@ type authServer struct {
 	cfg  *serverConfig
 	pool *pgxpool.Pool
 	mail mailer
-	log  *slog.Logger
 }
 
 func newAuthServer(
-	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
+	cfg *serverConfig, pool *pgxpool.Pool, mail mailer,
 ) *authServer {
-	return &authServer{cfg: cfg, pool: pool, mail: mail, log: log}
+	return &authServer{cfg: cfg, pool: pool, mail: mail}
 }
 
 func (a *authServer) routes(mux *http.ServeMux) {
@@ -103,27 +101,102 @@ func (a *authServer) requireToken(next http.Handler) http.Handler {
 	)(next)
 }
 
-func (a *authServer) verifyToken(
-	ctx context.Context, token string, _ *http.Request,
-) (*sdkauth.TokenInfo, error) {
-	c, err := a.parseClaims(token, "access")
-	if err == nil && c.Aud != a.resource() {
-		err = fmt.Errorf("wrong audience %q", c.Aud)
+type credential struct {
+	userId uuid.UUID
+	kind   string
+	expiry time.Time
+}
+
+type credentialKey struct{}
+
+func (a *authServer) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ok := a.readCredential(r)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		err := withDSQLTransaction(r.Context(), a.pool, func(
+			ctx context.Context, tx pgx.Tx,
+		) error {
+			_, err := queryExactlyOneRow[int](ctx, tx,
+				"SELECT 1 FROM users WHERE id = @user_id",
+				pgx.NamedArgs{"user_id": c.userId})
+			return err
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err != nil {
+			a.failPage(w, r, http.StatusServiceUnavailable,
+				unavailableMessage, err)
+			return
+		}
+		addLog(r.Context(), "requestUserId", c.userId.String())
+		next.ServeHTTP(w, r.WithContext(
+			context.WithValue(r.Context(), credentialKey{}, c),
+		))
+	})
+}
+
+func (a *authServer) readCredential(r *http.Request) (credential, bool) {
+	header := r.Header.Get("X-Forwarded-Authorization")
+	if header == "" {
+		header = r.Header.Get("Authorization")
 	}
-	var userId uuid.UUID
-	if err == nil {
-		userId, err = uuid.Parse(c.Sub)
+	if token, ok := strings.CutPrefix(header, "Bearer "); ok {
+		c, err := a.parseCredential(token, "access")
+		if err != nil {
+			return credential{}, false
+		}
+		return c, true
 	}
-	if err == nil {
-		err = checkUserExistsInPool(ctx, a.pool, userId)
-	}
+	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		a.logError(ctx, err)
-		return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
+		return credential{}, false
+	}
+	c, err := a.parseCredential(cookie.Value, "session")
+	if err != nil {
+		return credential{}, false
+	}
+	return c, true
+}
+
+func (a *authServer) parseCredential(
+	token, kind string,
+) (credential, error) {
+	claims, err := a.parseClaims(token, kind)
+	if err != nil {
+		return credential{}, err
+	}
+	if kind == "access" && claims.Aud != a.resource() {
+		return credential{}, fmt.Errorf("wrong audience %q", claims.Aud)
+	}
+	userId, err := uuid.Parse(claims.Sub)
+	if err != nil {
+		return credential{}, err
+	}
+	return credential{
+		userId: userId, kind: kind, expiry: time.Unix(claims.Exp, 0),
+	}, nil
+}
+
+func getCredential(ctx context.Context) (credential, bool) {
+	c, ok := ctx.Value(credentialKey{}).(credential)
+	return c, ok
+}
+
+func (a *authServer) verifyToken(
+	ctx context.Context, _ string, _ *http.Request,
+) (*sdkauth.TokenInfo, error) {
+	c, ok := getCredential(ctx)
+	if !ok || c.kind != "access" {
+		return nil, fmt.Errorf("%w: no access token", sdkauth.ErrInvalidToken)
 	}
 	return &sdkauth.TokenInfo{
-		Expiration: time.Unix(c.Exp, 0),
-		UserID:     c.Sub,
+		Expiration: c.expiry,
+		UserID:     c.userId.String(),
 	}, nil
 }
 
@@ -221,13 +294,14 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, ok := a.getRequestUserId(r)
-	if !ok {
+	session, ok := getCredential(r.Context())
+	if !ok || session.kind != "session" {
 		http.Redirect(w, r, "/login?"+url.Values{
 			"next": {"/authorize?" + r.URL.RawQuery},
 		}.Encode(), http.StatusFound)
 		return
 	}
+	user := session.userId
 	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
@@ -270,12 +344,13 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
-	user, ok := a.getRequestUserId(r)
-	if !ok {
+	session, ok := getCredential(r.Context())
+	if !ok || session.kind != "session" {
 		a.failPage(w, r, http.StatusUnauthorized,
 			"You are signed out. Start again.", nil)
 		return
 	}
+	user := session.userId
 	req, err := a.parseClaims(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
 		a.failPage(
@@ -330,7 +405,7 @@ func (a *authServer) exchangeAuthorizationCode(
 		a.failUnavailable(w, r, err)
 		return
 	}
-	a.issueTokens(w, grant.UserId, grant.GrantId, 0)
+	a.issueTokens(r.Context(), w, grant.UserId, grant.GrantId, 0)
 }
 
 func (a *authServer) exchangeRefreshToken(
@@ -355,7 +430,7 @@ func (a *authServer) exchangeRefreshToken(
 		a.failUnavailable(w, r, err)
 		return
 	}
-	a.issueTokens(w, grant.UserId, grantId, grant.Rotation)
+	a.issueTokens(r.Context(), w, grant.UserId, grantId, grant.Rotation)
 }
 
 func (a *authServer) failInvalidGrant(
@@ -380,8 +455,10 @@ func (a *authServer) failUnavailable(
 }
 
 func (a *authServer) issueTokens(
-	w http.ResponseWriter, user, grant uuid.UUID, rotation int,
+	ctx context.Context, w http.ResponseWriter, user, grant uuid.UUID,
+	rotation int,
 ) {
+	addLog(ctx, "userId", user.String())
 	access := a.signClaims(&claims{
 		Typ: "access",
 		Aud: a.resource(),
@@ -490,6 +567,7 @@ func (a *authServer) startSession(
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
+	addLog(r.Context(), "userId", user.String())
 
 	http.SetCookie(w, &http.Cookie{
 		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,
@@ -506,26 +584,6 @@ func (a *authServer) startSession(
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
-}
-
-func (a *authServer) getRequestUserId(r *http.Request) (uuid.UUID, bool) {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil {
-		return uuid.Nil, false
-	}
-	s, err := a.parseClaims(c.Value, "session")
-	if err != nil {
-		return uuid.Nil, false
-	}
-	user, err := uuid.Parse(s.Sub)
-	if err != nil {
-		return uuid.Nil, false
-	}
-	if err := checkUserExistsInPool(r.Context(), a.pool, user); err != nil {
-		a.logError(r.Context(), err)
-		return uuid.Nil, false
-	}
-	return user, true
 }
 
 const pageLayout = `
@@ -613,7 +671,7 @@ func (a *authServer) renderEmailAddressPage(
 ) {
 	data := struct{ Next string }{next}
 	if err := writePage(w, http.StatusOK, emailAddressTmpl, data); err != nil {
-		a.logError(r.Context(), err)
+		addLog(r.Context(), "error", err.Error())
 	}
 }
 
@@ -674,7 +732,7 @@ func (a *authServer) renderOneTimePasswordPage(
 	}
 	err := writePage(w, http.StatusOK, oneTimePasswordTmpl, data)
 	if err != nil {
-		a.logError(r.Context(), err)
+		addLog(r.Context(), "error", err.Error())
 	}
 }
 
@@ -727,7 +785,7 @@ func (a *authServer) renderConsentPage(
 		in.name, in.client, in.redirect, req,
 	}
 	if err := writePage(w, http.StatusOK, consentTmpl, data); err != nil {
-		a.logError(r.Context(), err)
+		addLog(r.Context(), "error", err.Error())
 	}
 }
 
@@ -748,7 +806,7 @@ func (a *authServer) failPage(
 	if cause == nil {
 		cause = errors.New(msg)
 	}
-	a.logError(r.Context(), cause)
+	addLog(r.Context(), "error", cause.Error())
 	renderMessagePage(w, status, msg)
 }
 
@@ -766,7 +824,7 @@ func (a *authServer) failOAuth(
 	if cause == nil {
 		cause = errors.New(in.errorCode + ": " + in.desc)
 	}
-	a.logError(r.Context(), cause)
+	addLog(r.Context(), "error", cause.Error())
 	writeJSON(w, in.status, map[string]string{
 		"error": in.errorCode, "error_description": in.desc,
 	})
@@ -782,7 +840,7 @@ type failRedirectOptions struct {
 func (a *authServer) failRedirect(
 	w http.ResponseWriter, r *http.Request, in failRedirectOptions,
 ) {
-	a.logError(r.Context(), errors.New(in.errorCode+": "+in.desc))
+	addLog(r.Context(), "error", in.errorCode+": "+in.desc)
 	to, err := url.Parse(in.redirect)
 	if err != nil {
 		renderMessagePage(w, http.StatusBadRequest, in.desc)
@@ -796,10 +854,6 @@ func (a *authServer) failRedirect(
 	}
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
-}
-
-func (a *authServer) logError(ctx context.Context, cause error) {
-	a.log.ErrorContext(ctx, "error", "err", cause.Error())
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

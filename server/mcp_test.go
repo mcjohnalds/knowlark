@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,17 +20,13 @@ type toolCase struct {
 	want string
 }
 
-func asUser(userId string) mcp.Middleware {
+func asUser(userId uuid.UUID) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(
 			ctx context.Context, method string, req mcp.Request,
 		) (mcp.Result, error) {
-			if r, ok := req.(*mcp.CallToolRequest); ok {
-				r.Extra = &mcp.RequestExtra{
-					TokenInfo: &sdkauth.TokenInfo{UserID: userId},
-				}
-			}
-			return next(ctx, method, req)
+			return next(context.WithValue(ctx, credentialKey{},
+				credential{userId: userId, kind: "access"}), method, req)
 		}
 	}
 }
@@ -41,8 +35,8 @@ func connectTestMCP(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	server := newMCPServer(testDSQL(t), newLogger(io.Discard))
-	server.AddReceivingMiddleware(asUser(uuid.NewString()))
+	server := newMCPServer(testDSQL(t))
+	server.AddReceivingMiddleware(asUser(uuid.New()))
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)

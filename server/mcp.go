@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -108,7 +107,7 @@ type mcpServer struct {
 	pool *pgxpool.Pool
 }
 
-func newMCPServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
+func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 	m := &mcpServer{pool: pool}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "cram",
@@ -118,7 +117,7 @@ func newMCPServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
 		Instructions: formatInstruction(initializeInstructions),
 	})
 
-	server.AddReceivingMiddleware(logMiddleware(log))
+	server.AddReceivingMiddleware(logMiddleware())
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "quiz_next",
@@ -282,48 +281,46 @@ func newMCPServer(pool *pgxpool.Pool, log *slog.Logger) *mcp.Server {
 	return server
 }
 
-func mcpHandler(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
-	server := newMCPServer(pool, log)
+func mcpHandler(pool *pgxpool.Pool) http.Handler {
+	server := newMCPServer(pool)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	)
 }
 
-func logMiddleware(log *slog.Logger) mcp.Middleware {
+func logMiddleware() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(
 			ctx context.Context, method string, req mcp.Request,
 		) (mcp.Result, error) {
-			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
-			if !ok {
-				return next(ctx, method, req)
+			addLog(ctx, "mcpMethod", method)
+			if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
+				addLog(ctx, "mcpTool", p.Name)
 			}
-			log.InfoContext(ctx, "tool call start", "tool", p.Name)
 			res, err := next(ctx, method, req)
-			if text := describeError(res, err); text != "" {
-				log.ErrorContext(ctx, "error", "err", text)
+			if failure := findToolError(res, err); failure != nil {
+				addLog(ctx, "error", failure.Error())
 			}
-			log.InfoContext(ctx, "tool call end")
 			return res, err
 		}
 	}
 }
 
-func describeError(res mcp.Result, err error) string {
+func findToolError(res mcp.Result, err error) error {
 	if err != nil {
-		return err.Error()
+		return err
 	}
 	ctr, ok := res.(*mcp.CallToolResult)
 	if !ok || !ctr.IsError {
-		return ""
+		return nil
 	}
 	for _, c := range ctr.Content {
 		if t, ok := c.(*mcp.TextContent); ok {
-			return t.Text
+			return errors.New(t.Text)
 		}
 	}
-	return "tool failed"
+	return errors.New("tool failed")
 }
 
 type quizNextIn struct{}
@@ -331,7 +328,7 @@ type quizNextIn struct{}
 func (m *mcpServer) handleQuizNextToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, _ quizNextIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -365,21 +362,28 @@ func (m *mcpServer) handleQuizNextToolCall(
 	}
 	next := getNextDueConcept(state.Concepts, state.Attempts, time.Now())
 	if next != nil {
+		addLog(ctx, "quizInstructions", "dueConcept")
+		addLog(ctx, "topicId", next.TopicId.String())
+		addLog(ctx, "conceptId", next.Id.String())
 		return createTextResult(formatInstruction(instructionDueConcept,
 			"$topic_id", next.TopicId.String(),
 			"$concept_id", next.Id.String())), nil, nil
 	}
 	if len(state.Topics) == 0 {
+		addLog(ctx, "quizInstructions", "noTopics")
 		return createTextResult(
 			formatInstruction(instructionNoTopics)), nil, nil
 	}
 	for _, t := range state.Topics {
 		if !t.Exhausted {
+			addLog(ctx, "quizInstructions", "newConcept")
+			addLog(ctx, "topicId", t.Id.String())
 			return createTextResult(formatInstruction(
 				instructionNewConcept, "$topic_id", t.Id.String(),
 			)), nil, nil
 		}
 	}
+	addLog(ctx, "quizInstructions", "resting")
 	return createTextResult(formatInstruction(instructionResting)), nil, nil
 }
 
@@ -393,7 +397,7 @@ type topicHeadOut struct {
 func (m *mcpServer) handleTopicListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -417,7 +421,8 @@ type topicGetIn struct {
 func (m *mcpServer) handleTopicGetToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "topicId", in.TopicId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -450,7 +455,7 @@ type topicCreateIn struct {
 func (m *mcpServer) handleTopicCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicCreateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -458,6 +463,7 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
+	addLog(ctx, "topicId", topicId.String())
 	return createTextResult(marshalJSON(struct {
 		TopicId string `json:"topic_id"`
 	}{topicId.String()})), nil, nil
@@ -473,7 +479,9 @@ type topicUpdateIn struct {
 func (m *mcpServer) handleTopicUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "topicId", in.TopicId)
+	addLog(ctx, "exhausted", in.Exhausted)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -504,7 +512,8 @@ type topicDeleteIn struct {
 func (m *mcpServer) handleTopicDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "topicId", in.TopicId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -530,7 +539,8 @@ type conceptCreateIn struct {
 func (m *mcpServer) handleConceptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "topicId", in.TopicId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -545,6 +555,7 @@ func (m *mcpServer) handleConceptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
+	addLog(ctx, "conceptId", conceptId.String())
 	return createTextResult(marshalJSON(struct {
 		ConceptId string `json:"concept_id"`
 	}{conceptId.String()})), nil, nil
@@ -557,7 +568,8 @@ type conceptGetIn struct {
 func (m *mcpServer) handleConceptGetToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptGetIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "conceptId", in.ConceptId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -594,7 +606,8 @@ type conceptOut struct {
 func (m *mcpServer) handleConceptListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptListIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "topicId", in.TopicId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -626,7 +639,8 @@ type conceptUpdateIn struct {
 func (m *mcpServer) handleConceptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "conceptId", in.ConceptId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -651,7 +665,8 @@ type conceptDeleteIn struct {
 func (m *mcpServer) handleConceptDeleteToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptDeleteIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "conceptId", in.ConceptId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -678,7 +693,9 @@ type attemptCreateIn struct {
 func (m *mcpServer) handleAttemptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "conceptId", in.ConceptId)
+	addLog(ctx, "score", in.Score)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -698,6 +715,7 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
+	addLog(ctx, "attemptId", attemptId.String())
 	return createTextResult(marshalJSON(struct {
 		AttemptId string `json:"attempt_id"`
 	}{attemptId.String()})), nil, nil
@@ -715,7 +733,8 @@ type attemptOut struct {
 func (m *mcpServer) handleAttemptListToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptListIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "conceptId", in.ConceptId)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -747,7 +766,9 @@ type attemptUpdateIn struct {
 func (m *mcpServer) handleAttemptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
-	userId, err := getToolUserId(req)
+	addLog(ctx, "attemptId", in.AttemptId)
+	addLog(ctx, "score", in.Score)
+	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1305,12 +1326,12 @@ func getPassStreak(attempts []quizAttempt) int {
 	return n
 }
 
-func getToolUserId(req *mcp.CallToolRequest) (uuid.UUID, error) {
-	userId, err := uuid.Parse(req.Extra.TokenInfo.UserID)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("parse user id: %w", err)
+func getToolUserId(ctx context.Context) (uuid.UUID, error) {
+	c, ok := getCredential(ctx)
+	if !ok || c.kind != "access" {
+		return uuid.Nil, errors.New("no access token on the request")
 	}
-	return userId, nil
+	return c.userId, nil
 }
 
 func createTextResult(texts ...string) *mcp.CallToolResult {

@@ -88,10 +88,10 @@ func newMux(
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	a := newAuthServer(cfg, pool, mail, log)
+	a := newAuthServer(cfg, pool, mail)
 	a.routes(mux)
 	mux.Handle(
-		"/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(pool, log)))),
+		"/mcp", cors(forwardedAuth(a.requireToken(mcpHandler(pool)))),
 	)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +109,7 @@ func newMux(
 			cfg.baseURL,
 		)
 	})
-	return logRequests(log, mux)
+	return logRequests(log, a.authenticate(mux))
 }
 
 func forwardedAuth(next http.Handler) http.Handler {
