@@ -89,11 +89,11 @@ func TestRequestLogs(t *testing.T) {
 
 	lines := s.logs.lines(t)
 	got := summarizeLogs(
-		lines, "requestMethod", "requestPath", "error", "requestStatus",
+		lines, "request_method", "request_path", "error", "request_status",
 	)
 	want := []string{
-		"request requestMethod=GET requestPath=/ requestStatus=200",
-		"request requestMethod=GET requestPath=/nope requestStatus=404",
+		"request request_method=GET request_path=/ request_status=200",
+		"request request_method=GET request_path=/nope request_status=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
@@ -130,8 +130,8 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("want one wide line, got %v", lines)
 	}
-	if got := logField(lines[0], "requestId"); got != id {
-		t.Errorf("requestId = %q, want %q", got, id)
+	if got := logField(lines[0], "request_id"); got != id {
+		t.Errorf("request_id = %q, want %q", got, id)
 	}
 }
 
@@ -150,11 +150,11 @@ func TestToolErrorLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := s.logs.last(t, "requestPath", "requestUserId", "mcpTool",
-		"topicId", "error", "requestStatus")
-	want := "request requestPath=/mcp requestUserId=" + s.userId() +
-		" mcpTool=topic_get topicId=missing" +
-		" error=unknown topic missing requestStatus=200"
+	got := s.logs.last(t, "request_path", "request_user_id", "mcp_tool",
+		"topic_id", "error", "request_status")
+	want := "request request_path=/mcp request_user_id=" + s.userId() +
+		" mcp_tool=topic_get topic_id=missing" +
+		" error=unknown topic missing request_status=200"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

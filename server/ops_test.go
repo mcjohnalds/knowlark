@@ -43,7 +43,7 @@ func TestOpsDeleteUser(t *testing.T) {
 
 	out, err := callOps(t, pool, marshalJSON(map[string]string{
 		"command": "delete-user",
-		"userId":  userId.String(),
+		"user_id": userId.String(),
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -62,10 +62,10 @@ func TestOpsRejections(t *testing.T) {
 		{`{}`, "unknown command: "},
 		{`{"command": "sudo"}`, "unknown command: sudo"},
 		{`{"command": "delete-user"}`, "not a user id"},
-		{`{"command": "delete-user", "userId": "nope"}`, "not a user id"},
-		{`{"command": "delete-user", "userId": 7}`, "cannot unmarshal"},
+		{`{"command": "delete-user", "user_id": "nope"}`, "not a user id"},
+		{`{"command": "delete-user", "user_id": 7}`, "cannot unmarshal"},
 		{
-			`{"command": "delete-user", "userId": "` + missing + `"}`,
+			`{"command": "delete-user", "user_id": "` + missing + `"}`,
 			errNotFound.Error(),
 		},
 	} {

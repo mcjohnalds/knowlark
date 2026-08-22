@@ -17,7 +17,7 @@ type logHandler struct{ slog.Handler }
 
 func (h logHandler) Handle(ctx context.Context, r slog.Record) error {
 	if lc, ok := lambdacontext.FromContext(ctx); ok {
-		r.AddAttrs(slog.String("requestId", lc.AwsRequestID))
+		r.AddAttrs(slog.String("request_id", lc.AwsRequestID))
 	}
 	return h.Handler.Handle(ctx, r)
 }
@@ -63,15 +63,15 @@ func withLogRequestMiddleware(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		event := &logEvent{fields: map[string]any{
-			"requestMethod": r.Method,
-			"requestPath":   r.URL.Path,
+			"request_method": r.Method,
+			"request_path":   r.URL.Path,
 		}}
 		ctx := context.WithValue(r.Context(), logEventKey{}, event)
 		start := time.Now()
 		writer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
-			addLog(ctx, "requestStatus", writer.status)
-			addLog(ctx, "requestDuration", time.Since(start).Milliseconds())
+			addLog(ctx, "request_status", writer.status)
+			addLog(ctx, "request_duration", time.Since(start).Milliseconds())
 			logRequest(ctx, log, event)
 		}()
 		next.ServeHTTP(writer, r.WithContext(ctx))

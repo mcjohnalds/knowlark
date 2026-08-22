@@ -42,7 +42,7 @@ func handleDeleteUserOpsPayload(
 	ctx context.Context, pool *pgxpool.Pool, payload json.RawMessage,
 ) (string, error) {
 	var cmd struct {
-		UserId string `json:"userId"`
+		UserId string `json:"user_id"`
 	}
 	if err := json.Unmarshal(payload, &cmd); err != nil {
 		return "", err

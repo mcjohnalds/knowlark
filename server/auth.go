@@ -141,7 +141,7 @@ func (a *authServer) withAuthenticateMiddleware(
 				unavailableMessage, err)
 			return
 		}
-		addLog(r.Context(), "requestUserId", c.userId.String())
+		addLog(r.Context(), "request_user_id", c.userId.String())
 		next.ServeHTTP(w, r.WithContext(
 			context.WithValue(r.Context(), credentialKey{}, c),
 		))
@@ -466,7 +466,7 @@ func (a *authServer) issueTokens(
 	ctx context.Context, w http.ResponseWriter, user, grant uuid.UUID,
 	rotation int,
 ) {
-	addLog(ctx, "userId", user.String())
+	addLog(ctx, "user_id", user.String())
 	access := a.signClaims(&claims{
 		Typ: "access",
 		Aud: a.resource(),
@@ -575,7 +575,7 @@ func (a *authServer) startSession(
 		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
 		return
 	}
-	addLog(r.Context(), "userId", user.String())
+	addLog(r.Context(), "user_id", user.String())
 
 	http.SetCookie(w, &http.Cookie{
 		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,

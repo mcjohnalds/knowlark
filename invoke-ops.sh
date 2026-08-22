@@ -15,7 +15,7 @@ case "$1" in
     ;;
   delete-user)
     [ $# -eq 2 ] || die "usage: invoke-ops.sh delete-user <user-id>"
-    payload=$(jq -nc --arg id "$2" '{command: "delete-user", userId: $id}')
+    payload=$(jq -nc --arg id "$2" '{command: "delete-user", user_id: $id}')
     ;;
   *)
     die "usage: invoke-ops.sh [migrate|delete-user <user-id>]"
