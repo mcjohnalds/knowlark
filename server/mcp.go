@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -71,15 +72,14 @@ Whenever you add content to a topic, clear its exhausted flag.
 `
 
 const instructionDueConcept = `
-The concept ~{"id":"$concept_id","name":"$concept_name"}~ is due. Call
-~topic_get({"topic_id": "$topic_id"})~ and
-~attempt_list({"concept_id": "$concept_id"})~. Ask the user a question that
-tests the concept from a different angle than the questions you already asked.
+The concept ~$concept~ is due. Call ~topic_get($topic_get_args)~ and
+~attempt_list($attempt_list_args)~. Ask the user a question that tests the
+concept from a different angle than the questions you already asked.
 `
 
 const instructionNewConcept = `
-Nothing is due. Call ~topic_get({"topic_id": "$topic_id"})~ and
-~concept_list({"topic_id": "$topic_id"})~.
+Nothing is due. Call ~topic_get($topic_args)~ and
+~concept_list($topic_args)~.
 
 If two or more mastered concepts relate to each other, and no concept covers
 that relation, write it as an integrative concept.
@@ -114,7 +114,7 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 		Title:   "Cram MCP",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{
-		Instructions: formatInstruction(initializeInstructions),
+		Instructions: formatInstruction(initializeInstructions, nil),
 	})
 
 	server.AddReceivingMiddleware(withLogMethodMiddleware())
@@ -339,26 +339,38 @@ func (m *mcpServer) handleQuizNextToolCall(
 		addLog(ctx, "topic_id", next.TopicId.String())
 		addLog(ctx, "concept_id", next.Id.String())
 		return createTextResult(formatInstruction(instructionDueConcept,
-			"$topic_id", next.TopicId.String(),
-			"$concept_id", next.Id.String(),
-			"$concept_name", next.Name)), nil, nil
+			map[string]any{
+				"$concept": map[string]any{
+					"id":   next.Id,
+					"name": next.Name,
+				},
+				"$topic_get_args": map[string]any{
+					"topic_id": next.TopicId,
+				},
+				"$attempt_list_args": map[string]any{
+					"concept_id": next.Id,
+				},
+			})), nil, nil
 	}
 	if len(state.Topics) == 0 {
 		addLog(ctx, "quiz_instructions", "no_topics")
 		return createTextResult(
-			formatInstruction(instructionNoTopics)), nil, nil
+			formatInstruction(instructionNoTopics, nil)), nil, nil
 	}
 	for _, t := range state.Topics {
 		if !t.Exhausted {
 			addLog(ctx, "quiz_instructions", "new_concept")
 			addLog(ctx, "topic_id", t.Id.String())
 			return createTextResult(formatInstruction(
-				instructionNewConcept, "$topic_id", t.Id.String(),
+				instructionNewConcept, map[string]any{
+					"$topic_args": map[string]any{"topic_id": t.Id},
+				},
 			)), nil, nil
 		}
 	}
 	addLog(ctx, "quiz_instructions", "resting")
-	return createTextResult(formatInstruction(instructionResting)), nil, nil
+	return createTextResult(
+		formatInstruction(instructionResting, nil)), nil, nil
 }
 
 type topicListIn struct{}
@@ -1167,7 +1179,12 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 	return res
 }
 
-func formatInstruction(s string, placeholderValuePairs ...string) string {
+func formatInstruction(s string, args map[string]any) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "~", "`"))
-	return strings.NewReplacer(placeholderValuePairs...).Replace(s)
+	pairs := make([]string, 0, 2*len(args))
+	for placeholder, arg := range args {
+		j, _ := json.Marshal(arg)
+		pairs = append(pairs, placeholder, string(j))
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
 }

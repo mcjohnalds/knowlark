@@ -171,6 +171,20 @@ func quizNext(t *testing.T, cs *mcp.ClientSession) string {
 	return got
 }
 
+func dueConceptInstruction(topicId, conceptId, name string) string {
+	return formatInstruction(instructionDueConcept, map[string]any{
+		"$concept":           map[string]any{"id": conceptId, "name": name},
+		"$topic_get_args":    map[string]any{"topic_id": topicId},
+		"$attempt_list_args": map[string]any{"concept_id": conceptId},
+	})
+}
+
+func newConceptInstruction(topicId string) string {
+	return formatInstruction(instructionNewConcept, map[string]any{
+		"$topic_args": map[string]any{"topic_id": topicId},
+	})
+}
+
 func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	t.Helper()
 	err := executeDSQLWithRetry(context.Background(), testDSQL(t), `
@@ -245,9 +259,12 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 
 func TestFormatInstruction(t *testing.T) {
 	t.Parallel()
-	in := "\n  Call ~attempt_list({\"concept_id\": \"$concept_id\"})~.\n"
-	want := "Call `attempt_list({\"concept_id\": \"abc\"})`."
-	if got := formatInstruction(in, "$concept_id", "abc"); got != want {
+	in := "\n  Call ~attempt_list($args)~.\n"
+	want := "Call `attempt_list({\"concept_id\":\"a\\\"b\"})`."
+	got := formatInstruction(in, map[string]any{
+		"$args": map[string]any{"concept_id": `a"b`},
+	})
+	if got != want {
 		t.Errorf("format instruction = %q, want %q", got, want)
 	}
 }
@@ -450,7 +467,7 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("attempt list = %s, want %s", got, want)
 	}
 
-	want = formatInstruction(instructionResting)
+	want = formatInstruction(instructionResting, nil)
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want %q", got, want)
 	}
@@ -462,9 +479,7 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("attempt update = %q", got)
 	}
 
-	want = formatInstruction(instructionDueConcept,
-		"$topic_id", topicId, "$concept_id", conceptId,
-		"$concept_name", "n")
+	want = dueConceptInstruction(topicId, conceptId, "n")
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want the concept to fall due again", got)
 	}
@@ -529,28 +544,26 @@ func TestQuizNext(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
 
-	want := formatInstruction(instructionNoTopics)
+	want := formatInstruction(instructionNoTopics, nil)
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want %q", got, want)
 	}
 
 	topicId := createTestTopic(t, cs, "t", "c")
-	want = formatInstruction(instructionNewConcept, "$topic_id", topicId)
+	want = newConceptInstruction(topicId)
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want %q", got, want)
 	}
 
 	conceptId := createTestConcept(t, cs, topicId, "n")
-	due := formatInstruction(instructionDueConcept,
-		"$topic_id", topicId, "$concept_id", conceptId,
-		"$concept_name", "n")
+	due := dueConceptInstruction(topicId, conceptId, "n")
 	if got := quizNext(t, cs); got != due {
 		t.Fatalf("quiz next = %q, want %q", got, due)
 	}
 
 	attemptId := createTestAttempt(t, cs, conceptId, 90)
 	exhaustTopic(t, cs, topicId)
-	want = formatInstruction(instructionResting)
+	want = formatInstruction(instructionResting, nil)
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want %q", got, want)
 	}
@@ -573,7 +586,7 @@ func TestQuizNextSkipsExhaustedTopics(t *testing.T) {
 	}
 	exhaustTopic(t, cs, offered)
 
-	want := formatInstruction(instructionNewConcept, "$topic_id", other)
+	want := newConceptInstruction(other)
 	if got := quizNext(t, cs); got != want {
 		t.Errorf("quiz next = %q, want the other topic %s", got, other)
 	}
@@ -591,7 +604,7 @@ func TestToolsHideOtherUsersData(t *testing.T) {
 	if topics != `{"topics":[]}` {
 		t.Errorf("topic list = %s, want no topics", topics)
 	}
-	want := formatInstruction(instructionNoTopics)
+	want := formatInstruction(instructionNoTopics, nil)
 	if got := quizNext(t, other); got != want {
 		t.Errorf("quiz next = %q, want %q", got, want)
 	}
