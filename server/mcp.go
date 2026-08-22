@@ -91,7 +91,8 @@ Otherwise, call ~topic_update~ for the topic with the exhausted flag set, call
 ~quiz_next~ again, and stop here.
 
 Call ~concept_create~ with the concept you wrote, then ask the user a question
-about it.
+about it. Set ~integrated_concept_ids~ to concepts that the new concept
+integrates. For an atomic concept, set it to an empty list.
 `
 
 const instructionResting = `
@@ -184,8 +185,14 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 			Properties: map[string]*jsonschema.Schema{
 				"topic_id": {Type: "string"},
 				"name":     {Type: "string"},
+				"integrated_concept_ids": {
+					Type:  "array",
+					Items: &jsonschema.Schema{Type: "string"},
+				},
 			},
-			Required: []string{"topic_id", "name"},
+			Required: []string{
+				"topic_id", "name", "integrated_concept_ids",
+			},
 		},
 	}, m.handleConceptCreateToolCall)
 
@@ -509,14 +516,17 @@ func (m *mcpServer) handleTopicDeleteToolCall(
 }
 
 type conceptCreateIn struct {
-	TopicId string `json:"topic_id"`
-	Name    string `json:"name"`
+	TopicId              string   `json:"topic_id"`
+	Name                 string   `json:"name"`
+	IntegratedConceptIds []string `json:"integrated_concept_ids"`
 }
 
 func (m *mcpServer) handleConceptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
+	// integrated_concept_ids looks redundant but we use it for analytics.
+	addLog(ctx, "integrated_concept_ids", in.IntegratedConceptIds)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -524,6 +534,13 @@ func (m *mcpServer) handleConceptCreateToolCall(
 	topicId, err := uuid.Parse(in.TopicId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse topic id: %w", err)
+	}
+	for _, id := range in.IntegratedConceptIds {
+		if _, err := uuid.Parse(id); err != nil {
+			return nil, nil, fmt.Errorf(
+				"parse integrated concept id: %w", err,
+			)
+		}
 	}
 	conceptId, err := createConcept(ctx, m.pool, userId, topicId, in.Name)
 	if err != nil {

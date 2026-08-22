@@ -129,8 +129,11 @@ func createTestConcept(
 	t *testing.T, cs *mcp.ClientSession, topicId, name string,
 ) string {
 	t.Helper()
-	return resultId(t, callTool(t, cs, "concept_create",
-		map[string]any{"topic_id": topicId, "name": name}), "concept_id")
+	return resultId(t, callTool(t, cs, "concept_create", map[string]any{
+		"topic_id":               topicId,
+		"name":                   name,
+		"integrated_concept_ids": []string{},
+	}), "concept_id")
 }
 
 func createTestAttempt(
@@ -208,7 +211,11 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 		},
 		{
 			"concept_create",
-			map[string]any{"topic_id": topicId, "name": "n"},
+			map[string]any{
+				"topic_id":               topicId,
+				"name":                   "n",
+				"integrated_concept_ids": []string{},
+			},
 			"create concept",
 		},
 		{
@@ -404,6 +411,15 @@ func TestConceptTools(t *testing.T) {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}
 
+	expectToolError(t, cs, toolCase{
+		"concept_create",
+		map[string]any{
+			"topic_id":               topicId,
+			"name":                   "n",
+			"integrated_concept_ids": []string{conceptId, "nope"},
+		},
+		"parse integrated concept id",
+	})
 }
 
 func TestConceptListReportsMastery(t *testing.T) {
