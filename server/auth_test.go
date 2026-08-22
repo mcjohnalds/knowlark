@@ -1045,30 +1045,19 @@ func TestAnAuthorizationCodeIsBoundToItsRequest(t *testing.T) {
 func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	s.signInBrowser()
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
+	code := s.authorize(clientId, challenge)
 
-	code := randomToken()
-	if err := executeDSQLWithRetry(context.Background(), s.pool, `
-		INSERT INTO authorization_codes (
-			id, code_hash, grant_id, user_id, client_id,
-			redirect_uri, code_challenge, used, expires_at
-		)
-		VALUES (
-			@id, @code_hash, @grant_id, @user_id, @client_id,
-			@redirect_uri, @code_challenge, false, @expires_at
-		)
+	err := executeDSQLWithRetry(context.Background(), s.pool, `
+		UPDATE authorization_codes
+		SET expires_at = @expires_at
+		WHERE user_id = @user_id
 	`, pgx.NamedArgs{
-		"id":             uuid.NewString(),
-		"code_hash":      hashAuthorizationCode(code),
-		"grant_id":       uuid.NewString(),
-		"user_id":        s.userId(),
-		"client_id":      clientId,
-		"redirect_uri":   redirectURI,
-		"code_challenge": challenge,
-		"expires_at":     time.Now().Add(-time.Minute),
-	}); err != nil {
+		"expires_at": time.Now().Add(-time.Minute),
+		"user_id":    s.userId(),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 

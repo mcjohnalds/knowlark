@@ -171,20 +171,6 @@ func quizNext(t *testing.T, cs *mcp.ClientSession) string {
 	return got
 }
 
-func dueConceptInstruction(topicId, conceptId, name string) string {
-	return formatInstruction(instructionDueConcept, map[string]any{
-		"$concept":           map[string]any{"id": conceptId, "name": name},
-		"$topic_get_args":    map[string]any{"topic_id": topicId},
-		"$attempt_list_args": map[string]any{"concept_id": conceptId},
-	})
-}
-
-func newConceptInstruction(topicId string) string {
-	return formatInstruction(instructionNewConcept, map[string]any{
-		"$topic_args": map[string]any{"topic_id": topicId},
-	})
-}
-
 func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 	t.Helper()
 	err := executeDSQLWithRetry(context.Background(), testDSQL(t), `
@@ -467,9 +453,9 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("attempt list = %s, want %s", got, want)
 	}
 
-	want = formatInstruction(instructionResting, nil)
-	if got := quizNext(t, cs); got != want {
-		t.Fatalf("quiz next = %q, want %q", got, want)
+	if got := quizNext(t, cs); !strings.Contains(
+		got, "every topic is exhausted") {
+		t.Fatalf("quiz next = %q, want the user told to rest", got)
 	}
 
 	if got := resultText(t, callTool(t, cs, "attempt_update", map[string]any{
@@ -479,9 +465,10 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("attempt update = %q", got)
 	}
 
-	want = dueConceptInstruction(topicId, conceptId, "n")
-	if got := quizNext(t, cs); got != want {
-		t.Fatalf("quiz next = %q, want the concept to fall due again", got)
+	want = fmt.Sprintf(`attempt_list({"concept_id":%q})`, conceptId)
+	if got := quizNext(t, cs); !strings.Contains(got, want) {
+		t.Fatalf("quiz next = %q, want concept %s due after the lower score",
+			got, conceptId)
 	}
 }
 
@@ -544,33 +531,36 @@ func TestQuizNext(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
 
-	want := formatInstruction(instructionNoTopics, nil)
-	if got := quizNext(t, cs); got != want {
-		t.Fatalf("quiz next = %q, want %q", got, want)
+	got := quizNext(t, cs)
+	if !strings.Contains(got, "The user has no learning material.") {
+		t.Fatalf("quiz next = %q, want a request for learning material", got)
 	}
 
 	topicId := createTestTopic(t, cs, "t", "c")
-	want = newConceptInstruction(topicId)
-	if got := quizNext(t, cs); got != want {
-		t.Fatalf("quiz next = %q, want %q", got, want)
+	newConcept := fmt.Sprintf(`concept_list({"topic_id":%q})`, topicId)
+	if got := quizNext(t, cs); !strings.Contains(got, newConcept) {
+		t.Fatalf("quiz next = %q, want a new concept for topic %s",
+			got, topicId)
 	}
 
 	conceptId := createTestConcept(t, cs, topicId, "n")
-	due := dueConceptInstruction(topicId, conceptId, "n")
-	if got := quizNext(t, cs); got != due {
-		t.Fatalf("quiz next = %q, want %q", got, due)
+	due := fmt.Sprintf(`attempt_list({"concept_id":%q})`, conceptId)
+	if got := quizNext(t, cs); !strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want a question on concept %s",
+			got, conceptId)
 	}
 
 	attemptId := createTestAttempt(t, cs, conceptId, 90)
 	exhaustTopic(t, cs, topicId)
-	want = formatInstruction(instructionResting, nil)
-	if got := quizNext(t, cs); got != want {
-		t.Fatalf("quiz next = %q, want %q", got, want)
+	if got := quizNext(t, cs); !strings.Contains(
+		got, "every topic is exhausted") {
+		t.Fatalf("quiz next = %q, want the user told to rest", got)
 	}
 
 	setAttemptTime(t, attemptId, time.Now().Add(-25*time.Hour))
-	if got := quizNext(t, cs); got != due {
-		t.Fatalf("quiz next = %q, want %q", got, due)
+	if got := quizNext(t, cs); !strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want concept %s due after a day",
+			got, conceptId)
 	}
 }
 
@@ -586,9 +576,10 @@ func TestQuizNextSkipsExhaustedTopics(t *testing.T) {
 	}
 	exhaustTopic(t, cs, offered)
 
-	want := newConceptInstruction(other)
-	if got := quizNext(t, cs); got != want {
-		t.Errorf("quiz next = %q, want the other topic %s", got, other)
+	want := fmt.Sprintf(`concept_list({"topic_id":%q})`, other)
+	if got := quizNext(t, cs); !strings.Contains(got, want) {
+		t.Errorf("quiz next = %q, want the topic %s that is still open",
+			got, other)
 	}
 }
 
@@ -604,9 +595,9 @@ func TestToolsHideOtherUsersData(t *testing.T) {
 	if topics != `{"topics":[]}` {
 		t.Errorf("topic list = %s, want no topics", topics)
 	}
-	want := formatInstruction(instructionNoTopics, nil)
-	if got := quizNext(t, other); got != want {
-		t.Errorf("quiz next = %q, want %q", got, want)
+	got := quizNext(t, other)
+	if !strings.Contains(got, "The user has no learning material.") {
+		t.Errorf("quiz next = %q, want a request for learning material", got)
 	}
 	for _, c := range unknownIdCases(topicId, conceptId, attemptId) {
 		expectToolError(t, other, c)
