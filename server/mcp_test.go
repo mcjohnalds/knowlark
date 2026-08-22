@@ -217,11 +217,6 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			"unknown topic",
 		},
 		{
-			"concept_get",
-			map[string]any{"concept_id": conceptId},
-			"unknown concept",
-		},
-		{
 			"concept_delete",
 			map[string]any{"concept_id": conceptId},
 			"unknown concept",
@@ -250,8 +245,8 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 
 func TestFormatInstruction(t *testing.T) {
 	t.Parallel()
-	in := "\n  Call ~concept_get({\"concept_id\": \"$concept_id\"})~.\n"
-	want := "Call `concept_get({\"concept_id\": \"abc\"})`."
+	in := "\n  Call ~attempt_list({\"concept_id\": \"$concept_id\"})~.\n"
+	want := "Call `attempt_list({\"concept_id\": \"abc\"})`."
 	if got := formatInstruction(in, "$concept_id", "abc"); got != want {
 		t.Errorf("format instruction = %q, want %q", got, want)
 	}
@@ -406,14 +401,6 @@ func TestConceptTools(t *testing.T) {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}
 
-	want = fmt.Sprintf(
-		`{"concept_id":%q,"topic_id":%q,"name":"Who pays the fee"}`,
-		conceptId, topicId)
-	if got := resultText(t, callTool(t, cs, "concept_get",
-		map[string]any{"concept_id": conceptId})); got != want {
-		t.Fatalf("concept get = %s, want %s", got, want)
-	}
-
 }
 
 func TestConceptListReportsMastery(t *testing.T) {
@@ -476,7 +463,8 @@ func TestAttemptTools(t *testing.T) {
 	}
 
 	want = formatInstruction(instructionDueConcept,
-		"$topic_id", topicId, "$concept_id", conceptId)
+		"$topic_id", topicId, "$concept_id", conceptId,
+		"$concept_name", "n")
 	if got := quizNext(t, cs); got != want {
 		t.Fatalf("quiz next = %q, want the concept to fall due again", got)
 	}
@@ -554,7 +542,8 @@ func TestQuizNext(t *testing.T) {
 
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	due := formatInstruction(instructionDueConcept,
-		"$topic_id", topicId, "$concept_id", conceptId)
+		"$topic_id", topicId, "$concept_id", conceptId,
+		"$concept_name", "n")
 	if got := quizNext(t, cs); got != due {
 		t.Fatalf("quiz next = %q, want %q", got, due)
 	}
