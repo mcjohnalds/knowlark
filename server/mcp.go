@@ -212,18 +212,6 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 	}, m.handleConceptListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_update",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
-				"name":       {Type: "string"},
-			},
-			Required: []string{"concept_id", "name"},
-		},
-	}, m.handleConceptUpdateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_delete",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
@@ -627,33 +615,6 @@ func (m *mcpServer) handleConceptListToolCall(
 	}{out})), nil, nil
 }
 
-type conceptUpdateIn struct {
-	ConceptId string `json:"concept_id"`
-	Name      string `json:"name"`
-}
-
-func (m *mcpServer) handleConceptUpdateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
-) (*mcp.CallToolResult, any, error) {
-	addLog(ctx, "concept_id", in.ConceptId)
-	userId, err := getToolUserId(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	conceptId, err := uuid.Parse(in.ConceptId)
-	if err != nil {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
-	}
-	err = updateConcept(ctx, m.pool, userId, conceptId, in.Name)
-	if errors.Is(err, errNotFound) {
-		return createErrorResult("unknown concept %s", in.ConceptId), nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("update concept: %w", err)
-	}
-	return createTextResult("Updated."), nil, nil
-}
-
 type conceptDeleteIn struct {
 	ConceptId string `json:"concept_id"`
 }
@@ -1034,34 +995,6 @@ func getConcept(
 			return getConceptResult{}, errNotFound
 		}
 		return concept, err
-	})
-}
-
-func updateConcept(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId, conceptId uuid.UUID, name string,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		tag, err := tx.Exec(ctx, `
-			UPDATE concepts
-			SET name = @name
-			WHERE id = @concept_id AND topic_id IN (
-				SELECT id FROM topics WHERE user_id = @user_id
-			)
-		`, pgx.NamedArgs{
-			"name":       name,
-			"concept_id": conceptId,
-			"user_id":    userId,
-		})
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
-		}
-		return nil
 	})
 }
 

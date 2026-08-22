@@ -222,11 +222,6 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			"unknown concept",
 		},
 		{
-			"concept_update",
-			map[string]any{"concept_id": conceptId, "name": "n"},
-			"unknown concept",
-		},
-		{
 			"concept_delete",
 			map[string]any{"concept_id": conceptId},
 			"unknown concept",
@@ -419,20 +414,6 @@ func TestConceptTools(t *testing.T) {
 		t.Fatalf("concept get = %s, want %s", got, want)
 	}
 
-	if got := resultText(t, callTool(t, cs, "concept_update", map[string]any{
-		"concept_id": conceptId,
-		"name":       "new name",
-	})); got != "Updated." {
-		t.Fatalf("concept update = %q", got)
-	}
-
-	want = fmt.Sprintf(
-		`{"concept_id":%q,"topic_id":%q,"name":"new name"}`,
-		conceptId, topicId)
-	if got := resultText(t, callTool(t, cs, "concept_get",
-		map[string]any{"concept_id": conceptId})); got != want {
-		t.Fatalf("concept get = %s, want %s", got, want)
-	}
 }
 
 func TestConceptListReportsMastery(t *testing.T) {
