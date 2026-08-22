@@ -115,10 +115,10 @@ i --method tools/call --tool-name concept_create \
   --tool-args-json '{"topic_id":"<topic_id>","name":"The capital of France"}'
 i --method tools/call --tool-name concept_list --tool-args-json '{"topic_id":"<topic_id>"}'
 i --method tools/call --tool-name attempt_create --tool-args-json \
-  '{"concept_id":"<concept_id>","question":"What is the capital of France?","score":100}'
+  '{"concept_id":"<concept_id>","question":"What is the capital of France?","correct":true}'
 i --method tools/call --tool-name attempt_list --tool-args-json '{"concept_id":"<concept_id>"}'
 i --method tools/call --tool-name attempt_update \
-  --tool-args-json '{"attempt_id":"<attempt_id>","score":90}'
+  --tool-args-json '{"attempt_id":"<attempt_id>","correct":true}'
 i --method tools/call --tool-name quiz_next
 i --method tools/call --tool-name concept_delete \
   --tool-args-json '{"concept_id":"<concept_id>"}'

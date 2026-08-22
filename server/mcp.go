@@ -17,8 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const passScore = 90
-
 var reviewIntervals = []time.Duration{
 	0,
 	time.Minute,
@@ -46,25 +44,21 @@ You can add learning material to Cram MCP or ask quiz questions.
 - Atomic concept: The smallest piece of knowledge that is worth learning on its
   own.
 - Integrative concept: Relates two or more concepts that the user mastered.
-- Attempt: The user's attempt at answering a question you asked, scored between
-  0 and 100.
-- Quiz: a process you follow where you ask the user a question and score their
-  answer.
+- Attempt: The user's attempt at answering a question you asked.
 
 # How to quiz the user
 
 - Call ~quiz_next~. Follow the instructions.
-- After the user answers, decide on a score between 0 and 100, depending on how
-  correct the answer was.
-- Tell the user their score and explain what they got wrong.
+- After the user answers, tell the user if they were correct, and explain what
+  they got wrong.
 - Call ~attempt_create~.
-- If the user disputes the score and they are wrong, push back. If they are
-  right, or if they persist, call ~attempt_update~.
+- If the user disputes the mark and they are wrong, push back. If they are
+  right, or if they persist for another turn, call ~attempt_update~.
 - Ask the user if they would like another quiz question. If they do, call
   ~quiz_next~ again.
 
-Score only what the question asked. Never deduct for facts the question did not
-require.
+Mark only what the question asked. Never mark an answer incorrect for facts the
+question did not require.
 
 # Topics
 
@@ -243,13 +237,9 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 			Properties: map[string]*jsonschema.Schema{
 				"concept_id": {Type: "string"},
 				"question":   {Type: "string"},
-				"score": {
-					Type:    "integer",
-					Minimum: jsonschema.Ptr(0.0),
-					Maximum: jsonschema.Ptr(100.0),
-				},
+				"correct":    {Type: "boolean"},
 			},
-			Required: []string{"concept_id", "question", "score"},
+			Required: []string{"concept_id", "question", "correct"},
 		},
 	}, m.handleAttemptCreateToolCall)
 
@@ -270,13 +260,9 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"attempt_id": {Type: "string"},
-				"score": {
-					Type:    "integer",
-					Minimum: jsonschema.Ptr(0.0),
-					Maximum: jsonschema.Ptr(100.0),
-				},
+				"correct":    {Type: "boolean"},
 			},
-			Required: []string{"attempt_id", "score"},
+			Required: []string{"attempt_id", "correct"},
 		},
 	}, m.handleAttemptUpdateToolCall)
 
@@ -634,14 +620,14 @@ func (m *mcpServer) handleConceptDeleteToolCall(
 type attemptCreateIn struct {
 	ConceptId string `json:"concept_id"`
 	Question  string `json:"question"`
-	Score     int    `json:"score"`
+	Correct   bool   `json:"correct"`
 }
 
 func (m *mcpServer) handleAttemptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "concept_id", in.ConceptId)
-	addLog(ctx, "score", in.Score)
+	addLog(ctx, "correct", in.Correct)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -654,7 +640,7 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
-		Score:     in.Score,
+		Correct:   in.Correct,
 	}, time.Now())
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
@@ -701,14 +687,14 @@ func (m *mcpServer) handleAttemptListToolCall(
 
 type attemptUpdateIn struct {
 	AttemptId string `json:"attempt_id"`
-	Score     int    `json:"score"`
+	Correct   bool   `json:"correct"`
 }
 
 func (m *mcpServer) handleAttemptUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "attempt_id", in.AttemptId)
-	addLog(ctx, "score", in.Score)
+	addLog(ctx, "correct", in.Correct)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -717,7 +703,7 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse attempt id: %w", err)
 	}
-	err = updateAttempt(ctx, m.pool, userId, attemptId, in.Score)
+	err = updateAttempt(ctx, m.pool, userId, attemptId, in.Correct)
 	if err != nil {
 		return nil, nil, fmt.Errorf("update attempt: %w", err)
 	}
@@ -938,7 +924,7 @@ func selectTopicAttempts(
 	ctx context.Context, tx pgx.Tx, topicId uuid.UUID,
 ) ([]quizAttempt, error) {
 	return queryStructs[quizAttempt](ctx, tx, `
-		SELECT a.concept_id, a.created_at, a.score
+		SELECT a.concept_id, a.created_at, a.correct
 		FROM attempts a
 		JOIN concepts c ON c.id = a.concept_id
 		WHERE c.topic_id = @topic_id
@@ -998,7 +984,7 @@ type createAttemptOptions struct {
 	UserId    uuid.UUID
 	ConceptId uuid.UUID
 	Question  string
-	Score     int
+	Correct   bool
 }
 
 func createAttempt(
@@ -1011,9 +997,9 @@ func createAttempt(
 	) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO attempts (
-				id, concept_id, created_at, question, score
+				id, concept_id, created_at, question, correct
 			)
-			SELECT @id, c.id, @created_at, @question, @score
+			SELECT @id, c.id, @created_at, @question, @correct
 			FROM concepts c
 			JOIN topics t ON t.id = c.topic_id
 			WHERE c.id = @concept_id AND t.user_id = @user_id
@@ -1023,7 +1009,7 @@ func createAttempt(
 			"user_id":    in.UserId,
 			"created_at": now,
 			"question":   in.Question,
-			"score":      in.Score,
+			"correct":    in.Correct,
 		})
 		if err != nil {
 			return err
@@ -1065,14 +1051,14 @@ func listAttempts(
 
 func updateAttempt(
 	ctx context.Context, pool *pgxpool.Pool,
-	userId, attemptId uuid.UUID, score int,
+	userId, attemptId uuid.UUID, correct bool,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE attempts
-			SET score = @score
+			SET correct = @correct
 			WHERE id = @attempt_id AND concept_id IN (
 				SELECT c.id
 				FROM concepts c
@@ -1080,7 +1066,7 @@ func updateAttempt(
 				WHERE t.user_id = @user_id
 			)
 		`, pgx.NamedArgs{
-			"score":      score,
+			"correct":    correct,
 			"attempt_id": attemptId,
 			"user_id":    userId,
 		})
@@ -1103,7 +1089,7 @@ type quizConcept struct {
 type quizAttempt struct {
 	ConceptId uuid.UUID
 	CreatedAt time.Time
-	Score     int
+	Correct   bool
 }
 
 func selectQuizConcepts(
@@ -1122,7 +1108,7 @@ func selectQuizAttempts(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
 ) ([]quizAttempt, error) {
 	return queryStructs[quizAttempt](ctx, tx, `
-		SELECT a.concept_id, a.created_at, a.score
+		SELECT a.concept_id, a.created_at, a.correct
 		FROM attempts a
 		JOIN concepts c ON c.id = a.concept_id
 		JOIN topics t ON t.id = c.topic_id
@@ -1193,7 +1179,7 @@ func getPassStreak(attempts []quizAttempt) int {
 	})
 	n := 0
 	for _, a := range as {
-		if a.Score < passScore {
+		if !a.Correct {
 			break
 		}
 		n++

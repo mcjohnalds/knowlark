@@ -173,7 +173,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		UserId:    rows.userId,
 		ConceptId: rows.conceptId,
 		Question:  "q",
-		Score:     100,
+		Correct:   true,
 	}, time.Now())
 	if err != nil {
 		t.Fatal(err)

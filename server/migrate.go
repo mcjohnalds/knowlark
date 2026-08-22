@@ -44,6 +44,7 @@ func migrateDSQL(
 		// Old migrations removed after compaction.
 		{8, runDSQLMigration8},
 		{9, runDSQLMigration9},
+		{10, runDSQLMigration10},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -229,6 +230,36 @@ func runDSQLMigration9(
 		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
+	}
+	return createDSQLIndex(
+		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
+}
+
+func runDSQLMigration10(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts migrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{
+		"DROP TABLE IF EXISTS attempts",
+	})
+	if err != nil {
+		return fmt.Errorf("drop attempts: %w", err)
+	}
+	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS attempts (
+			id         uuid        NOT NULL,
+			concept_id uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			question   text        NOT NULL,
+			correct    boolean     NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`})
+	if err != nil {
+		return fmt.Errorf("create attempts: %w", err)
+	}
+	if opts.SkipIndexes {
+		return nil
 	}
 	return createDSQLIndex(
 		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
