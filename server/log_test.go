@@ -135,6 +135,43 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	}
 }
 
+func TestRequestLogsTheUserAgent(t *testing.T) {
+	t.Parallel()
+	sink := &logSink{}
+	h := withLogRequestMiddleware(
+		newLogger(sink),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
+	)
+
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Set("User-Agent", "claude-code/1.2.3")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+
+	got := sink.last(t, "request_user_agent")
+	want := "request request_user_agent=claude-code/1.2.3"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
+	t.Parallel()
+	sink := &logSink{}
+	h := withLogRequestMiddleware(
+		newLogger(sink),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
+	)
+
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Del("User-Agent")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+
+	lines := sink.lines(t)
+	if _, ok := lines[0]["request_user_agent"]; ok {
+		t.Errorf("want no user agent field, got %v", lines[0])
+	}
+}
+
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
