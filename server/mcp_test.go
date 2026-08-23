@@ -170,10 +170,18 @@ func getTestTopic(
 
 func exhaustTopic(t *testing.T, cs *mcp.ClientSession, topicId string) {
 	t.Helper()
+	var topic struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	body := getTestTopic(t, cs, topicId)
+	if err := json.Unmarshal([]byte(body), &topic); err != nil {
+		t.Fatalf("topic get = %s: %v", body, err)
+	}
 	callTool(t, cs, "topic_update", map[string]any{
 		"topic_id":  topicId,
-		"name":      "t",
-		"content":   "c",
+		"name":      topic.Name,
+		"content":   topic.Content,
 		"exhausted": true,
 	})
 }
@@ -456,6 +464,32 @@ func TestConceptTools(t *testing.T) {
 	})
 }
 
+func TestDuplicateNames(t *testing.T) {
+	t.Parallel()
+	cs := connectTestMCP(t)
+	topicId := createTestTopic(t, cs, "Interchange fees", "c")
+	createTestConcept(t, cs, topicId, "Who pays the fee")
+
+	expectToolError(t, cs, toolCase{
+		"topic_create",
+		map[string]any{"name": "Interchange fees", "content": "c"},
+		"create topic",
+	})
+	expectToolError(t, cs, toolCase{
+		"concept_create",
+		map[string]any{
+			"topic_id":               topicId,
+			"name":                   "Who pays the fee",
+			"integrated_concept_ids": []string{},
+		},
+		"create concept",
+	})
+
+	other := connectTestMCP(t)
+	otherId := createTestTopic(t, other, "Interchange fees", "c")
+	createTestConcept(t, other, otherId, "Who pays the fee")
+}
+
 func TestConceptListReportsMastery(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
@@ -617,8 +651,8 @@ func TestQuizNext(t *testing.T) {
 func TestQuizNextSkipsExhaustedTopics(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
-	firstId := createTestTopic(t, cs, "t", "c")
-	secondId := createTestTopic(t, cs, "t", "c")
+	firstId := createTestTopic(t, cs, "first", "c")
+	secondId := createTestTopic(t, cs, "second", "c")
 
 	offered, other := firstId, secondId
 	if !strings.Contains(quizNext(t, cs), firstId) {

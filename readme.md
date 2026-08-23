@@ -81,3 +81,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Max 80 characters per line.
 - Function names must be actions, not things.
 - Top-level names must be unambiguous.
+- Keep error handling simple. Let errors bubble up to the client.
