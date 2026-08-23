@@ -172,6 +172,25 @@ func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
 	}
 }
 
+func TestRequestLogsTheViewerAddressFromTheEdge(t *testing.T) {
+	t.Parallel()
+	sink := &logSink{}
+	h := withLogRequestMiddleware(
+		newLogger(sink),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
+	)
+
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Set("X-Client-Ip", "203.0.113.7")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+
+	got := sink.last(t, "request_ip")
+	want := "request request_ip=203.0.113.7"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)

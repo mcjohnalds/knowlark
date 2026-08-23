@@ -69,6 +69,9 @@ func withLogRequestMiddleware(
 		if agent := r.Header.Get("User-Agent"); agent != "" {
 			event.fields["request_user_agent"] = agent
 		}
+		if ip := r.Header.Get("X-Client-Ip"); ip != "" {
+			event.fields["request_ip"] = ip
+		}
 		ctx := context.WithValue(r.Context(), logEventKey{}, event)
 		start := time.Now()
 		writer := &statusWriter{ResponseWriter: w, status: http.StatusOK}

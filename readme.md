@@ -82,3 +82,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Function names must be actions, not things.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
+- Do not run Cram locally.
