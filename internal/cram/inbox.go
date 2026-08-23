@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 )
 
-func handleInboxEvent(
+func HandleInboxEvent(
 	ctx context.Context, log *slog.Logger, event events.SNSEvent,
 ) error {
 	for _, record := range event.Records {

@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
 	opts := migrateDSQLOptions{SkipIndexes: true}
-	if err := migrateDSQL(ctx, pool, newLogger(io.Discard), opts); err != nil {
+	if err := migrateDSQL(ctx, pool, NewLogger(io.Discard), opts); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
@@ -210,7 +210,7 @@ func TestMigrateRerunsTheLastMigration(t *testing.T) {
 	// migration drops and recreates the tables that the other tests use.
 	pool := testDSQL(t)
 	ctx := context.Background()
-	log := newLogger(io.Discard)
+	log := NewLogger(io.Discard)
 	opts := migrateDSQLOptions{SkipIndexes: true}
 
 	want, err := readDSQLVersion(ctx, pool)

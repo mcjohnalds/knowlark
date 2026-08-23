@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -16,11 +16,11 @@ import (
 
 const (
 	dsqlOpenTimeout = time.Second
-	dsqlTxTimeout   = 10 * time.Second
+	dsqlTxTimeout   = 3 * time.Second
 	dsqlDDLAttempts = 5
 )
 
-func openDSQL(ctx context.Context, host string) (*pgxpool.Pool, error) {
+func OpenDSQL(ctx context.Context, host string) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, dsqlOpenTimeout)
 	defer cancel()
 

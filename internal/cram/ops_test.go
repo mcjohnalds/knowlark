@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -16,7 +16,7 @@ func callOps(
 	t *testing.T, pool *pgxpool.Pool, payload string,
 ) (string, error) {
 	t.Helper()
-	return handleOpsPayload(context.Background(), pool, newLogger(io.Discard),
+	return HandleOpsPayload(context.Background(), pool, NewLogger(io.Discard),
 		json.RawMessage(payload))
 }
 

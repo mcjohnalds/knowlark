@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -28,8 +28,8 @@ func TestTheInboxLogsEveryEmail(t *testing.T) {
 		marshalJSON(map[string]string{"content": first}),
 		marshalJSON(map[string]string{"content": second}),
 	)
-	if err := handleInboxEvent(
-		context.Background(), newLogger(sink), event,
+	if err := HandleInboxEvent(
+		context.Background(), NewLogger(sink), event,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func TestTheInboxLogsEveryEmail(t *testing.T) {
 
 func TestTheInboxRejectsAMessageThatIsNotJSON(t *testing.T) {
 	t.Parallel()
-	err := handleInboxEvent(
-		context.Background(), newLogger(io.Discard), snsEvent("<html>"),
+	err := HandleInboxEvent(
+		context.Background(), NewLogger(io.Discard), snsEvent("<html>"),
 	)
 	if err == nil {
 		t.Error("the handler took a message that is not JSON")

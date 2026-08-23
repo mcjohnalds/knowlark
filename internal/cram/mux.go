@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -6,85 +6,21 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 
-	"github.com/aws/aws-lambda-go/events"
-	"github.com/aws/aws-lambda-go/lambda"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
-	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func main() {
-	log := newLogger(os.Stdout)
-	ctx := context.Background()
-
-	if os.Getenv("HANDLER") == "inbox" {
-		lambda.Start(func(ctx context.Context, event events.SNSEvent) error {
-			return handleInboxEvent(ctx, log, event)
-		})
-		return
-	}
-
-	dsqlHost := os.Getenv("DSQL_HOST")
-	if dsqlHost == "" {
-		log.Error("DSQL_HOST not set")
-		os.Exit(1)
-	}
-
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
-	if err != nil {
-		log.Error(err.Error())
-		os.Exit(1)
-	}
-
-	if os.Getenv("HANDLER") == "ops" {
-		pool, err := openDSQL(ctx, dsqlHost)
-		if err != nil {
-			log.Error(err.Error())
-			os.Exit(1)
-		}
-		defer pool.Close()
-		lambda.Start(func(
-			ctx context.Context, payload json.RawMessage,
-		) (string, error) {
-			return handleOpsPayload(ctx, pool, log, payload)
-		})
-		return
-	}
-
-	cfg, err := loadServerConfig(ctx, awsCfg)
-	if err != nil {
-		log.Error(err.Error())
-		os.Exit(1)
-	}
-	pool, err := openDSQL(ctx, dsqlHost)
-	if err != nil {
-		log.Error(err.Error())
-		os.Exit(1)
-	}
-	defer pool.Close()
-
-	handler := newMux(cfg, pool, sesv2.NewFromConfig(awsCfg), log)
-
-	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
-		lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)
-		return
-	}
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = "localhost:8080"
-	}
-	log.Info("listening on", "addr", addr)
-	if err := http.ListenAndServe(addr, handler); err != nil {
-		log.Error(err.Error())
-		os.Exit(1)
-	}
+type Mailer interface {
+	SendEmail(
+		ctx context.Context,
+		in *sesv2.SendEmailInput,
+		opts ...func(*sesv2.Options),
+	) (*sesv2.SendEmailOutput, error)
 }
 
-func newMux(
-	cfg *serverConfig, pool *pgxpool.Pool, mail mailer, log *slog.Logger,
+func NewMux(
+	cfg *ServerConfig, pool *pgxpool.Pool, mail Mailer, log *slog.Logger,
 ) http.Handler {
 	mux := http.NewServeMux()
 

@@ -19,7 +19,7 @@ locals {
   from_address = "no-reply@${var.domain_name}"
   test_address = "test@${var.domain_name}"
 
-  server_zip   = "${path.module}/../../build/server.zip"
+  build_dir    = "${path.module}/../../build"
   build_bucket = "cram-build-${local.account}-${var.region}"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
@@ -90,13 +90,13 @@ resource "aws_secretsmanager_secret_version" "signing_key" {
   secret_string_wo_version = 1
 }
 
-resource "aws_iam_role" "main" {
-  name_prefix        = "cram-main-"
+resource "aws_iam_role" "lambda" {
+  name_prefix        = "cram-lambda-"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
 }
 
-resource "aws_iam_role_policy_attachment" "main_basic" {
-  role       = aws_iam_role.main.name
+resource "aws_iam_role_policy_attachment" "lambda_basic" {
+  role       = aws_iam_role.lambda.name
   policy_arn = data.aws_iam_policy.basic_execution.arn
 }
 
@@ -109,7 +109,7 @@ data "aws_iam_policy_document" "read_signing_key" {
 
 resource "aws_iam_role_policy" "read_signing_key" {
   name   = "read-signing-key"
-  role   = aws_iam_role.main.id
+  role   = aws_iam_role.lambda.id
   policy = data.aws_iam_policy_document.read_signing_key.json
 }
 
@@ -122,7 +122,7 @@ data "aws_iam_policy_document" "connect_to_database" {
 
 resource "aws_iam_role_policy" "connect_to_database" {
   name   = "connect-to-database"
-  role   = aws_iam_role.main.id
+  role   = aws_iam_role.lambda.id
   policy = data.aws_iam_policy_document.connect_to_database.json
 }
 
@@ -144,73 +144,76 @@ data "aws_iam_policy_document" "send_sign_in_code" {
 
 resource "aws_iam_role_policy" "send_sign_in_code" {
   name   = "send-sign-in-code"
-  role   = aws_iam_role.main.id
+  role   = aws_iam_role.lambda.id
   policy = data.aws_iam_policy_document.send_sign_in_code.json
 }
 
-resource "aws_cloudwatch_log_group" "main" {
-  name              = "/aws/lambda/cram-main"
+locals {
+  lambdas = {
+    api = {
+      timeout = 10
+
+      environment = {
+        BASE_URL              = local.base_url
+        EMAIL_FROM_ADDRESS    = "Cram MCP <${local.from_address}>"
+        SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
+        DSQL_HOST             = local.main_dsql
+      }
+    }
+
+    ops = {
+      timeout     = 600
+      environment = { DSQL_HOST = local.main_dsql }
+    }
+
+    inbox = {
+      timeout     = 10
+      environment = {}
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_group" "lambda" {
+  for_each          = local.lambdas
+  name              = "/aws/lambda/cram-${each.key}"
   retention_in_days = 90
 }
 
-resource "aws_lambda_function" "main" {
-  function_name    = "cram-main"
+resource "aws_s3_object" "lambda" {
+  for_each    = local.lambdas
+  bucket      = local.build_bucket
+  key         = "artifacts/${each.key}.zip"
+  source      = "${local.build_dir}/${each.key}.zip"
+  source_hash = filemd5("${local.build_dir}/${each.key}.zip")
+}
+
+resource "aws_lambda_function" "lambda" {
+  for_each         = local.lambdas
+  function_name    = "cram-${each.key}"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
   memory_size      = 256
-  timeout          = 30
-  role             = aws_iam_role.main.arn
-  s3_bucket        = aws_s3_object.server.bucket
-  s3_key           = aws_s3_object.server.key
-  source_code_hash = filebase64sha256(local.server_zip)
+  timeout          = each.value.timeout
+  role             = aws_iam_role.lambda.arn
+  s3_bucket        = aws_s3_object.lambda[each.key].bucket
+  s3_key           = aws_s3_object.lambda[each.key].key
+  source_code_hash = filebase64sha256("${local.build_dir}/${each.key}.zip")
 
   environment {
-    variables = {
-      BASE_URL              = local.base_url
-      EMAIL_FROM_ADDRESS    = "Cram MCP <${local.from_address}>"
-      SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
-      DSQL_HOST             = local.main_dsql
-    }
+    variables = each.value.environment
   }
 
   depends_on = [
-    aws_cloudwatch_log_group.main,
+    aws_cloudwatch_log_group.lambda,
     aws_secretsmanager_secret_version.signing_key,
   ]
 }
 
-resource "aws_lambda_function_url" "main" {
-  function_name      = aws_lambda_function.main.function_name
+resource "aws_lambda_function_url" "api" {
+  function_name      = aws_lambda_function.lambda["api"].function_name
   authorization_type = "AWS_IAM"
   invoke_mode        = "BUFFERED"
-}
-
-resource "aws_cloudwatch_log_group" "ops" {
-  name              = "/aws/lambda/cram-ops"
-  retention_in_days = 90
-}
-
-resource "aws_lambda_function" "ops" {
-  function_name    = "cram-ops"
-  runtime          = "provided.al2023"
-  handler          = "bootstrap"
-  architectures    = ["arm64"]
-  memory_size      = 256
-  timeout          = 600
-  role             = aws_iam_role.main.arn
-  s3_bucket        = aws_s3_object.server.bucket
-  s3_key           = aws_s3_object.server.key
-  source_code_hash = filebase64sha256(local.server_zip)
-
-  environment {
-    variables = {
-      HANDLER   = "ops"
-      DSQL_HOST = local.main_dsql
-    }
-  }
-
-  depends_on = [aws_cloudwatch_log_group.ops]
 }
 
 data "aws_iam_policy_document" "edge_assume_role" {
@@ -303,8 +306,8 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewerExceptHostHeader"
 }
 
-resource "aws_cloudfront_origin_access_control" "main" {
-  name                              = "cram-main"
+resource "aws_cloudfront_origin_access_control" "api" {
+  name                              = "cram-api"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -319,11 +322,11 @@ resource "aws_cloudfront_distribution" "main" {
 
   origin {
     origin_id                = "function"
-    origin_access_control_id = aws_cloudfront_origin_access_control.main.id
+    origin_access_control_id = aws_cloudfront_origin_access_control.api.id
 
     domain_name = format(
       "%s.lambda-url.%s.on.aws",
-      aws_lambda_function_url.main.url_id,
+      aws_lambda_function_url.api.url_id,
       var.region,
     )
 
@@ -376,18 +379,18 @@ resource "aws_cloudfront_distribution" "main" {
   depends_on = [aws_acm_certificate_validation.main]
 }
 
-resource "aws_lambda_permission" "main_url" {
+resource "aws_lambda_permission" "api_url" {
   statement_id           = "AllowCloudFrontUrl"
-  function_name          = aws_lambda_function.main.function_name
+  function_name          = aws_lambda_function.lambda["api"].function_name
   action                 = "lambda:InvokeFunctionUrl"
   principal              = "cloudfront.amazonaws.com"
   function_url_auth_type = "AWS_IAM"
   source_arn             = aws_cloudfront_distribution.main.arn
 }
 
-resource "aws_lambda_permission" "main_invoke" {
+resource "aws_lambda_permission" "api_invoke" {
   statement_id             = "AllowCloudFrontInvoke"
-  function_name            = aws_lambda_function.main.function_name
+  function_name            = aws_lambda_function.lambda["api"].function_name
   action                   = "lambda:InvokeFunction"
   principal                = "cloudfront.amazonaws.com"
   invoked_via_function_url = true
@@ -438,13 +441,6 @@ resource "aws_route53_record" "mail" {
   type    = "MX"
   ttl     = 300
   records = ["10 inbound-smtp.${var.region}.amazonaws.com"]
-}
-
-resource "aws_s3_object" "server" {
-  bucket      = local.build_bucket
-  key         = "artifacts/server.zip"
-  source      = local.server_zip
-  source_hash = filemd5(local.server_zip)
 }
 
 resource "aws_s3_bucket" "test" {
@@ -538,41 +534,15 @@ resource "aws_ses_active_receipt_rule_set" "test_inbox" {
   depends_on = [aws_ses_receipt_rule.test_inbox]
 }
 
-resource "aws_cloudwatch_log_group" "test_inbox" {
-  name              = "/aws/lambda/cram-test-inbox"
-  retention_in_days = 90
-}
-
-resource "aws_lambda_function" "test_inbox" {
-  function_name    = "cram-test-inbox"
-  runtime          = "provided.al2023"
-  handler          = "bootstrap"
-  architectures    = ["arm64"]
-  memory_size      = 256
-  timeout          = 30
-  role             = aws_iam_role.main.arn
-  s3_bucket        = aws_s3_object.server.bucket
-  s3_key           = aws_s3_object.server.key
-  source_code_hash = filebase64sha256(local.server_zip)
-
-  environment {
-    variables = {
-      HANDLER = "inbox"
-    }
-  }
-
-  depends_on = [aws_cloudwatch_log_group.test_inbox]
-}
-
 resource "aws_sns_topic_subscription" "test_inbox" {
   topic_arn = aws_sns_topic.test_inbox.arn
   protocol  = "lambda"
-  endpoint  = aws_lambda_function.test_inbox.arn
+  endpoint  = aws_lambda_function.lambda["inbox"].arn
 }
 
 resource "aws_lambda_permission" "test_inbox" {
   statement_id  = "AllowSnsInvoke"
-  function_name = aws_lambda_function.test_inbox.function_name
+  function_name = aws_lambda_function.lambda["inbox"].function_name
   action        = "lambda:InvokeFunction"
   principal     = "sns.amazonaws.com"
   source_arn    = aws_sns_topic.test_inbox.arn

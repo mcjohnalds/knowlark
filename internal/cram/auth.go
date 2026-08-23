@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -61,13 +61,13 @@ var (
 )
 
 type authServer struct {
-	cfg  *serverConfig
+	cfg  *ServerConfig
 	pool *pgxpool.Pool
-	mail mailer
+	mail Mailer
 }
 
 func newAuthServer(
-	cfg *serverConfig, pool *pgxpool.Pool, mail mailer,
+	cfg *ServerConfig, pool *pgxpool.Pool, mail Mailer,
 ) *authServer {
 	return &authServer{cfg: cfg, pool: pool, mail: mail}
 }
@@ -1016,14 +1016,6 @@ func blockPrivateAddress(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-type mailer interface {
-	SendEmail(
-		ctx context.Context,
-		in *sesv2.SendEmailInput,
-		opts ...func(*sesv2.Options),
-	) (*sesv2.SendEmailOutput, error)
-}
-
 func (a *authServer) mailOneTimePassword(
 	ctx context.Context, to, password string,
 ) error {
@@ -1169,17 +1161,17 @@ func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
 
 func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
 
-type serverConfig struct {
+type ServerConfig struct {
 	baseURL     string
 	fromAddress string
 	signingKey  []byte
 	fetch       *http.Client
 }
 
-func loadServerConfig(
+func LoadServerConfig(
 	ctx context.Context, awsCfg aws.Config,
-) (*serverConfig, error) {
-	cfg := &serverConfig{
+) (*ServerConfig, error) {
+	cfg := &ServerConfig{
 		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
 		fetch:       newSafeHTTPClient(),

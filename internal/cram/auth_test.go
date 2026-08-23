@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -145,7 +145,7 @@ type site struct {
 	origin         *url.URL
 	emailAddress   string
 	mail           *fakeMailer
-	cfg            *serverConfig
+	cfg            *ServerConfig
 	auth           *authServer
 	pool           *pgxpool.Pool
 	browser        *http.Client
@@ -185,7 +185,7 @@ func newSite(t *testing.T) *site {
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
-	s.cfg = &serverConfig{
+	s.cfg = &ServerConfig{
 		baseURL:     server.URL,
 		fromAddress: "cram@example.com",
 		signingKey:  []byte(randomToken()),
@@ -193,7 +193,7 @@ func newSite(t *testing.T) *site {
 	}
 	s.auth = newAuthServer(s.cfg, pool, s.mail)
 	s.start = func() {
-		h := newMux(s.cfg, pool, s.mail, newLogger(s.logs))
+		h := NewMux(s.cfg, pool, s.mail, NewLogger(s.logs))
 		mux.Store(&h)
 	}
 	s.start()
@@ -827,7 +827,7 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(
-		&serverConfig{baseURL: "https://cram.example"}, nil, nil,
+		&ServerConfig{baseURL: "https://cram.example"}, nil, nil,
 	)
 	other := a.signClaims(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})

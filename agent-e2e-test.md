@@ -54,7 +54,7 @@ Do these steps in order.
    log, so run the command again until it prints.
 
    ```
-   aws logs tail /aws/lambda/cram-test-inbox --since 1m --format short |
+   aws logs tail /aws/lambda/cram-inbox --since 1m --format short |
      grep -o "password is [0-9]*"
    ```
 
@@ -112,7 +112,7 @@ i --method tools/call --tool-name topic_update \
   --tool-args-json '{"topic_id":"<topic_id>","name":"Capital cities","content":"Paris is the capital of France. Berlin is the capital of Germany.","exhausted":false}'
 i --method tools/call --tool-name topic_get --tool-args-json '{"topic_id":"<topic_id>"}'
 i --method tools/call --tool-name concept_create \
-  --tool-args-json '{"topic_id":"<topic_id>","name":"The capital of France"}'
+  --tool-args-json '{"topic_id":"<topic_id>","name":"The capital of France","integrated_concept_ids":[]}'
 i --method tools/call --tool-name concept_list --tool-args-json '{"topic_id":"<topic_id>"}'
 i --method tools/call --tool-name attempt_create --tool-args-json \
   '{"concept_id":"<concept_id>","question":"What is the capital of France?","correct":true}'

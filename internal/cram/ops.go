@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func handleOpsPayload(
+func HandleOpsPayload(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 	payload json.RawMessage,
 ) (string, error) {

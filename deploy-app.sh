@@ -60,7 +60,7 @@ build_cache() {
     return 1
   chmod +x /cache/bin/prettier || return 1
 
-  go mod download && go build -o /dev/null ./server
+  go mod download && go build ./...
 }
 
 init_terraform() {
@@ -74,24 +74,26 @@ apply_terraform() {
     -var "region=$AWS_REGION"
 }
 
-build_server() {
-  # -s -w drops the debug info. We do this to speed up the upload.
-  GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o build/bootstrap ./server
-}
-
-zip_server() {
-  rm -f build/server.zip
-  # Pin the zip mtime so the zip stays byte-identical across builds. Without
-  # this, terraform thinks we change the Lambda code on every deploy, which
-  # slows down deploy.
-  touch -t 198001010000 build/bootstrap || return 1
-  zip -qXj build/server.zip build/bootstrap
+build_lambdas() {
+  for dir in cmd/*; do
+    name=${dir#cmd/}
+    mkdir -p "build/$name" || return 1
+    # -s -w drops the debug info. We do this to speed up the upload.
+    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" \
+      -o "build/$name/bootstrap" "./$dir" || return 1
+    rm -f "build/$name.zip"
+    # Pin the zip mtime so the zip stays byte-identical across builds. Without
+    # this, terraform thinks we change the Lambda code on every deploy, which
+    # slows down deploy.
+    touch -t 198001010000 "build/$name/bootstrap" || return 1
+    zip -qXj "build/$name.zip" "build/$name/bootstrap" || return 1
+  done
 }
 
 test_server() {
   TEST_CLUSTER_ENDPOINT=$(
     terraform -chdir=terraform/test output -raw test_cluster_endpoint
-  ) go test ./server
+  ) go test ./...
 }
 
 upload_inspector_doc() {
@@ -151,7 +153,7 @@ app_pid=$!
 
 ./lint.sh || exit 1
 
-echo "Vetting and building the server."
+echo "Vetting and building the lambdas."
 
 go vet ./... >build/vet.log 2>&1 &
 vet_pid=$!
@@ -159,7 +161,7 @@ vet_pid=$!
 node --test edge/ >build/edge-test.log 2>&1 &
 edge_pid=$!
 
-build_server || die "cannot build the server"
+build_lambdas || die "cannot build the lambdas"
 
 wait "$vet_pid" || {
   cat build/vet.log >&2
@@ -170,8 +172,6 @@ wait "$edge_pid" || {
   cat build/edge-test.log >&2
   die "the edge tests failed"
 }
-
-zip_server || die "cannot zip the server"
 
 wait "$test_pid" || {
   cat build/terraform-test.log >&2

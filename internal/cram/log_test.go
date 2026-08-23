@@ -1,4 +1,4 @@
-package main
+package cram
 
 import (
 	"bytes"
@@ -112,7 +112,7 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	t.Parallel()
 	const id = "7b284adb-e9f4-11e8-9739-2dfe598c3fcd"
 	sink := &logSink{}
-	log := newLogger(sink)
+	log := NewLogger(sink)
 	h := withLogRequestMiddleware(
 		log,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +139,7 @@ func TestRequestLogsTheUserAgent(t *testing.T) {
 	t.Parallel()
 	sink := &logSink{}
 	h := withLogRequestMiddleware(
-		newLogger(sink),
+		NewLogger(sink),
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
 	)
 
@@ -158,7 +158,7 @@ func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
 	t.Parallel()
 	sink := &logSink{}
 	h := withLogRequestMiddleware(
-		newLogger(sink),
+		NewLogger(sink),
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
 	)
 
@@ -176,7 +176,7 @@ func TestRequestLogsTheViewerAddressFromTheEdge(t *testing.T) {
 	t.Parallel()
 	sink := &logSink{}
 	h := withLogRequestMiddleware(
-		newLogger(sink),
+		NewLogger(sink),
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
 	)
 
