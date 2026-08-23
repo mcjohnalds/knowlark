@@ -993,6 +993,13 @@ func createAttempt(
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
+		due, err := isConceptDue(ctx, tx, in.ConceptId, now)
+		if err != nil {
+			return fmt.Errorf("check concept due: %w", err)
+		}
+		if !due {
+			return errors.New("concept is not due")
+		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO attempts (
 				id, concept_id, created_at, question, correct
@@ -1113,6 +1120,19 @@ func selectQuizAttempts(
 		WHERE t.user_id = @user_id
 		ORDER BY a.created_at, a.id
 	`, pgx.NamedArgs{"user_id": userId})
+}
+
+func isConceptDue(
+	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID, now time.Time,
+) (bool, error) {
+	attempts, err := queryStructs[quizAttempt](ctx, tx, `
+		SELECT concept_id, created_at, correct FROM attempts
+		WHERE concept_id = @concept_id
+	`, pgx.NamedArgs{"concept_id": conceptId})
+	if err != nil {
+		return false, err
+	}
+	return !now.Before(getConceptDueAt(attempts, conceptId)), nil
 }
 
 func getNextDueConcept(

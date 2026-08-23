@@ -701,6 +701,27 @@ func TestUnknownIds(t *testing.T) {
 	}
 }
 
+func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
+	t.Parallel()
+	cs := connectTestMCP(t)
+	topicId := createTestTopic(t, cs, "t", "c")
+	conceptId := createTestConcept(t, cs, topicId, "n")
+	passedId := createTestAttempt(t, cs, conceptId, true)
+
+	expectToolError(t, cs, toolCase{
+		"attempt_create",
+		map[string]any{
+			"concept_id": conceptId,
+			"question":   "q",
+			"correct":    true,
+		},
+		"concept is not due",
+	})
+
+	setAttemptTime(t, passedId, time.Now().Add(-time.Hour))
+	createTestAttempt(t, cs, conceptId, true)
+}
+
 func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
