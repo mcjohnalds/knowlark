@@ -17,15 +17,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var reviewIntervals = []time.Duration{
-	0,
-	time.Minute,
-	10 * time.Minute,
-	24 * time.Hour,
-	6 * 24 * time.Hour,
-	15 * 24 * time.Hour,
-	37 * 24 * time.Hour,
-	92 * 24 * time.Hour,
+type reviewInterval struct {
+	Time     time.Duration
+	Attempts int
+}
+
+var reviewIntervals = []reviewInterval{
+	{time.Minute, 3},
+	{time.Minute, 3},
+	{10 * time.Minute, 3},
+	{24 * time.Hour, 0},
+	{6 * 24 * time.Hour, 0},
+	{15 * 24 * time.Hour, 0},
+	{37 * 24 * time.Hour, 0},
+	{92 * 24 * time.Hour, 0},
 }
 
 const initializeInstructions = `
@@ -993,11 +998,11 @@ func createAttempt(
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		due, err := isConceptDue(ctx, tx, in.ConceptId, now)
+		attempts, err := selectQuizAttempts(ctx, tx, in.UserId)
 		if err != nil {
-			return fmt.Errorf("check concept due: %w", err)
+			return fmt.Errorf("select attempts: %w", err)
 		}
-		if !due {
+		if !isConceptDue(attempts, in.ConceptId, now) {
 			return errors.New("concept is not due")
 		}
 		tag, err := tx.Exec(ctx, `
@@ -1122,51 +1127,63 @@ func selectQuizAttempts(
 	`, pgx.NamedArgs{"user_id": userId})
 }
 
-func isConceptDue(
-	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID, now time.Time,
-) (bool, error) {
-	attempts, err := queryStructs[quizAttempt](ctx, tx, `
-		SELECT concept_id, created_at, correct FROM attempts
-		WHERE concept_id = @concept_id
-	`, pgx.NamedArgs{"concept_id": conceptId})
-	if err != nil {
-		return false, err
-	}
-	return !now.Before(getConceptDueAt(attempts, conceptId)), nil
-}
-
 func getNextDueConcept(
 	concepts []quizConcept, attempts []quizAttempt, now time.Time,
 ) *quizConcept {
 	var next *quizConcept
-	var nextDueAt time.Time
+	var nextLastAt time.Time
 	for i := range concepts {
-		dueAt := getConceptDueAt(attempts, concepts[i].Id)
-		if now.Before(dueAt) {
+		if !isConceptDue(attempts, concepts[i].Id, now) {
 			continue
 		}
-		if next == nil || dueAt.Before(nextDueAt) {
+		lastAt := getLastAttemptAt(
+			selectConceptAttempts(attempts, concepts[i].Id))
+		if next == nil || lastAt.Before(nextLastAt) {
 			next = &concepts[i]
-			nextDueAt = dueAt
+			nextLastAt = lastAt
 		}
 	}
 	return next
 }
 
-func getConceptDueAt(
-	attempts []quizAttempt, conceptId uuid.UUID,
-) time.Time {
+func isConceptDue(
+	attempts []quizAttempt, conceptId uuid.UUID, now time.Time,
+) bool {
 	as := selectConceptAttempts(attempts, conceptId)
 	if len(as) == 0 {
-		return time.Time{}
+		return true
 	}
-	last := as[0]
-	for _, a := range as[1:] {
-		if last.CreatedAt.Before(a.CreatedAt) {
-			last = a
+	last := getLastAttemptAt(as)
+	l := getReviewInterval(as)
+	// The l.Time check creates spaced repetition.
+	//
+	// The l.Attempts check handles the sort of scenario where a user makes
+	// their first attempt in Cram, leaves the chat, comes back one minute
+	// later, and asks requests another quiz question. Without the check, the
+	// user may be quizzed on their first concept twice in a row, which is not
+	// a good experience.
+	return last.Add(l.Time).Before(now) &&
+		countAttemptsAfter(attempts, last) >= l.Attempts
+}
+
+func countAttemptsAfter(attempts []quizAttempt, at time.Time) int {
+	n := 0
+	for _, a := range attempts {
+		if at.Before(a.CreatedAt) {
+			n++
 		}
 	}
-	return last.CreatedAt.Add(getReviewInterval(as))
+	return n
+}
+
+func getLastAttemptAt(attempts []quizAttempt) time.Time {
+	var last time.Time
+	for _, a := range attempts {
+		if last.Before(a.CreatedAt) {
+			last = a.CreatedAt
+		}
+	}
+	return last
 }
 
 func isConceptMastered(attempts []quizAttempt, conceptId uuid.UUID) bool {
@@ -1185,7 +1202,7 @@ func selectConceptAttempts(
 	return as
 }
 
-func getReviewInterval(attempts []quizAttempt) time.Duration {
+func getReviewInterval(attempts []quizAttempt) reviewInterval {
 	i := min(getPassStreak(attempts), len(reviewIntervals)-1)
 	return reviewIntervals[i]
 }

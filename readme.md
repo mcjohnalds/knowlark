@@ -6,10 +6,6 @@ MCP.
 You talk to your agent to add study material to a knowledge base, and the agent
 quizzes you on it using mastery learning and spaced repetition.
 
-## Design
-
-See `./design.md` for high-level explanation of tools and workflows.
-
 ## System requirements
 
 - Go 1.26 or later.
@@ -83,3 +79,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
 - Do not run Cram locally.
+- Do not copy implementation code from Foo into TestFoo.

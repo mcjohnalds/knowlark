@@ -160,6 +160,16 @@ func createTestAttempt(
 	}), "attempt_id")
 }
 
+func attemptOtherConcepts(
+	t *testing.T, cs *mcp.ClientSession, topicId string, count int,
+) {
+	t.Helper()
+	for i := range count {
+		conceptId := createTestConcept(t, cs, topicId, fmt.Sprintf("o%d", i))
+		createTestAttempt(t, cs, conceptId, true)
+	}
+}
+
 func getTestTopic(
 	t *testing.T, cs *mcp.ClientSession, topicId string,
 ) string {
@@ -283,7 +293,7 @@ func TestFormatInstruction(t *testing.T) {
 	}
 }
 
-func TestConceptDueDate(t *testing.T) {
+func TestConceptIsDue(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	conceptId := uuid.New()
@@ -293,7 +303,7 @@ func TestConceptDueDate(t *testing.T) {
 		want     time.Duration
 	}{
 		{"never attempted", nil, 0},
-		{"failed", []bool{false}, 0},
+		{"failed", []bool{false}, time.Minute},
 		{"passed once", []bool{true}, time.Minute},
 		{"passed twice", []bool{true, true}, 10 * time.Minute},
 		{"passed three times", []bool{true, true, true}, 24 * time.Hour},
@@ -302,7 +312,8 @@ func TestConceptDueDate(t *testing.T) {
 			[]bool{true, true, true, true},
 			6 * 24 * time.Hour,
 		},
-		{"failure resets the streak", []bool{true, true, false}, 0},
+		{"failure resets the streak", []bool{true, true, false},
+			time.Minute},
 		{"streak restarts after a failure", []bool{false, true},
 			time.Minute},
 		{
@@ -316,23 +327,26 @@ func TestConceptDueDate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			var want time.Time
+			var last time.Time
 			var attempts []quizAttempt
 			for i, correct := range c.corrects {
-				at := start.Add(time.Duration(i) * time.Minute)
+				last = start.Add(time.Duration(i) * time.Minute)
 				attempts = append(attempts, quizAttempt{
 					ConceptId: conceptId,
-					CreatedAt: at,
+					CreatedAt: last,
 					Correct:   correct,
 				})
-				want = at.Add(c.want)
 			}
-			attempts = append(attempts, quizAttempt{
-				ConceptId: uuid.New(),
-				CreatedAt: start.Add(time.Hour),
-				Correct:   false,
-			})
-			wantMastered := c.want > 0
+			for i := range 4 {
+				attempts = append(attempts, quizAttempt{
+					ConceptId: uuid.New(),
+					CreatedAt: last.Add(time.Duration(i+1) * time.Second),
+					Correct:   false,
+				})
+			}
+			want := last.Add(c.want)
+			wantMastered := len(c.corrects) > 0 &&
+				c.corrects[len(c.corrects)-1]
 			reversed := slices.Clone(attempts)
 			slices.Reverse(reversed)
 			orders := map[string][]quizAttempt{
@@ -340,8 +354,14 @@ func TestConceptDueDate(t *testing.T) {
 				"reversed": reversed,
 			}
 			for name, as := range orders {
-				if got := getConceptDueAt(as, conceptId); !got.Equal(want) {
-					t.Errorf("%s due at = %v, want %v", name, got, want)
+				if len(c.corrects) > 0 &&
+					isConceptDue(as, conceptId, want) {
+					t.Errorf("%s concept is due at %v, want due after %v",
+						name, want, want)
+				}
+				late := want.Add(time.Second)
+				if !isConceptDue(as, conceptId, late) {
+					t.Errorf("%s concept is not due at %v", name, late)
 				}
 				if got := isConceptMastered(as, conceptId); got !=
 					wantMastered {
@@ -353,25 +373,33 @@ func TestConceptDueDate(t *testing.T) {
 	}
 }
 
+func passAgo(
+	c quizConcept, now time.Time, ago time.Duration,
+) quizAttempt {
+	return quizAttempt{
+		ConceptId: c.Id,
+		CreatedAt: now.Add(-ago),
+		Correct:   true,
+	}
+}
+
 func TestNextDueConcept(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	fresh := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
 	recent := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
 	stale := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
-	passedAgo := func(c quizConcept, ago time.Duration) quizAttempt {
-		return quizAttempt{
-			ConceptId: c.Id,
-			CreatedAt: now.Add(-ago),
-			Correct:   true,
+	daily := func(c quizConcept, ago time.Duration) []quizAttempt {
+		return []quizAttempt{
+			passAgo(c, now, ago+2*time.Hour),
+			passAgo(c, now, ago+time.Hour),
+			passAgo(c, now, ago),
 		}
 	}
 
 	concepts := []quizConcept{recent, stale}
-	attempts := []quizAttempt{
-		passedAgo(recent, 25*time.Hour),
-		passedAgo(stale, 100*time.Hour),
-	}
+	attempts := slices.Concat(daily(recent, 28*time.Hour),
+		daily(stale, 298*time.Hour))
 	if got := getNextDueConcept(concepts, attempts, now); got == nil ||
 		got.Id != stale.Id {
 		t.Errorf("next due concept is not the stale one %s", stale.Id)
@@ -384,9 +412,40 @@ func TestNextDueConcept(t *testing.T) {
 	}
 
 	concepts = []quizConcept{recent}
-	attempts = []quizAttempt{passedAgo(recent, 30*time.Second)}
+	attempts = []quizAttempt{passAgo(recent, now, 30*time.Second)}
 	if got := getNextDueConcept(concepts, attempts, now); got != nil {
-		t.Errorf("a concept is due before its interval passed")
+		t.Errorf("a concept is due before its time interval passed")
+	}
+}
+
+func TestNextDueConceptWaitsForOtherAttempts(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	justAsked := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
+	waiting := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
+	filler := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
+
+	concepts := []quizConcept{justAsked, waiting}
+	attempts := []quizAttempt{
+		passAgo(waiting, now, 20*time.Minute),
+		passAgo(justAsked, now, 19*time.Minute),
+		passAgo(filler, now, 2*time.Minute),
+		passAgo(filler, now, time.Minute),
+	}
+	if got := getNextDueConcept(concepts, attempts, now); got == nil ||
+		got.Id != waiting.Id {
+		t.Errorf("next due concept is not the rested one %s", waiting.Id)
+	}
+
+	concepts = []quizConcept{justAsked}
+	if got := getNextDueConcept(concepts, attempts, now); got != nil {
+		t.Errorf("a concept is due before its attempt interval passed")
+	}
+
+	attempts = append(attempts, passAgo(filler, now, 30*time.Second))
+	if got := getNextDueConcept(concepts, attempts, now); got == nil ||
+		got.Id != justAsked.Id {
+		t.Errorf("a concept is not due after its attempt interval passed")
 	}
 }
 
@@ -504,7 +563,8 @@ func TestConceptListReportsMastery(t *testing.T) {
 	mastered := func() bool {
 		got := resultText(t, callTool(t, cs, "concept_list",
 			map[string]any{"topic_id": topicId}))
-		return strings.Contains(got, `"mastered":true`)
+		return strings.Contains(got, fmt.Sprintf(
+			`{"concept_id":%q,"name":"n","mastered":true}`, conceptId))
 	}
 
 	if mastered() {
@@ -514,6 +574,7 @@ func TestConceptListReportsMastery(t *testing.T) {
 	if !mastered() {
 		t.Fatal("a concept is not mastered after a pass")
 	}
+	attemptOtherConcepts(t, cs, topicId, 4)
 	attempt(1, false)
 	if mastered() {
 		t.Fatal("a concept is still mastered after a failure")
@@ -526,6 +587,8 @@ func TestAttemptTools(t *testing.T) {
 	topicId := createTestTopic(t, cs, "t", "c")
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	failedId := createTestAttempt(t, cs, conceptId, false)
+	setAttemptTime(t, failedId, time.Now().Add(-time.Hour))
+	attemptOtherConcepts(t, cs, topicId, 4)
 	passedId := createTestAttempt(t, cs, conceptId, true)
 	exhaustTopic(t, cs, topicId)
 
@@ -549,10 +612,12 @@ func TestAttemptTools(t *testing.T) {
 		t.Fatalf("attempt update = %q", got)
 	}
 
-	want = fmt.Sprintf(`attempt_list({"concept_id":%q})`, conceptId)
-	if got := quizNext(t, cs); !strings.Contains(got, want) {
-		t.Fatalf("quiz next = %q, want concept %s due after the failed mark",
-			got, conceptId)
+	got := resultText(t, callTool(t, cs, "concept_list",
+		map[string]any{"topic_id": topicId}))
+	want = fmt.Sprintf(
+		`{"concept_id":%q,"name":"n","mastered":false}`, conceptId)
+	if !strings.Contains(got, want) {
+		t.Fatalf("concept list = %s, want %s", got, want)
 	}
 }
 
@@ -641,10 +706,35 @@ func TestQuizNext(t *testing.T) {
 		t.Fatalf("quiz next = %q, want the user told to rest", got)
 	}
 
-	setAttemptTime(t, attemptId, time.Now().Add(-25*time.Hour))
+	setAttemptTime(t, attemptId, time.Now().Add(-27*time.Hour))
+	attemptOtherConcepts(t, cs, topicId, 4)
+	secondId := createTestAttempt(t, cs, conceptId, true)
+	setAttemptTime(t, secondId, time.Now().Add(-26*time.Hour))
+	thirdId := createTestAttempt(t, cs, conceptId, true)
+	setAttemptTime(t, thirdId, time.Now().Add(-25*time.Hour))
 	if got := quizNext(t, cs); !strings.Contains(got, due) {
-		t.Fatalf("quiz next = %q, want concept %s due after a day",
+		t.Fatalf("quiz next = %q, want concept %s due a day later",
 			got, conceptId)
+	}
+}
+
+func TestQuizNextRestsRecentConcepts(t *testing.T) {
+	t.Parallel()
+	cs := connectTestMCP(t)
+	topicId := createTestTopic(t, cs, "t", "c")
+	conceptId := createTestConcept(t, cs, topicId, "n")
+	createTestAttempt(t, cs, conceptId, false)
+
+	newConcept := fmt.Sprintf(`concept_list({"topic_id":%q})`, topicId)
+	if got := quizNext(t, cs); !strings.Contains(got, newConcept) {
+		t.Fatalf("quiz next = %q, want a new concept, not concept %s",
+			got, conceptId)
+	}
+
+	exhaustTopic(t, cs, topicId)
+	if got := quizNext(t, cs); !strings.Contains(
+		got, "every topic is exhausted") {
+		t.Fatalf("quiz next = %q, want the user told to rest", got)
 	}
 }
 
@@ -708,7 +798,7 @@ func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
 	conceptId := createTestConcept(t, cs, topicId, "n")
 	passedId := createTestAttempt(t, cs, conceptId, true)
 
-	expectToolError(t, cs, toolCase{
+	early := toolCase{
 		"attempt_create",
 		map[string]any{
 			"concept_id": conceptId,
@@ -716,9 +806,13 @@ func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
 			"correct":    true,
 		},
 		"concept is not due",
-	})
+	}
+	expectToolError(t, cs, early)
 
 	setAttemptTime(t, passedId, time.Now().Add(-time.Hour))
+	expectToolError(t, cs, early)
+
+	attemptOtherConcepts(t, cs, topicId, 4)
 	createTestAttempt(t, cs, conceptId, true)
 }
 
