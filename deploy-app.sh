@@ -141,11 +141,10 @@ else
   save_cache "$cache" || die "cannot save the toolchain"
 fi
 
-echo "Initializing terraform and applying terraform/test."
+echo "Initializing terraform."
 
-{
-  init_terraform test && apply_terraform test
-} >build/terraform-test.log 2>&1 &
+# Terraform init is slow so we run in parallel.
+init_terraform test >build/terraform-test.log 2>&1 &
 test_pid=$!
 
 init_terraform app >build/terraform-app.log 2>&1 &
@@ -153,29 +152,23 @@ app_pid=$!
 
 ./lint.sh || exit 1
 
-echo "Vetting and building the lambdas."
+echo "Vetting, testing, and building the lambdas."
 
-go vet ./... >build/vet.log 2>&1 &
-vet_pid=$!
-
-node --test edge/ >build/edge-test.log 2>&1 &
-edge_pid=$!
-
-build_lambdas || die "cannot build the lambdas"
-
-wait "$vet_pid" || {
+go vet ./... >build/vet.log 2>&1 || {
   cat build/vet.log >&2
   die "go vet failed"
 }
 
-wait "$edge_pid" || {
+node --test edge/ >build/edge-test.log 2>&1 || {
   cat build/edge-test.log >&2
   die "the edge tests failed"
 }
 
+build_lambdas || die "cannot build the lambdas"
+
 wait "$test_pid" || {
   cat build/terraform-test.log >&2
-  die "cannot apply terraform/test"
+  die "cannot initialize terraform/test"
 }
 
 wait "$app_pid" || {
@@ -184,6 +177,9 @@ wait "$app_pid" || {
 }
 
 cat build/terraform-test.log build/terraform-app.log
+
+echo "Applying terraform/test."
+apply_terraform test || die "cannot apply terraform/test"
 
 test_server || die "the server tests failed"
 
