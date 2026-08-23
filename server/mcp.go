@@ -64,8 +64,6 @@ question did not require. If the answer misses a key detail, mark it incorrect.
 
 When the user wants to add learning material to Cram, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
-
-Whenever you add content to a topic, clear its exhausted flag.
 `
 
 const instructionDueConcept = `
@@ -788,7 +786,10 @@ func updateTopic(
 	) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE topics
-			SET name = @name, content = @content, exhausted = @exhausted
+			SET
+				name = @name,
+				content = @content,
+				exhausted = @exhausted AND content = @content
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"name":      in.Name,

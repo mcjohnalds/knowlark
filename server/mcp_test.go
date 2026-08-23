@@ -411,6 +411,20 @@ func TestTopicTools(t *testing.T) {
 
 	want = fmt.Sprintf(
 		`{"topic_id":%q,"name":"new name",`+
+			`"content":"new content","exhausted":false}`, topicId)
+	if got := getTestTopic(t, cs, topicId); got != want {
+		t.Fatalf("topic get = %s, want %s", got, want)
+	}
+
+	callTool(t, cs, "topic_update", map[string]any{
+		"topic_id":  topicId,
+		"name":      "new name",
+		"content":   "new content",
+		"exhausted": true,
+	})
+
+	want = fmt.Sprintf(
+		`{"topic_id":%q,"name":"new name",`+
 			`"content":"new content","exhausted":true}`, topicId)
 	if got := getTestTopic(t, cs, topicId); got != want {
 		t.Fatalf("topic get = %s, want %s", got, want)
