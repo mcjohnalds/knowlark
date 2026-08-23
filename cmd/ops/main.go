@@ -6,11 +6,11 @@ import (
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/mcjohnalds/cram-mcp/internal/cram"
+	"github.com/mcjohnalds/knowlark/internal/knowlark"
 )
 
 func main() {
-	log := cram.NewLogger(os.Stdout)
+	log := knowlark.NewLogger(os.Stdout)
 	ctx := context.Background()
 
 	dsqlHost := os.Getenv("DSQL_HOST")
@@ -19,7 +19,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	pool, err := cram.OpenDSQL(ctx, dsqlHost)
+	pool, err := knowlark.OpenDSQL(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
@@ -29,6 +29,6 @@ func main() {
 	lambda.Start(func(
 		ctx context.Context, payload json.RawMessage,
 	) (string, error) {
-		return cram.HandleOpsPayload(ctx, pool, log, payload)
+		return knowlark.HandleOpsPayload(ctx, pool, log, payload)
 	})
 }

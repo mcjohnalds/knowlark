@@ -1,4 +1,4 @@
-package cram
+package knowlark
 
 import (
 	"context"
@@ -34,16 +34,16 @@ var reviewIntervals = []reviewInterval{
 }
 
 const initializeInstructions = `
-Cram MCP is a service that lets people cram knowledge into their human brain as
-fast as possible via MCP, mastery learning, and spaced repetition.
+Knowlark is an MCP server that lets people use spaced repetition and mastery
+learning to study efficiently.
 
-You can add learning material to Cram MCP or ask quiz questions.
+You can add learning material to Knowlark or ask quiz questions.
 
 # Key concepts
 
 - Topic: Learning material. A topic is exhausted when its content holds no idea
   that a concept does not already cover.
-- Concept: One thing the user learns, derived from a topic. Cram will mark a
+- Concept: One thing the user learns, derived from a topic. Knowlark will mark a
   concept as due when it's ready for use in a quiz. Either atomic or
   integrative.
 - Atomic concept: The smallest piece of knowledge that is worth learning on its
@@ -67,7 +67,7 @@ question did not require. If the answer misses a key detail, mark it incorrect.
 
 # Topics
 
-When the user wants to add learning material to Cram, use ~topic_list~,
+When the user wants to add learning material to Knowlark, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
 `
 
@@ -123,8 +123,8 @@ type mcpServer struct {
 func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 	m := &mcpServer{pool: pool}
 	server := mcp.NewServer(&mcp.Implementation{
-		Name:    "cram",
-		Title:   "Cram MCP",
+		Name:    "knowlark",
+		Title:   "Knowlark",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{
 		Instructions: formatInstruction(initializeInstructions, nil),
@@ -1158,7 +1158,7 @@ func isConceptDue(
 	// The l.Time check creates spaced repetition.
 	//
 	// The l.Attempts check handles the sort of scenario where a user makes
-	// their first attempt in Cram, leaves the chat, comes back one minute
+	// their first attempt in Knowlark, leaves the chat, comes back one minute
 	// later, and asks requests another quiz question. Without the check, the
 	// user may be quizzed on their first concept twice in a row, which is not
 	// a good experience.

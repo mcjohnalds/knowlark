@@ -6,13 +6,13 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/mcjohnalds/cram-mcp/internal/cram"
+	"github.com/mcjohnalds/knowlark/internal/knowlark"
 )
 
 func main() {
-	log := cram.NewLogger(os.Stdout)
+	log := knowlark.NewLogger(os.Stdout)
 
 	lambda.Start(func(ctx context.Context, event events.SNSEvent) error {
-		return cram.HandleInboxEvent(ctx, log, event)
+		return knowlark.HandleInboxEvent(ctx, log, event)
 	})
 }

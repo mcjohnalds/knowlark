@@ -12,7 +12,7 @@ locals {
 }
 
 resource "aws_s3_bucket" "build" {
-  bucket = "cram-build-${local.account}-${var.region}"
+  bucket = "knowlark-build-${local.account}-${var.region}"
 }
 
 resource "aws_s3_bucket_ownership_controls" "build" {
@@ -62,7 +62,7 @@ data "aws_iam_policy_document" "codebuild_assume_role" {
 }
 
 resource "aws_iam_role" "ci" {
-  name_prefix        = "cram-ci-"
+  name_prefix        = "knowlark-ci-"
   assume_role_policy = data.aws_iam_policy_document.codebuild_assume_role.json
 }
 
@@ -72,12 +72,12 @@ resource "aws_iam_role_policy_attachment" "ci" {
 }
 
 resource "aws_cloudwatch_log_group" "ci" {
-  name              = "/aws/codebuild/cram-ci"
+  name              = "/aws/codebuild/knowlark-ci"
   retention_in_days = 30
 }
 
 resource "aws_codebuild_project" "ci" {
-  name                   = "cram-ci"
+  name                   = "knowlark-ci"
   service_role           = aws_iam_role.ci.arn
   build_timeout          = 30
   concurrent_build_limit = 1

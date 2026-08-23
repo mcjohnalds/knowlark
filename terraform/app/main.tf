@@ -20,7 +20,7 @@ locals {
   test_address = "test@${var.domain_name}"
 
   build_dir    = "${path.module}/../../build"
-  build_bucket = "cram-build-${local.account}-${var.region}"
+  build_bucket = "knowlark-build-${local.account}-${var.region}"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
 
@@ -31,7 +31,7 @@ locals {
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
 
-  edge_log_group = "/aws/lambda/us-east-1.cram-edge"
+  edge_log_group = "/aws/lambda/us-east-1.knowlark-edge"
 
   edge_log_regions = [
     "ap-northeast-1",
@@ -80,7 +80,7 @@ ephemeral "aws_secretsmanager_random_password" "key" {
 }
 
 resource "aws_secretsmanager_secret" "signing_key" {
-  name_prefix = "cram-signing-key-"
+  name_prefix = "knowlark-signing-key-"
   description = "The HMAC key for tokens and sessions."
 }
 
@@ -91,7 +91,7 @@ resource "aws_secretsmanager_secret_version" "signing_key" {
 }
 
 resource "aws_iam_role" "lambda" {
-  name_prefix        = "cram-lambda-"
+  name_prefix        = "knowlark-lambda-"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
 }
 
@@ -155,7 +155,7 @@ locals {
 
       environment = {
         BASE_URL              = local.base_url
-        EMAIL_FROM_ADDRESS    = "Cram MCP <${local.from_address}>"
+        EMAIL_FROM_ADDRESS    = "Knowlark <${local.from_address}>"
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
       }
@@ -175,7 +175,7 @@ locals {
 
 resource "aws_cloudwatch_log_group" "lambda" {
   for_each          = local.lambdas
-  name              = "/aws/lambda/cram-${each.key}"
+  name              = "/aws/lambda/knowlark-${each.key}"
   retention_in_days = 90
 }
 
@@ -189,7 +189,7 @@ resource "aws_s3_object" "lambda" {
 
 resource "aws_lambda_function" "lambda" {
   for_each         = local.lambdas
-  function_name    = "cram-${each.key}"
+  function_name    = "knowlark-${each.key}"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
@@ -232,7 +232,7 @@ data "aws_iam_policy_document" "edge_assume_role" {
 }
 
 resource "aws_iam_role" "edge" {
-  name_prefix        = "cram-edge-"
+  name_prefix        = "knowlark-edge-"
   assume_role_policy = data.aws_iam_policy_document.edge_assume_role.json
 }
 
@@ -249,7 +249,7 @@ data "archive_file" "edge" {
 
 resource "aws_lambda_function" "edge" {
   region           = "us-east-1"
-  function_name    = "cram-edge"
+  function_name    = "knowlark-edge"
   runtime          = "nodejs22.x"
   handler          = "index.handler"
   role             = aws_iam_role.edge.arn
@@ -307,7 +307,7 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_origin_access_control" "api" {
-  name                              = "cram-api"
+  name                              = "knowlark-api"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -315,7 +315,7 @@ resource "aws_cloudfront_origin_access_control" "api" {
 
 resource "aws_cloudfront_distribution" "main" {
   enabled         = true
-  comment         = "Cram MCP server."
+  comment         = "Knowlark."
   http_version    = "http2and3"
   is_ipv6_enabled = true
   aliases         = [var.domain_name]
@@ -444,7 +444,7 @@ resource "aws_route53_record" "mail" {
 }
 
 resource "aws_s3_bucket" "test" {
-  bucket = "cram-test-${local.account}-${var.region}"
+  bucket = "knowlark-test-${local.account}-${var.region}"
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -483,7 +483,7 @@ resource "aws_s3_bucket_policy" "test" {
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  name = "cram-test-inbox"
+  name = "knowlark-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
@@ -510,11 +510,11 @@ resource "aws_sns_topic_policy" "test_inbox" {
 }
 
 resource "aws_ses_receipt_rule_set" "test_inbox" {
-  rule_set_name = "cram-test-inbox"
+  rule_set_name = "knowlark-test-inbox"
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  name          = "cram-test-inbox"
+  name          = "knowlark-test-inbox"
   rule_set_name = aws_ses_receipt_rule_set.test_inbox.rule_set_name
   enabled       = true
   scan_enabled  = false

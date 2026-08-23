@@ -1,4 +1,4 @@
-package cram
+package knowlark
 
 import (
 	"context"
@@ -21,8 +21,8 @@ func snsEvent(messages ...string) events.SNSEvent {
 
 func TestTheInboxLogsEveryEmail(t *testing.T) {
 	t.Parallel()
-	first := "Your Cram one-time password is 123456."
-	second := "Your Cram one-time password is 654321."
+	first := "Your Knowlark one-time password is 123456."
+	second := "Your Knowlark one-time password is 654321."
 	sink := &logSink{}
 	event := snsEvent(
 		marshalJSON(map[string]string{"content": first}),

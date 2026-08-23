@@ -4,5 +4,5 @@ variable "region" {
 
 variable "domain_name" {
   type    = string
-  default = "cram-mcp.sandbox.adowen.com"
+  default = "knowlark.sandbox.adowen.com"
 }

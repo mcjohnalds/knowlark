@@ -1,4 +1,4 @@
-package cram
+package knowlark
 
 import (
 	"context"
@@ -42,8 +42,8 @@ func NewMux(
 		w.Header().Set("Cache-Control", "private, no-store")
 		fmt.Fprintf(
 			w,
-			"Cram MCP lets you cram knowledge into your human brain as "+
-				"fast as possible.\n\n"+
+			"Knowlark is an MCP server that lets you use spaced "+
+				"repetition and mastery learning to study efficiently.\n\n"+
 				"MCP endpoint: %s/mcp\n",
 			cfg.baseURL,
 		)

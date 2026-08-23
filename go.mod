@@ -1,4 +1,4 @@
-module github.com/mcjohnalds/cram-mcp
+module github.com/mcjohnalds/knowlark
 
 go 1.26.5
 

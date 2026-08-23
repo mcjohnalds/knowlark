@@ -8,11 +8,11 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
-	"github.com/mcjohnalds/cram-mcp/internal/cram"
+	"github.com/mcjohnalds/knowlark/internal/knowlark"
 )
 
 func main() {
-	log := cram.NewLogger(os.Stdout)
+	log := knowlark.NewLogger(os.Stdout)
 	ctx := context.Background()
 
 	dsqlHost := os.Getenv("DSQL_HOST")
@@ -27,19 +27,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	cfg, err := cram.LoadServerConfig(ctx, awsCfg)
+	cfg, err := knowlark.LoadServerConfig(ctx, awsCfg)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
 
-	pool, err := cram.OpenDSQL(ctx, dsqlHost)
+	pool, err := knowlark.OpenDSQL(ctx, dsqlHost)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
 	defer pool.Close()
 
-	handler := cram.NewMux(cfg, pool, sesv2.NewFromConfig(awsCfg), log)
+	handler := knowlark.NewMux(cfg, pool, sesv2.NewFromConfig(awsCfg), log)
 	lambda.Start(httpadapter.NewV2(handler).ProxyWithContext)
 }

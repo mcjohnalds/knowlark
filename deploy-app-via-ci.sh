@@ -12,7 +12,8 @@ upload_source() {
   mkdir -p build || die "cannot create the build directory"
   rm -f build/source.zip
   zip -qXr build/source.zip . \
-    -x '.git/*' 'build/*' 'terraform/*/.terraform/*' 'cram-mcp' '*.DS_Store' ||
+    -x '.git/*' 'build/*' 'terraform/*/.terraform/*' 'knowlark' \
+    '*.DS_Store' ||
     die "cannot zip the working tree"
 
   echo "Uploading the source."
@@ -38,7 +39,7 @@ read_log_events() {
 
 upload_source
 
-id=$(aws codebuild start-build --project-name cram-ci \
+id=$(aws codebuild start-build --project-name knowlark-ci \
   --query build.id --output text) || die "cannot start the build"
 echo "Started $id."
 

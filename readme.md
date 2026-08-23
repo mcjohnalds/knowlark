@@ -1,10 +1,7 @@
-# Cram MCP
+# Knowlark
 
-Cram MCP lets you cram knowledge into your human brain as fast as possible via
-MCP.
-
-You talk to your agent to add study material to a knowledge base, and the agent
-quizzes you on it using mastery learning and spaced repetition.
+Knowlark is an MCP server that lets you use spaced repetition and mastery
+learning to study efficiently.
 
 ## System requirements
 
@@ -78,5 +75,5 @@ Follow steps in `./agent-e2e-test.md`.
 - Function names must be actions, not things.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
-- Do not run Cram locally.
+- Do not run Knowlark locally.
 - Do not copy implementation code from Foo into TestFoo.

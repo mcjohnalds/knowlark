@@ -46,7 +46,7 @@ Do these steps in order.
    agent-browser snapshot -i
    ```
 
-2. On the page "Sign in to Cram MCP", fill the email address box with `$user`.
+2. On the page "Sign in to Knowlark", fill the email address box with `$user`.
 
 3. Click "Send the one-time password".
 
@@ -54,7 +54,7 @@ Do these steps in order.
    log, so run the command again until it prints.
 
    ```
-   aws logs tail /aws/lambda/cram-inbox --since 1m --format short |
+   aws logs tail /aws/lambda/knowlark-inbox --since 1m --format short |
      grep -o "password is [0-9]*"
    ```
 

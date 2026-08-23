@@ -60,7 +60,7 @@ JSON
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
   die "cannot read the AWS account id"
-state_bucket=cram-tfstate-$account-$AWS_REGION
+state_bucket=knowlark-tfstate-$account-$AWS_REGION
 
 create_state_bucket "$state_bucket"
 

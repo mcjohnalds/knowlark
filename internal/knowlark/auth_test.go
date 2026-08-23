@@ -1,4 +1,4 @@
-package cram
+package knowlark
 
 import (
 	"context"
@@ -187,7 +187,7 @@ func newSite(t *testing.T) *site {
 	s.logs = &logSink{}
 	s.cfg = &ServerConfig{
 		baseURL:     server.URL,
-		fromAddress: "cram@example.com",
+		fromAddress: "knowlark@example.com",
 		signingKey:  []byte(randomToken()),
 		fetch:       s.docs.fetch,
 	}
@@ -581,7 +581,7 @@ func TestANewUserSignsIn(t *testing.T) {
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 	if password == "" {
-		t.Fatal("Cram emailed no one-time password")
+		t.Fatal("Knowlark emailed no one-time password")
 	}
 	readBody(t, s.verify(request, password))
 	if !s.hasSession() {
@@ -765,7 +765,7 @@ func TestResendReplacesTheOneTimePassword(t *testing.T) {
 	fresh := s.askForOneTimePassword("/")
 	second := s.mail.readOneTimePassword(s.emailAddress)
 	if got := s.mail.countSends(s.emailAddress); got != 2 {
-		t.Fatalf("Cram sent %d emails, want 2", got)
+		t.Fatalf("Knowlark sent %d emails, want 2", got)
 	}
 	if second == first {
 		t.Fatal("the resent one-time password matches the first one")
@@ -820,14 +820,14 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 		}
 	}
 	if got := s.mail.countAddresses(); got != 0 {
-		t.Errorf("Cram sent %d emails, want none", got)
+		t.Errorf("Knowlark sent %d emails, want none", got)
 	}
 }
 
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(
-		&ServerConfig{baseURL: "https://cram.example"}, nil, nil,
+		&ServerConfig{baseURL: "https://knowlark.example"}, nil, nil,
 	)
 	other := a.signClaims(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})

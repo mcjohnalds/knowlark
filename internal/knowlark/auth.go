@@ -1,4 +1,4 @@
-package cram
+package knowlark
 
 import (
 	"context"
@@ -39,8 +39,8 @@ const (
 	sessionLifetime           = 30 * 24 * time.Hour
 	consentFormLifetime       = 10 * time.Minute
 
-	sessionCookieName = "__Host-cram-session"
-	nonceCookieName   = "__Host-cram-nonce"
+	sessionCookieName = "__Host-knowlark-session"
+	nonceCookieName   = "__Host-knowlark-nonce"
 
 	signingKeyTimeout = 3 * time.Second
 
@@ -52,7 +52,7 @@ const (
 	oneTimePasswordLifetime    = 10 * time.Minute
 	maxOneTimePasswordAttempts = 5
 
-	unavailableMessage = "Cram is unavailable. Try again."
+	unavailableMessage = "Knowlark is unavailable. Try again."
 )
 
 var (
@@ -214,7 +214,7 @@ func (a *authServer) resourceMetadataHandler() http.Handler {
 			Resource:               a.resource(),
 			AuthorizationServers:   []string{a.cfg.baseURL},
 			BearerMethodsSupported: []string{"header"},
-			ResourceName:           "Cram MCP",
+			ResourceName:           "Knowlark",
 		},
 	)
 }
@@ -652,11 +652,11 @@ func writePage(
 }
 
 var emailAddressTmpl = newPageTemplate("address", `
-{{define "title"}}Sign in to Cram MCP{{end}}
+{{define "title"}}Sign in to Knowlark{{end}}
 {{define "body"}}
-	<h1>Sign in to Cram MCP</h1>
+	<h1>Sign in to Knowlark</h1>
 	<p>
-	  Enter your email address. Cram emails you a six digit one-time password.
+	  Enter your email address. Knowlark emails you a six digit one-time password.
 	</p>
 	<form method="post" action="/login">
 	  <input type="hidden" name="next" value="{{.Next}}" />
@@ -688,7 +688,7 @@ var oneTimePasswordTmpl = newPageTemplate("password", `
 {{define "body"}}
 	<h1>Enter your one-time password</h1>
 	<p>
-	  Cram emailed a six digit one-time password to
+	  Knowlark emailed a six digit one-time password to
 	  <strong>{{.EmailAddress}}</strong>.
 	</p>
 	<form method="post" action="/login/verify">
@@ -748,7 +748,7 @@ var consentTmpl = newPageTemplate("consent", `
 {{define "title"}}Authorize {{.Client}}{{end}}
 {{define "body"}}
 	<h1>Authorize {{.Client}}</h1>
-	<p><strong>{{.Client}}</strong> wants to use Cram MCP as you.</p>
+	<p><strong>{{.Client}}</strong> wants to use Knowlark as you.</p>
 	<dl>
 	  <dt>It will be able to</dt>
 	  <dd>
@@ -762,7 +762,7 @@ var consentTmpl = newPageTemplate("consent", `
 	  <dt>After you approve, you go to</dt>
 	  <dd><code>{{.Redirect}}</code></dd>
 	</dl>
-	<p>Approve this only if you just asked {{.Client}} to connect to Cram.</p>
+	<p>Approve this only if you just asked {{.Client}} to connect to Knowlark.</p>
 	<form method="post" action="/consent">
 	  <input type="hidden" name="request" value="{{.Request}}" />
 	  <button name="action" value="approve">Approve</button>
@@ -798,7 +798,7 @@ func (a *authServer) renderConsentPage(
 }
 
 var messageTmpl = newPageTemplate("message", `
-{{define "title"}}Cram MCP{{end}}
+{{define "title"}}Knowlark{{end}}
 {{define "body"}}
 	<p>{{.Message}}</p>
 {{end}}
@@ -1022,7 +1022,7 @@ func (a *authServer) mailOneTimePassword(
 	ctx, cancel := context.WithTimeout(ctx, sendEmailTimeout)
 	defer cancel()
 
-	body := fmt.Sprintf("Your Cram one-time password is %s.\n\n"+
+	body := fmt.Sprintf("Your Knowlark one-time password is %s.\n\n"+
 		"The password expires in %d minutes.\n\n"+
 		"If you did not ask to sign in, ignore this message.\n",
 		password, int(oneTimePasswordLifetime.Minutes()))
@@ -1032,7 +1032,7 @@ func (a *authServer) mailOneTimePassword(
 		Content: &sestypes.EmailContent{
 			Simple: &sestypes.Message{
 				Subject: &sestypes.Content{
-					Data: aws.String("Your Cram one-time password"),
+					Data: aws.String("Your Knowlark one-time password"),
 				},
 				Body: &sestypes.Body{
 					Text: &sestypes.Content{Data: aws.String(body)},
