@@ -7,60 +7,60 @@ terraform_version=1.15.8
 shfmt_version=3.13.1
 prettier_version=3.9.6
 
-# Optimization: Make Go use same flags for vet, test, and build. Different
-# flags would give each command its own copy of every compiled dependency in
-# the build cache.
-GOCACHE=/cache/go/build
-GOMODCACHE=/cache/go/mod
-PATH=/usr/local/go/bin:$PATH
+# Use same flags for Go vet, test, and build so they all share the same cache.
+GOROOT=/cache/go
+GOCACHE=/cache/go-build
+GOMODCACHE=/cache/go-mod
+PATH=/cache/bin:/cache/go/bin:$PATH
 CGO_ENABLED=0
 GOFLAGS=-trimpath
-export GOCACHE GOMODCACHE PATH CGO_ENABLED GOFLAGS
+export GOROOT GOCACHE GOMODCACHE PATH CGO_ENABLED GOFLAGS
 
 fetch() {
   curl -sSfL --retry 10 --retry-all-errors "$@"
 }
 
-install_go() {
-  rm -rf /usr/local/go || return 1
-  fetch "https://go.dev/dl/go$1.linux-arm64.tar.gz" | tar -C /usr/local -xz
+cache_url() {
+  versions="$1 $terraform_version $shfmt_version $prettier_version"
+  key=$(printf '%s\n' "$versions" | cat - go.mod go.sum | sha256sum |
+    cut -c1-16) || return 1
+  echo "s3://$BUILD_BUCKET/cache/toolchain-$key.tzst"
 }
 
-install_terraform() {
+restore_cache() {
+  aws s3 cp "$1" - | tar -C / -x --zstd
+}
+
+save_cache() {
+  echo "Saving the toolchain cache to $1."
+  tar -C / -c --zstd cache | aws s3 cp - "$1" >/dev/null
+}
+
+build_cache() {
+  rm -rf /cache || return 1
+  mkdir -p /cache/bin "$GOCACHE" "$GOMODCACHE" || return 1
+
+  fetch "https://go.dev/dl/go$1.linux-arm64.tar.gz" | tar -C /cache -xz ||
+    return 1
+
+  release=https://releases.hashicorp.com/terraform/$terraform_version
   file=terraform_${terraform_version}_linux_arm64.zip
-  fetch -o build/terraform.zip \
-    "https://releases.hashicorp.com/terraform/$terraform_version/$file" &&
-    unzip -qod /usr/local/bin build/terraform.zip
-}
+  fetch -o /tmp/terraform.zip "$release/$file" || return 1
+  unzip -qod /cache/bin /tmp/terraform.zip || return 1
 
-install_shfmt() {
+  release=https://github.com/mvdan/sh/releases/download/v$shfmt_version
   file=shfmt_v${shfmt_version}_linux_arm64
-  fetch -o /usr/local/bin/shfmt \
-    "https://github.com/mvdan/sh/releases/download/v$shfmt_version/$file" &&
-    chmod +x /usr/local/bin/shfmt
-}
+  fetch -o /cache/bin/shfmt "$release/$file" || return 1
+  chmod +x /cache/bin/shfmt || return 1
 
-install_prettier() {
-  npm install -g --no-fund --no-audit "prettier@$prettier_version"
-}
+  npm install --prefix /cache/prettier --no-fund --no-audit \
+    "prettier@$prettier_version" >/dev/null || return 1
+  bin=/cache/prettier/node_modules/prettier/bin/prettier.cjs
+  printf '#!/bin/sh\nexec node %s "$@"\n' "$bin" >/cache/bin/prettier ||
+    return 1
+  chmod +x /cache/bin/prettier || return 1
 
-# Optimization: cache module and build cache.
-deps_url() {
-  key=$(cat go.mod go.sum | sha256sum | cut -c1-16) || return 1
-  echo "s3://$BUILD_BUCKET/cache/deps-$1-$key.tgz"
-}
-
-restore_go_cache() {
-  aws s3 cp "$1" - | tar -C /cache/go -xz && hit=yes || hit=no
-  echo "Restored the Go dependencies, hit=$hit for $1."
-  echo "$hit" >build/deps-hit
-}
-
-save_go_cache() {
-  [ "$(cat build/deps-hit 2>/dev/null)" = no ] || return 0
-  echo "Saving the Go dependencies to $1."
-  tar -C /cache/go -cz build mod | aws s3 cp - "$1" >/dev/null ||
-    die "cannot save the Go dependencies"
+  go mod download && go build -o /dev/null ./server
 }
 
 init_terraform() {
@@ -124,32 +124,20 @@ report_deployment() {
   echo
 }
 
-go_version=$(./get-go-version.sh) ||
+go_version=$(awk '$1 == "go" { print $2; exit }' go.mod | grep .) ||
   die "cannot read the Go version from go.mod"
 
-deps=$(deps_url "$go_version") || die "cannot hash the dependencies"
+cache=$(cache_url "$go_version") || die "cannot build the cache key"
 
-mkdir -p build "$GOCACHE" "$GOMODCACHE" || die "cannot create the build dirs"
+mkdir -p build || die "cannot create the build directory"
 
-restore_go_cache "$deps" >build/deps.log 2>&1 &
-deps_pid=$!
-
-install_go "$go_version" >build/go-install.log 2>&1 &
-go_pid=$!
-
-install_terraform >build/terraform-install.log 2>&1 &
-terraform_pid=$!
-
-install_shfmt >build/shfmt-install.log 2>&1 &
-shfmt_pid=$!
-
-install_prettier >build/prettier-install.log 2>&1 &
-prettier_pid=$!
-
-wait "$terraform_pid" || {
-  cat build/terraform-install.log >&2
-  die "cannot install terraform"
-}
+if restore_cache "$cache" >build/cache.log 2>&1; then
+  echo "Restored the toolchain from $cache."
+else
+  echo "No toolchain at $cache. Building it."
+  build_cache "$go_version" || die "cannot build the toolchain"
+  save_cache "$cache" || die "cannot save the toolchain"
+fi
 
 echo "Initializing terraform and applying terraform/test."
 
@@ -161,31 +149,7 @@ test_pid=$!
 init_terraform app >build/terraform-app.log 2>&1 &
 app_pid=$!
 
-wait "$go_pid" || {
-  cat build/go-install.log >&2
-  die "cannot install go"
-}
-
-wait "$shfmt_pid" || {
-  cat build/shfmt-install.log >&2
-  die "cannot install shfmt"
-}
-
-wait "$prettier_pid" || {
-  cat build/prettier-install.log >&2
-  die "cannot install prettier"
-}
-
-echo "Installed go $go_version, terraform $terraform_version," \
-  "shfmt $shfmt_version, prettier $prettier_version."
-
 ./lint.sh || exit 1
-
-wait "$deps_pid" || {
-  cat build/deps.log >&2
-  die "cannot restore the Go dependencies"
-}
-cat build/deps.log
 
 echo "Vetting and building the server."
 
@@ -230,5 +194,3 @@ echo "Migrating the database."
 ./invoke-ops.sh migrate || die "cannot migrate the database"
 
 report_deployment
-
-save_go_cache "$deps"

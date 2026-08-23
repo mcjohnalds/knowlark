@@ -10,11 +10,6 @@ die() {
   exit 1
 }
 
-# Print Go version from go.mod.
-read_go_version() {
-  awk '$1 == "go" { print $2; exit }' go.mod | grep .
-}
-
 cd "$(dirname "$0")" || die "cannot find the repo"
 
 . ./config.sh || die "cannot read config.sh"
