@@ -13,5 +13,7 @@ prettier --check --prose-wrap always *.md >/dev/null ||
 prettier --check edge/*.js *.json >/dev/null ||
   die "prettier failed on javascript"
 
+prettier --check site/*.html >/dev/null || die "prettier failed on html"
+
 terraform -chdir=terraform fmt -check -recursive >/dev/null ||
   die "terraform fmt failed"

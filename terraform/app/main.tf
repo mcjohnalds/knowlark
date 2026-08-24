@@ -21,6 +21,17 @@ locals {
 
   build_dir    = "${path.module}/../../build"
   build_bucket = "knowlark-build-${local.account}-${var.region}"
+  site_bucket  = "knowlark-site-${local.account}-${var.region}"
+
+  api_paths = [
+    "/mcp",
+    "/token",
+    "/authorize",
+    "/consent",
+    "/login*",
+    "/logout",
+    "/.well-known/*",
+  ]
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
 
@@ -302,6 +313,30 @@ data "aws_cloudfront_cache_policy" "disabled" {
   name = "Managed-CachingDisabled"
 }
 
+resource "aws_cloudfront_cache_policy" "site" {
+  name        = "knowlark-site"
+  min_ttl     = 0
+  default_ttl = 0
+  max_ttl     = 31536000
+
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_gzip   = true
+    enable_accept_encoding_brotli = true
+
+    cookies_config {
+      cookie_behavior = "none"
+    }
+
+    headers_config {
+      header_behavior = "none"
+    }
+
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+  }
+}
+
 data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewerExceptHostHeader"
 }
@@ -311,6 +346,65 @@ resource "aws_cloudfront_origin_access_control" "api" {
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
+}
+
+resource "aws_cloudfront_origin_access_control" "site" {
+  name                              = "knowlark-site"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
+resource "aws_s3_bucket" "site" {
+  bucket = local.site_bucket
+}
+
+resource "aws_s3_bucket_ownership_controls" "site" {
+  bucket = aws_s3_bucket.site.id
+
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "site" {
+  bucket                  = aws_s3_bucket.site.id
+  block_public_acls       = true
+  ignore_public_acls      = true
+  block_public_policy     = true
+  restrict_public_buckets = true
+}
+
+data "aws_iam_policy_document" "site" {
+  statement {
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.site.arn}/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.main.arn]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "site" {
+  bucket = aws_s3_bucket.site.id
+  policy = data.aws_iam_policy_document.site.json
+
+  depends_on = [aws_s3_bucket_public_access_block.site]
+}
+
+resource "aws_cloudfront_function" "rewrite" {
+  name    = "knowlark-rewrite"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = file("${path.module}/../../edge/rewrite.js")
 }
 
 resource "aws_cloudfront_distribution" "main" {
@@ -338,30 +432,69 @@ resource "aws_cloudfront_distribution" "main" {
     }
   }
 
+  origin {
+    origin_id                = "site"
+    origin_access_control_id = aws_cloudfront_origin_access_control.site.id
+    domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
+  }
+
   default_cache_behavior {
-    target_origin_id       = "function"
+    target_origin_id       = "site"
     viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
     cached_methods         = ["GET", "HEAD"]
-    cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
+    cache_policy_id        = aws_cloudfront_cache_policy.site.id
+    compress               = true
 
-    allowed_methods = [
-      "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE",
-    ]
-
-    origin_request_policy_id = (
-      data.aws_cloudfront_origin_request_policy.all_viewer.id
-    )
-
-    lambda_function_association {
-      event_type   = "origin-request"
-      include_body = true
-      lambda_arn   = aws_lambda_function.edge.qualified_arn
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.rewrite.arn
     }
+  }
 
-    lambda_function_association {
-      event_type = "origin-response"
-      lambda_arn = aws_lambda_function.edge.qualified_arn
+  dynamic "ordered_cache_behavior" {
+    for_each = local.api_paths
+
+    content {
+      path_pattern           = ordered_cache_behavior.value
+      target_origin_id       = "function"
+      viewer_protocol_policy = "redirect-to-https"
+      cached_methods         = ["GET", "HEAD"]
+      cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
+
+      allowed_methods = [
+        "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE",
+      ]
+
+      origin_request_policy_id = (
+        data.aws_cloudfront_origin_request_policy.all_viewer.id
+      )
+
+      lambda_function_association {
+        event_type   = "origin-request"
+        include_body = true
+        lambda_arn   = aws_lambda_function.edge.qualified_arn
+      }
+
+      lambda_function_association {
+        event_type = "origin-response"
+        lambda_arn = aws_lambda_function.edge.qualified_arn
+      }
     }
+  }
+
+  custom_error_response {
+    error_code            = 403
+    response_code         = 404
+    response_page_path    = "/404.html"
+    error_caching_min_ttl = 300
+  }
+
+  custom_error_response {
+    error_code            = 404
+    response_code         = 404
+    response_page_path    = "/404.html"
+    error_caching_min_ttl = 300
   }
 
   restrictions {

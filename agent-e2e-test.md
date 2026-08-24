@@ -1,171 +1,63 @@
 # Agent end to end test
 
-These instructions drive the deployed server through the full OAuth flow, then
-call every tool.
+Use the deployed Knowlark as a new user. Report any bugs. Broken UX counts as a
+bug.
 
-Use `agent-browser --headless`. Never open a page in the user's browser.
+Drive the site with `agent-browser --headless`.
 
-Always run `@modelcontextprotocol/inspector` with the `--cli` flag or else it
-will open in a web browser.
+## 1. Visit the site
 
-## 1. Read the Terraform outputs
+Read the site URL from the `terraform/app` outputs.
 
-```
-export AWS_PROFILE=sandbox
-. ./config.sh
-out() { terraform -chdir=terraform/app output -raw "$1"; }
-base=$(out site_url)
-user=$(out test_email_address)
-cid=$(out inspector_client_id)
-```
+Open the landing page. Follow every link and button. Visit every page.
 
-## 2. Build the authorize URL
+## 2. Sign in
 
-```
-verifier=$(openssl rand -hex 32)
-chal=$(printf %s "$verifier" | openssl dgst -binary -sha256 | openssl base64 |
-  tr '+/' '-_' | tr -d '=')
-enc() { jq -rn --arg v "$1" '$v|@uri'; }
-redirect=http://127.0.0.1:6276/oauth/callback
-url="$base/authorize?response_type=code&client_id=$(enc "$cid")\
-&redirect_uri=$(enc $redirect)&code_challenge=$chal&code_challenge_method=S256\
-&resource=$(enc $base/mcp)&state=test123"
-```
+Read the test email address from the `terraform/app` outputs.
 
-Shell state does not survive between tool calls. Write these variables to a
-file, and read the file at the start of each later command.
+Enter a bad email address.
 
-## 3. Sign in and approve consent
+Enter the test email address. Knowlark emails a one-time password to that
+address. The `knowlark-inbox` Lambda writes the email to CloudWatch Logs. Read
+the password there. The email takes about 15 seconds to arrive.
 
-Do these steps in order.
+Enter a wrong one-time password.
 
-1. Open the authorize URL and read the page.
+Then enter a fresh password and sign in.
 
-   ```
-   agent-browser open --headless "$url"
-   agent-browser snapshot -i
-   ```
+## 3. Connect an agent
 
-2. On the page "Sign in to Knowlark", fill the email address box with `$user`.
+Read the MCP Inspector client id from the `terraform/app` outputs.
 
-3. Click "Send the one-time password".
+Run `@modelcontextprotocol/inspector` with the `--cli` flag. Without the flag it
+opens a web browser.
 
-4. Print the six digit password. The email takes about 15 seconds to reach the
-   log, so run the command again until it prints.
+Connect the inspector to the MCP endpoint through the OAuth flow. Approve the
+consent page. Confirm that the client reaches the tools.
 
-   ```
-   aws logs tail /aws/lambda/knowlark-inbox --since 1m --format short |
-     grep -o "password is [0-9]*"
-   ```
+## 4. Study
 
-5. On the page "Enter your one-time password", fill the box with the password.
+Simulate a conversation between a user and yourself and the MCP.
 
-6. Click "Sign in".
+- Start a session.
+- Add learning material.
+- Answer quiz questions.
+- Get some answers right and some wrong.
+- Dispute a mark.
+- Start a second session.
+- Add learning material.
+- Start a third session.
+- Answer a quiz question.
 
-7. On the page "Authorize MCP Inspector", click "Approve".
+## 5. Clean up
 
-The heading on the last page proves the server read `client_name` from the
-metadata document in S3.
+Read the `sub` claim from the access token. Delete that user with
+`./invoke-ops.sh delete-user <user-id>`.
 
-The browser then fails to reach `127.0.0.1:6276` and shows an error page. The
-authorization code is lost. Step 4 collects a second one.
+Close the browser.
 
-## 4. Capture an authorization code
+## 6. Report
 
-The server stores consent, so a second authorize request redirects straight to
-the callback. Listen on the callback port, then load the same URL again.
+Report if you noticed any issues.
 
-```
-(printf 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok' |
-  nc -l 127.0.0.1 6276 >/tmp/cb.txt) &
-sleep 1
-agent-browser open --headless "$url"
-sleep 3
-code=$(sed -n 's/.*[?&]code=\([^&]*\).*/\1/p' /tmp/cb.txt | head -1)
-```
-
-## 5. Exchange the authorization code
-
-```
-tokens=$(curl -s -X POST "$base/token" -d grant_type=authorization_code \
-  -d code="$code" -d client_id="$cid" -d redirect_uri="$redirect" \
-  -d code_verifier="$verifier")
-access=$(echo "$tokens" | jq -r .access_token)
-```
-
-Decode the payload of the access token. Check that `aud` is `$base/mcp` and that
-`sub` is a user id. Save `sub`.
-
-## 6. Call the tools
-
-```
-i() {
-  npx -y @modelcontextprotocol/inspector --cli "$base/mcp" \
-    --header "Authorization: Bearer $access" "$@"
-}
-i --method tools/list
-i --method tools/call --tool-name quiz_next
-i --method tools/call --tool-name topic_create \
-  --tool-args-json '{"name":"Capital cities","content":"Paris is the capital of France."}'
-i --method tools/call --tool-name topic_list
-i --method tools/call --tool-name topic_update \
-  --tool-args-json '{"topic_id":"<topic_id>","name":"Capital cities","content":"Paris is the capital of France. Berlin is the capital of Germany.","exhausted":false}'
-i --method tools/call --tool-name topic_get --tool-args-json '{"topic_id":"<topic_id>"}'
-i --method tools/call --tool-name concept_create \
-  --tool-args-json '{"topic_id":"<topic_id>","name":"The capital of France","integrated_concept_ids":[]}'
-i --method tools/call --tool-name concept_list --tool-args-json '{"topic_id":"<topic_id>"}'
-i --method tools/call --tool-name attempt_create --tool-args-json \
-  '{"concept_id":"<concept_id>","question":"What is the capital of France?","correct":true}'
-i --method tools/call --tool-name attempt_list --tool-args-json '{"concept_id":"<concept_id>"}'
-i --method tools/call --tool-name attempt_update \
-  --tool-args-json '{"attempt_id":"<attempt_id>","correct":true}'
-i --method tools/call --tool-name quiz_next
-i --method tools/call --tool-name concept_delete \
-  --tool-args-json '{"concept_id":"<concept_id>"}'
-i --method tools/call --tool-name topic_delete --tool-args-json '{"topic_id":"<topic_id>"}'
-```
-
-Each call returns the id that the next call needs. Read the id out of the result
-before you run the next command.
-
-Expect the first `quiz_next` to ask for learning material. Expect the last
-`quiz_next` to offer the topic, because the concept passed and rests for a day.
-
-## 7. Check refresh token rotation
-
-```
-refresh=$(echo "$tokens" | jq -r .refresh_token)
-next=$(curl -s -X POST "$base/token" -d grant_type=refresh_token \
-  -d refresh_token="$refresh" -d client_id="$cid")
-next_refresh=$(echo "$next" | jq -r .refresh_token)
-curl -s -X POST "$base/token" -d grant_type=refresh_token \
-  -d refresh_token="$refresh" -d client_id="$cid"
-curl -s -X POST "$base/token" -d grant_type=refresh_token \
-  -d refresh_token="$next_refresh" -d client_id="$cid"
-```
-
-Expect a new token, then `invalid_grant` for the spent token, then
-`invalid_grant` for its replacement. The third result proves that reuse revokes
-the whole family.
-
-## 8. Check the rejections
-
-```
-curl -s -o /dev/null -w "%{http_code}\n" -X POST "$base/mcp"
-curl -s -o /dev/null -w "%{http_code}\n" -X POST "$base/mcp" \
-  -H "Authorization: Bearer garbage"
-curl -s "$base/authorize?response_type=code&client_id=$(enc https://example.com/nope.json)\
-&redirect_uri=$(enc $redirect)&code_challenge=$chal&code_challenge_method=S256"
-```
-
-Expect 401, 401, then 400 with a message about the metadata document.
-
-## 9. Clean up
-
-Run the ops script from the repo. Give it the `sub` from step 5.
-
-```
-agent-browser close
-./invoke-ops.sh delete-user "$sub"
-rm -f /tmp/cb.txt
-```
+Do not report anything else about the E2E test.

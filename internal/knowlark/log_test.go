@@ -84,16 +84,17 @@ func summarizeLogs(lines []map[string]any, keys ...string) []string {
 func TestRequestLogs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
-	readBody(t, s.get("/"))
-	readBody(t, s.get("/nope"))
+	readBody(t, s.get("/login"))
+	readBody(t, s.get("/login/nope"))
 
 	lines := s.logs.lines(t)
 	got := summarizeLogs(
 		lines, "request_method", "request_path", "error", "request_status",
 	)
 	want := []string{
-		"request request_method=GET request_path=/ request_status=200",
-		"request request_method=GET request_path=/nope request_status=404",
+		"request request_method=GET request_path=/login request_status=200",
+		"request request_method=GET request_path=/login/nope " +
+			"request_status=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)

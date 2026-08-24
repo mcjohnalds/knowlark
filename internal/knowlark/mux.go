@@ -3,7 +3,6 @@ package knowlark
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -33,21 +32,6 @@ func NewMux(
 		)),
 	)
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "private, no-store")
-		fmt.Fprintf(
-			w,
-			"Knowlark is an MCP server that lets you use spaced "+
-				"repetition and mastery learning to study efficiently.\n\n"+
-				"MCP endpoint: %s/mcp\n",
-			cfg.baseURL,
-		)
-	})
 	return withLogRequestMiddleware(log, a.withAuthenticateMiddleware(mux))
 }
 

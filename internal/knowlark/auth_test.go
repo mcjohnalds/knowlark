@@ -161,8 +161,13 @@ func newSite(t *testing.T) *site {
 
 	var s site
 	var mux atomic.Pointer[http.Handler]
+	pages := http.FileServer(http.Dir("../../site"))
 	server := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				pages.ServeHTTP(w, r)
+				return
+			}
 			(*mux.Load()).ServeHTTP(w, r)
 		}),
 	)
