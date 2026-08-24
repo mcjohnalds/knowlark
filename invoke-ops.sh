@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Run an ops command on the Knowlark ops Lambda.
 #
 #   AWS_PROFILE=sandbox ./invoke-ops.sh migrate

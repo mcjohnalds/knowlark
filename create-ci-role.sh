@@ -1,11 +1,12 @@
-#!/bin/sh
+#!/bin/bash
 #   AWS_PROFILE=sandbox ./create-ci-role.sh
 
 set -o pipefail
 
 . "$(dirname "$0")/lib.sh" || exit 1
 
-repository=mcjohnalds/knowlark
+owner=mcjohnalds
+repository=knowlark
 role=knowlark-ci
 issuer=token.actions.githubusercontent.com
 
@@ -33,7 +34,12 @@ trust=$(
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": { "$issuer:aud": "sts.amazonaws.com" },
-        "StringLike": { "$issuer:sub": "repo:$repository:*" }
+        "StringLike": {
+          "$issuer:sub": [
+            "repo:$owner/$repository:*",
+            "repo:$owner@*/$repository@*:*"
+          ]
+        }
       }
     }
   ]
