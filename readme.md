@@ -69,6 +69,7 @@ Follow steps in `./agent-e2e-test.md`.
 - One wide log per request.
 - Max 80 characters per line.
 - Function names must be actions, not things.
+- If a function takes too many options, use an options struct.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
 - Do not copy implementation code from Foo into TestFoo.

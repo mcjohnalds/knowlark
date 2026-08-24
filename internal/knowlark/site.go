@@ -15,9 +15,11 @@ func handleSite(w http.ResponseWriter, r *http.Request) {
 		renderErrorPage(w, r, http.StatusNotFound, "page not found")
 		return
 	}
-	if err := writePage(
-		w, http.StatusOK, publicCacheControl, indexTmpl, nil,
-	); err != nil {
+	if err := writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: publicCacheControl,
+		template:     indexTmpl,
+	}); err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
 }

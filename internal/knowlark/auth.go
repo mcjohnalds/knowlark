@@ -402,7 +402,10 @@ func (a *authServer) exchangeAuthorizationCode(
 		a.failUnavailable(w, r, err)
 		return
 	}
-	a.issueTokens(r.Context(), w, grant.UserId, grant.GrantId, 0)
+	a.issueTokens(r.Context(), w, issueTokensOptions{
+		user:  grant.UserId,
+		grant: grant.GrantId,
+	})
 }
 
 func (a *authServer) exchangeRefreshToken(
@@ -418,7 +421,11 @@ func (a *authServer) exchangeRefreshToken(
 		return
 	}
 	grant, err := rotateRefreshGrant(r.Context(), a.pool,
-		grantId, r.FormValue("client_id"), t.Rotation)
+		rotateRefreshGrantOptions{
+			GrantId:  grantId,
+			ClientId: r.FormValue("client_id"),
+			Rotation: t.Rotation,
+		})
 	if errors.Is(err, errInvalidGrant) {
 		a.failInvalidGrant(w, r, "invalid refresh token")
 		return
@@ -427,7 +434,11 @@ func (a *authServer) exchangeRefreshToken(
 		a.failUnavailable(w, r, err)
 		return
 	}
-	a.issueTokens(r.Context(), w, grant.UserId, grantId, grant.Rotation)
+	a.issueTokens(r.Context(), w, issueTokensOptions{
+		user:     grant.UserId,
+		grant:    grantId,
+		rotation: grant.Rotation,
+	})
 }
 
 func (a *authServer) failInvalidGrant(
@@ -451,21 +462,26 @@ func (a *authServer) failUnavailable(
 	})
 }
 
+type issueTokensOptions struct {
+	user     uuid.UUID
+	grant    uuid.UUID
+	rotation int
+}
+
 func (a *authServer) issueTokens(
-	ctx context.Context, w http.ResponseWriter, user, grant uuid.UUID,
-	rotation int,
+	ctx context.Context, w http.ResponseWriter, opts issueTokensOptions,
 ) {
-	addLog(ctx, "user_id", user.String())
+	addLog(ctx, "user_id", opts.user.String())
 	access := a.signClaims(&claims{
 		Typ: "access",
 		Aud: a.resource(),
-		Sub: user.String(),
+		Sub: opts.user.String(),
 		Exp: time.Now().Add(accessTokenLifetime).Unix(),
 	})
 	refresh := a.signClaims(&claims{
 		Typ:      "refresh",
-		Grant:    grant.String(),
-		Rotation: rotation,
+		Grant:    opts.grant.String(),
+		Rotation: opts.rotation,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  access,
@@ -609,9 +625,12 @@ func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
 	data := struct{ Next string }{next}
-	err := writePage(
-		w, http.StatusOK, privateCacheControl, emailAddressTmpl, data,
-	)
+	err := writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		template:     emailAddressTmpl,
+		data:         data,
+	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
@@ -655,7 +674,7 @@ type renderOneTimePasswordPageOptions struct {
 }
 
 func (a *authServer) renderOneTimePasswordPage(
-	w http.ResponseWriter, r *http.Request, in renderOneTimePasswordPageOptions,
+	w http.ResponseWriter, r *http.Request, opts renderOneTimePasswordPageOptions,
 ) {
 	nonce := randomToken()
 	http.SetCookie(w, &http.Cookie{
@@ -667,16 +686,19 @@ func (a *authServer) renderOneTimePasswordPage(
 		Typ:          "login",
 		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
 		Nonce:        nonce,
-		Return:       in.next,
-		EmailAddress: in.emailAddress,
+		Return:       opts.next,
+		EmailAddress: opts.emailAddress,
 	})
 
 	data := struct{ EmailAddress, Next, Request string }{
-		in.emailAddress, in.next, request,
+		opts.emailAddress, opts.next, request,
 	}
-	err := writePage(
-		w, http.StatusOK, privateCacheControl, oneTimePasswordTmpl, data,
-	)
+	err := writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		template:     oneTimePasswordTmpl,
+		data:         data,
+	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
@@ -724,19 +746,24 @@ type renderConsentPageOptions struct {
 }
 
 func (a *authServer) renderConsentPage(
-	w http.ResponseWriter, r *http.Request, in renderConsentPageOptions,
+	w http.ResponseWriter, r *http.Request, opts renderConsentPageOptions,
 ) {
 	req := a.signClaims(&claims{
 		Typ:    "consent",
 		Exp:    time.Now().Add(consentFormLifetime).Unix(),
-		Sub:    in.user.String(),
-		Client: in.client,
-		Return: in.returnTo,
+		Sub:    opts.user.String(),
+		Client: opts.client,
+		Return: opts.returnTo,
 	})
 	data := struct{ Client, ClientId, Redirect, Request string }{
-		in.name, in.client, in.redirect, req,
+		opts.name, opts.client, opts.redirect, req,
 	}
-	err := writePage(w, http.StatusOK, privateCacheControl, consentTmpl, data)
+	err := writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		template:     consentTmpl,
+		data:         data,
+	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
@@ -750,15 +777,15 @@ type failOAuthOptions struct {
 }
 
 func (a *authServer) failOAuth(
-	w http.ResponseWriter, r *http.Request, in failOAuthOptions,
+	w http.ResponseWriter, r *http.Request, opts failOAuthOptions,
 ) {
-	cause := in.cause
+	cause := opts.cause
 	if cause == nil {
-		cause = errors.New(in.errorCode + ": " + in.desc)
+		cause = errors.New(opts.errorCode + ": " + opts.desc)
 	}
 	addLog(r.Context(), "error", cause.Error())
-	writeJSON(w, in.status, map[string]string{
-		"error": in.errorCode, "error_description": in.desc,
+	writeJSON(w, opts.status, map[string]string{
+		"error": opts.errorCode, "error_description": opts.desc,
 	})
 }
 
@@ -770,19 +797,19 @@ type failRedirectOptions struct {
 }
 
 func (a *authServer) failRedirect(
-	w http.ResponseWriter, r *http.Request, in failRedirectOptions,
+	w http.ResponseWriter, r *http.Request, opts failRedirectOptions,
 ) {
-	addLog(r.Context(), "error", in.errorCode+": "+in.desc)
-	to, err := url.Parse(in.redirect)
+	addLog(r.Context(), "error", opts.errorCode+": "+opts.desc)
+	to, err := url.Parse(opts.redirect)
 	if err != nil {
 		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	v := to.Query()
-	v.Set("error", in.errorCode)
-	v.Set("error_description", in.desc)
-	if in.state != "" {
-		v.Set("state", in.state)
+	v.Set("error", opts.errorCode)
+	v.Set("error_description", opts.desc)
+	if opts.state != "" {
+		v.Set("state", opts.state)
 	}
 	to.RawQuery = v.Encode()
 	http.Redirect(w, r, to.String(), http.StatusFound)
@@ -1168,7 +1195,7 @@ type saveOneTimePasswordOptions struct {
 }
 
 func saveOneTimePassword(
-	ctx context.Context, pool *pgxpool.Pool, in saveOneTimePasswordOptions,
+	ctx context.Context, pool *pgxpool.Pool, opts saveOneTimePasswordOptions,
 ) error {
 	return executeDSQLWithRetry(ctx, pool, `
 		INSERT INTO one_time_passwords (
@@ -1181,9 +1208,9 @@ func saveOneTimePassword(
 			expires_at = EXCLUDED.expires_at
 	`, pgx.NamedArgs{
 		"id":            uuid.New(),
-		"email_address": in.EmailAddress,
-		"hash":          in.Hash,
-		"expires_at":    in.ExpiresAt,
+		"email_address": opts.EmailAddress,
+		"hash":          opts.Hash,
+		"expires_at":    opts.ExpiresAt,
 	})
 }
 
@@ -1195,7 +1222,7 @@ type redeemOneTimePasswordOptions struct {
 }
 
 func redeemOneTimePassword(
-	ctx context.Context, pool *pgxpool.Pool, in redeemOneTimePasswordOptions,
+	ctx context.Context, pool *pgxpool.Pool, opts redeemOneTimePasswordOptions,
 ) error {
 	type oneTimePasswordRow struct {
 		Hash      string
@@ -1211,7 +1238,7 @@ func redeemOneTimePassword(
 			SET attempts = attempts + 1
 			WHERE email_address = @email_address
 			RETURNING hash, attempts, expires_at
-		`, pgx.NamedArgs{"email_address": in.EmailAddress})
+		`, pgx.NamedArgs{"email_address": opts.EmailAddress})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -1220,15 +1247,15 @@ func redeemOneTimePassword(
 				"count the one-time password attempt: %w", err)
 		}
 
-		live := in.Now.Before(otp.ExpiresAt) &&
-			otp.Attempts <= in.MaxAttempts
+		live := opts.Now.Before(otp.ExpiresAt) &&
+			otp.Attempts <= opts.MaxAttempts
 		accepted := live && subtle.ConstantTimeCompare(
-			[]byte(otp.Hash), []byte(in.Hash)) == 1
-		if !live || accepted || otp.Attempts >= in.MaxAttempts {
+			[]byte(otp.Hash), []byte(opts.Hash)) == 1
+		if !live || accepted || otp.Attempts >= opts.MaxAttempts {
 			_, err = tx.Exec(ctx, `
 				DELETE FROM one_time_passwords
 				WHERE email_address = @email_address
-			`, pgx.NamedArgs{"email_address": in.EmailAddress})
+			`, pgx.NamedArgs{"email_address": opts.EmailAddress})
 			if err != nil {
 				return false,
 					fmt.Errorf("delete the one-time password: %w", err)
@@ -1255,7 +1282,7 @@ type createAuthorizationCodeOptions struct {
 
 func createAuthorizationCode(
 	ctx context.Context, pool *pgxpool.Pool,
-	in createAuthorizationCodeOptions,
+	opts createAuthorizationCodeOptions,
 ) (string, error) {
 	code := randomToken()
 	err := withDSQLTransaction(ctx, pool, func(
@@ -1274,11 +1301,11 @@ func createAuthorizationCode(
 			"id":             uuid.New(),
 			"code_hash":      hashAuthorizationCode(code),
 			"grant_id":       uuid.New(),
-			"user_id":        in.UserId,
-			"client_id":      in.ClientId,
-			"redirect_uri":   in.Redirect,
-			"code_challenge": in.Challenge,
-			"expires_at":     in.ExpiresAt,
+			"user_id":        opts.UserId,
+			"client_id":      opts.ClientId,
+			"redirect_uri":   opts.Redirect,
+			"code_challenge": opts.Challenge,
+			"expires_at":     opts.ExpiresAt,
 		})
 		return err
 	})
@@ -1302,7 +1329,7 @@ type redeemAuthorizationCodeResult struct {
 }
 
 func redeemAuthorizationCode(
-	ctx context.Context, pool *pgxpool.Pool, in redeemAuthorizationCodeOptions,
+	ctx context.Context, pool *pgxpool.Pool, opts redeemAuthorizationCodeOptions,
 ) (redeemAuthorizationCodeResult, error) {
 	type authorizationCodeRow struct {
 		GrantId uuid.UUID
@@ -1324,10 +1351,10 @@ func redeemAuthorizationCode(
 				AND code_challenge = @code_challenge
 			RETURNING grant_id, user_id
 		`, pgx.NamedArgs{
-			"code_hash":      in.Hash,
-			"client_id":      in.ClientId,
-			"redirect_uri":   in.Redirect,
-			"code_challenge": in.Verifier,
+			"code_hash":      opts.Hash,
+			"client_id":      opts.ClientId,
+			"redirect_uri":   opts.Redirect,
+			"code_challenge": opts.Verifier,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, err := tx.Exec(ctx, `
@@ -1337,7 +1364,7 @@ func redeemAuthorizationCode(
 					FROM authorization_codes
 					WHERE code_hash = @code_hash AND used = true
 				)
-			`, pgx.NamedArgs{"code_hash": in.Hash})
+			`, pgx.NamedArgs{"code_hash": opts.Hash})
 			if err != nil {
 				return zero, fmt.Errorf("revoke the replayed grant: %w", err)
 			}
@@ -1353,7 +1380,7 @@ func redeemAuthorizationCode(
 		`, pgx.NamedArgs{
 			"id":        code.GrantId,
 			"user_id":   code.UserId,
-			"client_id": in.ClientId,
+			"client_id": opts.ClientId,
 		})
 		if err != nil {
 			return zero, fmt.Errorf("insert the refresh grant: %w", err)
@@ -1379,9 +1406,14 @@ type rotateRefreshGrantResult struct {
 	Rotation int
 }
 
+type rotateRefreshGrantOptions struct {
+	GrantId  uuid.UUID
+	ClientId string
+	Rotation int
+}
+
 func rotateRefreshGrant(
-	ctx context.Context, pool *pgxpool.Pool,
-	grantId uuid.UUID, clientId string, rotation int,
+	ctx context.Context, pool *pgxpool.Pool, opts rotateRefreshGrantOptions,
 ) (rotateRefreshGrantResult, error) {
 	type refreshGrantRow struct {
 		UserId   uuid.UUID
@@ -1399,13 +1431,13 @@ func rotateRefreshGrant(
 			WHERE id = @id AND rotation = @rotation
 			RETURNING user_id, client_id, rotation
 		`, pgx.NamedArgs{
-			"id":       grantId,
-			"rotation": rotation,
+			"id":       opts.GrantId,
+			"rotation": opts.Rotation,
 		})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return zero, fmt.Errorf("rotate the refresh grant: %w", err)
 		}
-		if err == nil && (clientId == "" || clientId == row.ClientId) {
+		if err == nil && (opts.ClientId == "" || opts.ClientId == row.ClientId) {
 			return rotateRefreshGrantResult{
 				Rotated:  true,
 				UserId:   row.UserId,
@@ -1414,7 +1446,7 @@ func rotateRefreshGrant(
 		}
 		_, err = tx.Exec(ctx,
 			"DELETE FROM refresh_grants WHERE id = @id",
-			pgx.NamedArgs{"id": grantId})
+			pgx.NamedArgs{"id": opts.GrantId})
 		if err != nil {
 			return zero, fmt.Errorf("revoke the refresh grant: %w", err)
 		}

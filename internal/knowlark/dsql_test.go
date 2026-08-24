@@ -160,13 +160,21 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows.topicId, err = createTopic(
-		ctx, pool, rows.userId, "name", "content", time.Now())
+	rows.topicId, err = createTopic(ctx, pool, createTopicOptions{
+		UserId:    rows.userId,
+		Name:      "name",
+		Content:   "content",
+		CreatedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows.conceptId, err = createConcept(
-		ctx, pool, rows.userId, rows.topicId, "concept", time.Now())
+	rows.conceptId, err = createConcept(ctx, pool, createConceptOptions{
+		UserId:    rows.userId,
+		TopicId:   rows.topicId,
+		Name:      "concept",
+		CreatedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +183,8 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		ConceptId: rows.conceptId,
 		Question:  "q",
 		Correct:   true,
-	}, time.Now())
+		CreatedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

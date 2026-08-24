@@ -18,14 +18,18 @@ func newPageTemplate(name, content string) *template.Template {
 	return template.Must(template.New(name).Parse(pageLayout + content))
 }
 
-func writePage(
-	w http.ResponseWriter, status int, cacheControl string,
-	t *template.Template, data any,
-) error {
+type writePageOptions struct {
+	status       int
+	cacheControl string
+	template     *template.Template
+	data         any
+}
+
+func writePage(w http.ResponseWriter, opts writePageOptions) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", cacheControl)
-	w.WriteHeader(status)
-	return t.ExecuteTemplate(w, "page", data)
+	w.Header().Set("Cache-Control", opts.cacheControl)
+	w.WriteHeader(opts.status)
+	return opts.template.ExecuteTemplate(w, "page", opts.data)
 }
 
 var errorTmpl = newPageTemplate("error", `
@@ -42,5 +46,10 @@ func renderErrorPage(
 	w http.ResponseWriter, r *http.Request, status int, msg string,
 ) {
 	addLog(r.Context(), "error", msg)
-	writePage(w, status, privateCacheControl, errorTmpl, msg)
+	writePage(w, writePageOptions{
+		status:       status,
+		cacheControl: privateCacheControl,
+		template:     errorTmpl,
+		data:         msg,
+	})
 }

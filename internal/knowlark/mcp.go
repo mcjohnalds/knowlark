@@ -468,8 +468,12 @@ func (m *mcpServer) handleTopicCreateToolCall(
 		return nil, nil, err
 	}
 	createdAt := time.Now()
-	topicId, err := createTopic(
-		ctx, m.pool, userId, in.Name, in.Content, createdAt)
+	topicId, err := createTopic(ctx, m.pool, createTopicOptions{
+		UserId:    userId,
+		Name:      in.Name,
+		Content:   in.Content,
+		CreatedAt: createdAt,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
@@ -571,8 +575,12 @@ func (m *mcpServer) handleConceptCreateToolCall(
 		}
 	}
 	createdAt := time.Now()
-	conceptId, err := createConcept(
-		ctx, m.pool, userId, topicId, in.Name, createdAt)
+	conceptId, err := createConcept(ctx, m.pool, createConceptOptions{
+		UserId:    userId,
+		TopicId:   topicId,
+		Name:      in.Name,
+		CreatedAt: createdAt,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
@@ -675,7 +683,8 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 		ConceptId: conceptId,
 		Question:  in.Question,
 		Correct:   in.Correct,
-	}, createdAt)
+		CreatedAt: createdAt,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
@@ -743,7 +752,11 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse attempt id: %w", err)
 	}
-	err = updateAttempt(ctx, m.pool, userId, attemptId, in.Correct)
+	err = updateAttempt(ctx, m.pool, updateAttemptOptions{
+		UserId:    userId,
+		AttemptId: attemptId,
+		Correct:   in.Correct,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("update attempt: %w", err)
 	}
@@ -801,9 +814,15 @@ func getTopic(
 	})
 }
 
+type createTopicOptions struct {
+	UserId    uuid.UUID
+	Name      string
+	Content   string
+	CreatedAt time.Time
+}
+
 func createTopic(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId uuid.UUID, name, content string, now time.Time,
+	ctx context.Context, pool *pgxpool.Pool, opts createTopicOptions,
 ) (uuid.UUID, error) {
 	topicId := uuid.New()
 	err := executeDSQLWithRetry(ctx, pool, `
@@ -811,10 +830,10 @@ func createTopic(
 		VALUES (@id, @user_id, @created_at, @name, @content, false)
 	`, pgx.NamedArgs{
 		"id":         topicId,
-		"user_id":    userId,
-		"created_at": now,
-		"name":       name,
-		"content":    content,
+		"user_id":    opts.UserId,
+		"created_at": opts.CreatedAt,
+		"name":       opts.Name,
+		"content":    opts.Content,
 	})
 	return topicId, err
 }
@@ -828,7 +847,7 @@ type updateTopicOptions struct {
 }
 
 func updateTopic(
-	ctx context.Context, pool *pgxpool.Pool, in updateTopicOptions,
+	ctx context.Context, pool *pgxpool.Pool, opts updateTopicOptions,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
@@ -841,11 +860,11 @@ func updateTopic(
 				exhausted = @exhausted AND content = @content
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
-			"name":      in.Name,
-			"content":   in.Content,
-			"exhausted": in.Exhausted,
-			"topic_id":  in.TopicId,
-			"user_id":   in.UserId,
+			"name":      opts.Name,
+			"content":   opts.Content,
+			"exhausted": opts.Exhausted,
+			"topic_id":  opts.TopicId,
+			"user_id":   opts.UserId,
 		})
 		if err != nil {
 			return err
@@ -894,9 +913,15 @@ func checkTopicExists(
 	return err
 }
 
+type createConceptOptions struct {
+	UserId    uuid.UUID
+	TopicId   uuid.UUID
+	Name      string
+	CreatedAt time.Time
+}
+
 func createConcept(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId, topicId uuid.UUID, name string, now time.Time,
+	ctx context.Context, pool *pgxpool.Pool, opts createConceptOptions,
 ) (uuid.UUID, error) {
 	conceptId := uuid.New()
 	err := withDSQLTransaction(ctx, pool, func(
@@ -909,10 +934,10 @@ func createConcept(
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"id":         conceptId,
-			"created_at": now,
-			"name":       name,
-			"topic_id":   topicId,
-			"user_id":    userId,
+			"created_at": opts.CreatedAt,
+			"name":       opts.Name,
+			"topic_id":   opts.TopicId,
+			"user_id":    opts.UserId,
 		})
 		if err != nil {
 			return err
@@ -1037,21 +1062,21 @@ type createAttemptOptions struct {
 	ConceptId uuid.UUID
 	Question  string
 	Correct   bool
+	CreatedAt time.Time
 }
 
 func createAttempt(
-	ctx context.Context, pool *pgxpool.Pool,
-	in createAttemptOptions, now time.Time,
+	ctx context.Context, pool *pgxpool.Pool, opts createAttemptOptions,
 ) (uuid.UUID, error) {
 	attemptId := uuid.New()
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
-		attempts, err := selectQuizAttempts(ctx, tx, in.UserId)
+		attempts, err := selectQuizAttempts(ctx, tx, opts.UserId)
 		if err != nil {
 			return fmt.Errorf("select attempts: %w", err)
 		}
-		if !isConceptDue(attempts, in.ConceptId, now) {
+		if !isConceptDue(attempts, opts.ConceptId, opts.CreatedAt) {
 			return errors.New("concept is not due")
 		}
 		tag, err := tx.Exec(ctx, `
@@ -1064,11 +1089,11 @@ func createAttempt(
 			WHERE c.id = @concept_id AND t.user_id = @user_id
 		`, pgx.NamedArgs{
 			"id":         attemptId,
-			"concept_id": in.ConceptId,
-			"user_id":    in.UserId,
-			"created_at": now,
-			"question":   in.Question,
-			"correct":    in.Correct,
+			"concept_id": opts.ConceptId,
+			"user_id":    opts.UserId,
+			"created_at": opts.CreatedAt,
+			"question":   opts.Question,
+			"correct":    opts.Correct,
 		})
 		if err != nil {
 			return err
@@ -1110,9 +1135,14 @@ func listAttempts(
 	})
 }
 
+type updateAttemptOptions struct {
+	UserId    uuid.UUID
+	AttemptId uuid.UUID
+	Correct   bool
+}
+
 func updateAttempt(
-	ctx context.Context, pool *pgxpool.Pool,
-	userId, attemptId uuid.UUID, correct bool,
+	ctx context.Context, pool *pgxpool.Pool, opts updateAttemptOptions,
 ) error {
 	return withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
@@ -1127,9 +1157,9 @@ func updateAttempt(
 				WHERE t.user_id = @user_id
 			)
 		`, pgx.NamedArgs{
-			"correct":    correct,
-			"attempt_id": attemptId,
-			"user_id":    userId,
+			"correct":    opts.Correct,
+			"attempt_id": opts.AttemptId,
+			"user_id":    opts.UserId,
 		})
 		if err != nil {
 			return err
