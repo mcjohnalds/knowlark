@@ -19,14 +19,8 @@ learning to study efficiently.
 
 ## First time setup
 
-Create zone:
-
-```
-AWS_PROFILE=sandbox aws route53 create-hosted-zone \
-  --name sandbox.adowen.com --caller-reference sandbox-adowen-1
-```
-
-Add name servers to `adowen.com` DNS.
+If Route 53 has no `sandbox.adowen.com` hosted zone, create one. Then add the
+name servers of that zone to `adowen.com`.
 
 Deploy CI and app:
 

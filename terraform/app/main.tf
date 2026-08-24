@@ -7,7 +7,7 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
 data "aws_route53_zone" "main" {
-  name = regex("^[^.]+[.](.*)$", var.domain_name)[0]
+  name = var.zone_name
 }
 
 locals {
