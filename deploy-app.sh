@@ -4,7 +4,9 @@ set -o pipefail
 . "$(dirname "$0")/lib.sh" || exit 1
 
 CGO_ENABLED=0
-GOFLAGS=-trimpath
+# -buildvcs=false keeps the git commit out of the binary. Without it every
+# commit changes every binary, so terraform reuploads all the lambdas.
+GOFLAGS="-trimpath -buildvcs=false"
 export CGO_ENABLED GOFLAGS
 
 create_state_bucket() {
@@ -89,7 +91,7 @@ build_lambdas() {
     # Pin the zip mtime so the zip stays byte-identical across builds. Without
     # this, terraform thinks we change the Lambda code on every deploy, which
     # slows down deploy.
-    touch -t 198001010000 "build/$name/bootstrap" || return 1
+    TZ=UTC touch -t 198001010000 "build/$name/bootstrap" || return 1
     zip -qXj "build/$name.zip" "build/$name/bootstrap" || return 1
   done
 }
