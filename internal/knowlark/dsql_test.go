@@ -160,12 +160,13 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows.topicId, err = createTopic(ctx, pool, rows.userId, "name", "content")
+	rows.topicId, err = createTopic(
+		ctx, pool, rows.userId, "name", "content", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows.conceptId, err = createConcept(
-		ctx, pool, rows.userId, rows.topicId, "concept")
+		ctx, pool, rows.userId, rows.topicId, "concept", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

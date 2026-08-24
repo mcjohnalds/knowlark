@@ -46,6 +46,7 @@ func migrateDSQL(
 		{9, runDSQLMigration9},
 		{10, runDSQLMigration10},
 		{11, runDSQLMigration11},
+		{12, runDSQLMigration12},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -293,6 +294,58 @@ func runDSQLMigration11(
 			id       uuid NOT NULL,
 			topic_id uuid NOT NULL,
 			name     text NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (topic_id, name)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS attempts (
+			id         uuid        NOT NULL,
+			concept_id uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			question   text        NOT NULL,
+			correct    boolean     NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`})
+	if err != nil {
+		return fmt.Errorf("create quiz tables: %w", err)
+	}
+	if opts.SkipIndexes {
+		return nil
+	}
+	return createDSQLIndex(
+		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
+}
+
+func runDSQLMigration12(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts migrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{
+		"DROP TABLE IF EXISTS attempts",
+		"DROP TABLE IF EXISTS concepts",
+		"DROP TABLE IF EXISTS topics",
+	})
+	if err != nil {
+		return fmt.Errorf("drop quiz tables: %w", err)
+	}
+	err = executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS topics (
+			id         uuid        NOT NULL,
+			user_id    uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			name       text        NOT NULL,
+			content    text        NOT NULL,
+			exhausted  boolean     NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (user_id, name)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS concepts (
+			id         uuid        NOT NULL,
+			topic_id   uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			name       text        NOT NULL,
 			PRIMARY KEY (id),
 			UNIQUE (topic_id, name)
 		)

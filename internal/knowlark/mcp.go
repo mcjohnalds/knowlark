@@ -387,8 +387,13 @@ func (m *mcpServer) handleQuizNextToolCall(
 type topicListIn struct{}
 
 type topicListOutTopic struct {
-	TopicId string `json:"topic_id"`
-	Name    string `json:"name"`
+	TopicId   string `json:"topic_id"`
+	CreatedAt string `json:"created_at"`
+	Name      string `json:"name"`
+}
+
+type topicListOut struct {
+	Topics []topicListOutTopic `json:"topics"`
 }
 
 func (m *mcpServer) handleTopicListToolCall(
@@ -404,15 +409,23 @@ func (m *mcpServer) handleTopicListToolCall(
 	}
 	out := []topicListOutTopic{}
 	for _, t := range topics {
-		out = append(out, topicListOutTopic{t.Id.String(), t.Name})
+		out = append(out, topicListOutTopic{
+			t.Id.String(), formatTime(t.CreatedAt), t.Name,
+		})
 	}
-	return createTextResult(marshalJSON(struct {
-		Topics []topicListOutTopic `json:"topics"`
-	}{out})), nil, nil
+	return createTextResult(marshalJSON(topicListOut{out})), nil, nil
 }
 
 type topicGetIn struct {
 	TopicId string `json:"topic_id"`
+}
+
+type topicGetOut struct {
+	TopicId   string `json:"topic_id"`
+	CreatedAt string `json:"created_at"`
+	Name      string `json:"name"`
+	Content   string `json:"content"`
+	Exhausted bool   `json:"exhausted"`
 }
 
 func (m *mcpServer) handleTopicGetToolCall(
@@ -431,19 +444,20 @@ func (m *mcpServer) handleTopicGetToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
-	return createTextResult(marshalJSON(struct {
-		TopicId   string `json:"topic_id"`
-		Name      string `json:"name"`
-		Content   string `json:"content"`
-		Exhausted bool   `json:"exhausted"`
-	}{
-		topicId.String(), topic.Name, topic.Content, topic.Exhausted,
+	return createTextResult(marshalJSON(topicGetOut{
+		topicId.String(), formatTime(topic.CreatedAt),
+		topic.Name, topic.Content, topic.Exhausted,
 	})), nil, nil
 }
 
 type topicCreateIn struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+}
+
+type topicCreateOut struct {
+	TopicId   string `json:"topic_id"`
+	CreatedAt string `json:"created_at"`
 }
 
 func (m *mcpServer) handleTopicCreateToolCall(
@@ -453,16 +467,18 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := createTopic(ctx, m.pool, userId, in.Name, in.Content)
+	createdAt := time.Now()
+	topicId, err := createTopic(
+		ctx, m.pool, userId, in.Name, in.Content, createdAt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create topic: %w", err)
 	}
 	addLog(ctx, "topic_id", topicId.String())
 	return createTextResult(
 		"Created topic.",
-		marshalJSON(struct {
-			TopicId string `json:"topic_id"`
-		}{topicId.String()}),
+		marshalJSON(topicCreateOut{
+			topicId.String(), formatTime(createdAt),
+		}),
 	), nil, nil
 }
 
@@ -528,6 +544,11 @@ type conceptCreateIn struct {
 	IntegratedConceptIds []string `json:"integrated_concept_ids"`
 }
 
+type conceptCreateOut struct {
+	ConceptId string `json:"concept_id"`
+	CreatedAt string `json:"created_at"`
+}
+
 func (m *mcpServer) handleConceptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
@@ -549,14 +570,16 @@ func (m *mcpServer) handleConceptCreateToolCall(
 			)
 		}
 	}
-	conceptId, err := createConcept(ctx, m.pool, userId, topicId, in.Name)
+	createdAt := time.Now()
+	conceptId, err := createConcept(
+		ctx, m.pool, userId, topicId, in.Name, createdAt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
 	addLog(ctx, "concept_id", conceptId.String())
-	return createTextResult(marshalJSON(struct {
-		ConceptId string `json:"concept_id"`
-	}{conceptId.String()})), nil, nil
+	return createTextResult(marshalJSON(conceptCreateOut{
+		conceptId.String(), formatTime(createdAt),
+	})), nil, nil
 }
 
 type conceptListIn struct {
@@ -565,8 +588,13 @@ type conceptListIn struct {
 
 type conceptOut struct {
 	ConceptId string `json:"concept_id"`
+	CreatedAt string `json:"created_at"`
 	Name      string `json:"name"`
 	Passing   bool   `json:"passing"`
+}
+
+type conceptListOut struct {
+	Concepts []conceptOut `json:"concepts"`
 }
 
 func (m *mcpServer) handleConceptListToolCall(
@@ -587,11 +615,11 @@ func (m *mcpServer) handleConceptListToolCall(
 	}
 	out := []conceptOut{}
 	for _, c := range concepts {
-		out = append(out, conceptOut{c.Id.String(), c.Name, c.Passing})
+		out = append(out, conceptOut{
+			c.Id.String(), formatTime(c.CreatedAt), c.Name, c.Passing,
+		})
 	}
-	return createTextResult(marshalJSON(struct {
-		Concepts []conceptOut `json:"concepts"`
-	}{out})), nil, nil
+	return createTextResult(marshalJSON(conceptListOut{out})), nil, nil
 }
 
 type conceptDeleteIn struct {
@@ -623,6 +651,11 @@ type attemptCreateIn struct {
 	Correct   bool   `json:"correct"`
 }
 
+type attemptCreateOut struct {
+	AttemptId string `json:"attempt_id"`
+	CreatedAt string `json:"created_at"`
+}
+
 func (m *mcpServer) handleAttemptCreateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
 ) (*mcp.CallToolResult, any, error) {
@@ -636,19 +669,20 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
+	createdAt := time.Now()
 	attemptId, err := createAttempt(ctx, m.pool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
 		Correct:   in.Correct,
-	}, time.Now())
+	}, createdAt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
 	addLog(ctx, "attempt_id", attemptId.String())
-	return createTextResult(marshalJSON(struct {
-		AttemptId string `json:"attempt_id"`
-	}{attemptId.String()})), nil, nil
+	return createTextResult(marshalJSON(attemptCreateOut{
+		attemptId.String(), formatTime(createdAt),
+	})), nil, nil
 }
 
 type attemptListIn struct {
@@ -657,8 +691,13 @@ type attemptListIn struct {
 
 type attemptOut struct {
 	AttemptId string `json:"attempt_id"`
+	CreatedAt string `json:"created_at"`
 	Question  string `json:"question"`
 	Correct   bool   `json:"correct"`
+}
+
+type attemptListOut struct {
+	Attempts []attemptOut `json:"attempts"`
 }
 
 func (m *mcpServer) handleAttemptListToolCall(
@@ -679,11 +718,11 @@ func (m *mcpServer) handleAttemptListToolCall(
 	}
 	out := []attemptOut{}
 	for _, a := range attempts {
-		out = append(out, attemptOut{a.Id.String(), a.Question, a.Correct})
+		out = append(out, attemptOut{
+			a.Id.String(), formatTime(a.CreatedAt), a.Question, a.Correct,
+		})
 	}
-	return createTextResult(marshalJSON(struct {
-		Attempts []attemptOut `json:"attempts"`
-	}{out})), nil, nil
+	return createTextResult(marshalJSON(attemptListOut{out})), nil, nil
 }
 
 type attemptUpdateIn struct {
@@ -713,6 +752,7 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 
 type topicRow struct {
 	Id        uuid.UUID
+	CreatedAt time.Time
 	Name      string
 	Exhausted bool
 }
@@ -721,7 +761,8 @@ func selectTopics(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
 ) ([]topicRow, error) {
 	return queryStructs[topicRow](ctx, tx, `
-		SELECT id, name, exhausted FROM topics WHERE user_id = @user_id
+		SELECT id, created_at, name, exhausted FROM topics
+		WHERE user_id = @user_id
 		ORDER BY id
 	`, pgx.NamedArgs{"user_id": userId})
 }
@@ -737,6 +778,7 @@ func listTopics(
 }
 
 type getTopicResult struct {
+	CreatedAt time.Time
 	Name      string
 	Content   string
 	Exhausted bool
@@ -749,7 +791,7 @@ func getTopic(
 		ctx context.Context, tx pgx.Tx,
 	) (getTopicResult, error) {
 		topic, err := queryExactlyOneStruct[getTopicResult](ctx, tx, `
-			SELECT name, content, exhausted FROM topics
+			SELECT created_at, name, content, exhausted FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"topic_id": topicId,
@@ -761,17 +803,18 @@ func getTopic(
 
 func createTopic(
 	ctx context.Context, pool *pgxpool.Pool,
-	userId uuid.UUID, name, content string,
+	userId uuid.UUID, name, content string, now time.Time,
 ) (uuid.UUID, error) {
 	topicId := uuid.New()
 	err := executeDSQLWithRetry(ctx, pool, `
-		INSERT INTO topics (id, user_id, name, content, exhausted)
-		VALUES (@id, @user_id, @name, @content, false)
+		INSERT INTO topics (id, user_id, created_at, name, content, exhausted)
+		VALUES (@id, @user_id, @created_at, @name, @content, false)
 	`, pgx.NamedArgs{
-		"id":      topicId,
-		"user_id": userId,
-		"name":    name,
-		"content": content,
+		"id":         topicId,
+		"user_id":    userId,
+		"created_at": now,
+		"name":       name,
+		"content":    content,
 	})
 	return topicId, err
 }
@@ -853,22 +896,23 @@ func checkTopicExists(
 
 func createConcept(
 	ctx context.Context, pool *pgxpool.Pool,
-	userId, topicId uuid.UUID, name string,
+	userId, topicId uuid.UUID, name string, now time.Time,
 ) (uuid.UUID, error) {
 	conceptId := uuid.New()
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO concepts (id, topic_id, name)
-			SELECT @id, id, @name
+			INSERT INTO concepts (id, topic_id, created_at, name)
+			SELECT @id, id, @created_at, @name
 			FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
-			"id":       conceptId,
-			"name":     name,
-			"topic_id": topicId,
-			"user_id":  userId,
+			"id":         conceptId,
+			"created_at": now,
+			"name":       name,
+			"topic_id":   topicId,
+			"user_id":    userId,
 		})
 		if err != nil {
 			return err
@@ -882,14 +926,16 @@ func createConcept(
 }
 
 type conceptRow struct {
-	Id   uuid.UUID
-	Name string
+	Id        uuid.UUID
+	CreatedAt time.Time
+	Name      string
 }
 
 type listConceptsResult struct {
-	Id      uuid.UUID
-	Name    string
-	Passing bool
+	Id        uuid.UUID
+	CreatedAt time.Time
+	Name      string
+	Passing   bool
 }
 
 func listConcepts(
@@ -902,7 +948,8 @@ func listConcepts(
 			return nil, fmt.Errorf("check topic exists: %w", err)
 		}
 		concepts, err := queryStructs[conceptRow](ctx, tx, `
-			SELECT id, name FROM concepts WHERE topic_id = @topic_id
+			SELECT id, created_at, name FROM concepts
+			WHERE topic_id = @topic_id
 			ORDER BY id
 		`, pgx.NamedArgs{"topic_id": topicId})
 		if err != nil {
@@ -915,9 +962,10 @@ func listConcepts(
 		out := []listConceptsResult{}
 		for _, c := range concepts {
 			out = append(out, listConceptsResult{
-				Id:      c.Id,
-				Name:    c.Name,
-				Passing: isConceptPassing(attempts, c.Id),
+				Id:        c.Id,
+				CreatedAt: c.CreatedAt,
+				Name:      c.Name,
+				Passing:   isConceptPassing(attempts, c.Id),
 			})
 		}
 		return out, nil
@@ -1034,9 +1082,10 @@ func createAttempt(
 }
 
 type listAttemptsResult struct {
-	Id       uuid.UUID
-	Question string
-	Correct  bool
+	Id        uuid.UUID
+	CreatedAt time.Time
+	Question  string
+	Correct   bool
 }
 
 func listAttempts(
@@ -1050,7 +1099,7 @@ func listAttempts(
 			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
 		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
-			SELECT id, question, correct FROM attempts
+			SELECT id, created_at, question, correct FROM attempts
 			WHERE concept_id = @concept_id
 			ORDER BY created_at, id
 		`, pgx.NamedArgs{"concept_id": conceptId})
@@ -1238,6 +1287,10 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 		res.Content = append(res.Content, &mcp.TextContent{Text: t})
 	}
 	return res
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
 }
 
 func formatInstruction(s string, args map[string]any) string {

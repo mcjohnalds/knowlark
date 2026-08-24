@@ -538,7 +538,7 @@ func TestTheAccessTokenPicksTheUser(t *testing.T) {
 	s := newSite(t)
 	cs := s.connectMCP(s.signIn().accessToken)
 
-	topicId := createTestTopic(t, cs, "n", "c")
+	topicId, _ := createTestTopic(t, cs, "n", "c")
 	if n := countRows(t, "topics", "user_id", s.userId()); n != 1 {
 		t.Errorf("the signed in user owns %d topics, want 1", n)
 	}
