@@ -104,17 +104,6 @@ upload_inspector_doc() {
     die "cannot upload the inspector document"
 }
 
-publish_site() {
-  outputs=$(terraform -chdir=terraform/app output -json) ||
-    die "cannot read the terraform/app outputs"
-  bucket=$(printf '%s' "$outputs" | jq -re .site_bucket.value) ||
-    die "cannot read the site_bucket output"
-
-  aws s3 sync site "s3://$bucket" --delete \
-    --cache-control "no-cache" >/dev/null ||
-    die "cannot upload the site"
-}
-
 report_deployment() {
   outputs=$(terraform -chdir=terraform/app output -json) ||
     die "cannot read the terraform/app outputs"
@@ -196,9 +185,6 @@ test_server || die "the server tests failed"
 
 echo "Applying terraform/app."
 apply_terraform app || die "cannot apply terraform/app"
-
-echo "Publishing the site."
-publish_site
 
 echo "Migrating the database."
 ./invoke-ops.sh migrate || die "cannot migrate the database"

@@ -30,10 +30,6 @@ output "test_bucket" {
   value = aws_s3_bucket.test.bucket
 }
 
-output "site_bucket" {
-  value = aws_s3_bucket.site.bucket
-}
-
 output "inspector_client_id" {
   value = format(
     "https://%s/mcp-inspector.json",

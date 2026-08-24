@@ -23,6 +23,8 @@ func NewMux(
 ) http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("/", handleSite)
+
 	a := newAuthServer(cfg, pool, mail)
 	a.routes(mux)
 	mux.Handle(
