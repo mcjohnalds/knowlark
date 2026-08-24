@@ -3,11 +3,15 @@ set -o pipefail
 
 . "$(dirname "$0")/lib.sh" || exit 1
 
-CGO_ENABLED=0
-# -buildvcs=false keeps the git commit out of the binary. Without it every
-# commit changes every binary, so terraform reuploads all the lambdas.
-GOFLAGS="-trimpath -buildvcs=false"
-export CGO_ENABLED GOFLAGS
+# Run `go` with flags so that:
+#
+# - Every `go` command uses the same module cache.
+# - The binary from `go build` only changes if the code changes.
+#
+# Both of these things speed up the deploy.
+run_go() {
+  CGO_ENABLED=0 GOFLAGS="-trimpath -buildvcs=false" go "$@"
+}
 
 create_state_bucket() {
   if ! aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; then
@@ -85,7 +89,7 @@ build_lambdas() {
     name=${dir#cmd/lambdas/}
     mkdir -p "build/$name" || return 1
     # -s -w drops the debug info. We do this to speed up the upload.
-    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" \
+    GOOS=linux GOARCH=arm64 run_go build -ldflags="-s -w" \
       -o "build/$name/bootstrap" "./$dir" || return 1
     rm -f "build/$name.zip"
     # Pin the zip mtime so the zip stays byte-identical across builds. Without
@@ -99,7 +103,7 @@ build_lambdas() {
 test_server() {
   TEST_CLUSTER_ENDPOINT=$(
     terraform -chdir=terraform/app output -raw test_cluster_endpoint
-  ) go test ./...
+  ) run_go test -parallel 16 ./...
 }
 
 upload_inspector_doc() {
@@ -153,7 +157,7 @@ app_pid=$!
 
 echo "Vetting, testing, and building the lambdas."
 
-go vet ./... >build/vet.log 2>&1 || {
+run_go vet ./... >build/vet.log 2>&1 || {
   cat build/vet.log >&2
   die "go vet failed"
 }
