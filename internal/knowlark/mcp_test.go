@@ -345,7 +345,7 @@ func TestConceptIsDue(t *testing.T) {
 				})
 			}
 			want := last.Add(c.want)
-			wantMastered := len(c.corrects) > 0 &&
+			wantPassing := len(c.corrects) > 0 &&
 				c.corrects[len(c.corrects)-1]
 			reversed := slices.Clone(attempts)
 			slices.Reverse(reversed)
@@ -363,10 +363,10 @@ func TestConceptIsDue(t *testing.T) {
 				if !isConceptDue(as, conceptId, late) {
 					t.Errorf("%s concept is not due at %v", name, late)
 				}
-				if got := isConceptMastered(as, conceptId); got !=
-					wantMastered {
-					t.Errorf("%s mastered = %v, want %v", name, got,
-						wantMastered)
+				if got := isConceptPassing(as, conceptId); got !=
+					wantPassing {
+					t.Errorf("%s passing = %v, want %v", name, got,
+						wantPassing)
 				}
 			}
 		})
@@ -506,7 +506,7 @@ func TestConceptTools(t *testing.T) {
 
 	want := fmt.Sprintf(
 		`{"concepts":[{"concept_id":%q,"name":"Who pays the fee",`+
-			`"mastered":false}]}`, conceptId)
+			`"passing":false}]}`, conceptId)
 	if got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId})); got != want {
 		t.Fatalf("concept list = %s, want %s", got, want)
@@ -549,7 +549,7 @@ func TestDuplicateNames(t *testing.T) {
 	createTestConcept(t, other, otherId, "Who pays the fee")
 }
 
-func TestConceptListReportsMastery(t *testing.T) {
+func TestConceptListReportsPassing(t *testing.T) {
 	t.Parallel()
 	cs := connectTestMCP(t)
 	topicId := createTestTopic(t, cs, "t", "c")
@@ -560,24 +560,24 @@ func TestConceptListReportsMastery(t *testing.T) {
 		attemptId := createTestAttempt(t, cs, conceptId, correct)
 		setAttemptTime(t, attemptId, start.Add(time.Duration(i)*time.Minute))
 	}
-	mastered := func() bool {
+	passing := func() bool {
 		got := resultText(t, callTool(t, cs, "concept_list",
 			map[string]any{"topic_id": topicId}))
 		return strings.Contains(got, fmt.Sprintf(
-			`{"concept_id":%q,"name":"n","mastered":true}`, conceptId))
+			`{"concept_id":%q,"name":"n","passing":true}`, conceptId))
 	}
 
-	if mastered() {
-		t.Fatal("a concept with no attempts is mastered")
+	if passing() {
+		t.Fatal("a concept with no attempts is passing")
 	}
 	attempt(0, true)
-	if !mastered() {
-		t.Fatal("a concept is not mastered after a pass")
+	if !passing() {
+		t.Fatal("a concept is not passing after a pass")
 	}
 	attemptOtherConcepts(t, cs, topicId, 4)
 	attempt(1, false)
-	if mastered() {
-		t.Fatal("a concept is still mastered after a failure")
+	if passing() {
+		t.Fatal("a concept is still passing after a failure")
 	}
 }
 
@@ -617,7 +617,7 @@ func TestAttemptTools(t *testing.T) {
 	got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId}))
 	want = fmt.Sprintf(
-		`{"concept_id":%q,"name":"n","mastered":false}`, conceptId)
+		`{"concept_id":%q,"name":"n","passing":false}`, conceptId)
 	if !strings.Contains(got, want) {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}

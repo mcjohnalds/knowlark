@@ -43,12 +43,12 @@ You can add learning material to Knowlark or ask quiz questions.
 
 - Topic: Learning material. A topic is exhausted when its content holds no idea
   that a concept does not already cover.
-- Concept: One thing the user learns, derived from a topic. Knowlark will mark a
-  concept as due when it's ready for use in a quiz. Either atomic or
-  integrative.
+- Concept: One thing the user learns, derived from a topic. A concept is due
+  when it's ready for use in a quiz. A concept is passing if the most recent
+  attempt is correct. Either atomic or integrative.
 - Atomic concept: The smallest piece of knowledge that is worth learning on its
   own.
-- Integrative concept: Relates concepts that the user mastered.
+- Integrative concept: Relates passing concepts.
 - Attempt: The user's attempt at answering a question you asked.
 
 # How to quiz the user
@@ -87,7 +87,7 @@ const instructionNewConcept = `
 Nothing is due. Call ~topic_get($topic_args)~ and
 ~concept_list($topic_args)~.
 
-If two or more mastered concepts relate to each other, and no concept covers
+If two or more passing concepts relate to each other, and no concept covers
 that relation, write it as an integrative concept.
 
 Otherwise, if the content holds a knowledge component that no concept covers,
@@ -566,7 +566,7 @@ type conceptListIn struct {
 type conceptOut struct {
 	ConceptId string `json:"concept_id"`
 	Name      string `json:"name"`
-	Mastered  bool   `json:"mastered"`
+	Passing   bool   `json:"passing"`
 }
 
 func (m *mcpServer) handleConceptListToolCall(
@@ -587,7 +587,7 @@ func (m *mcpServer) handleConceptListToolCall(
 	}
 	out := []conceptOut{}
 	for _, c := range concepts {
-		out = append(out, conceptOut{c.Id.String(), c.Name, c.Mastered})
+		out = append(out, conceptOut{c.Id.String(), c.Name, c.Passing})
 	}
 	return createTextResult(marshalJSON(struct {
 		Concepts []conceptOut `json:"concepts"`
@@ -887,9 +887,9 @@ type conceptRow struct {
 }
 
 type listConceptsResult struct {
-	Id       uuid.UUID
-	Name     string
-	Mastered bool
+	Id      uuid.UUID
+	Name    string
+	Passing bool
 }
 
 func listConcepts(
@@ -915,9 +915,9 @@ func listConcepts(
 		out := []listConceptsResult{}
 		for _, c := range concepts {
 			out = append(out, listConceptsResult{
-				Id:       c.Id,
-				Name:     c.Name,
-				Mastered: isConceptMastered(attempts, c.Id),
+				Id:      c.Id,
+				Name:    c.Name,
+				Passing: isConceptPassing(attempts, c.Id),
 			})
 		}
 		return out, nil
@@ -1188,7 +1188,7 @@ func getLastAttemptAt(attempts []quizAttempt) time.Time {
 	return last
 }
 
-func isConceptMastered(attempts []quizAttempt, conceptId uuid.UUID) bool {
+func isConceptPassing(attempts []quizAttempt, conceptId uuid.UUID) bool {
 	return getPassStreak(selectConceptAttempts(attempts, conceptId)) > 0
 }
 
