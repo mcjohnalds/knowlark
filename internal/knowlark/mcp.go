@@ -386,7 +386,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 
 type topicListIn struct{}
 
-type topicHeadOut struct {
+type topicListOutTopic struct {
 	TopicId string `json:"topic_id"`
 	Name    string `json:"name"`
 }
@@ -402,12 +402,12 @@ func (m *mcpServer) handleTopicListToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
-	out := []topicHeadOut{}
+	out := []topicListOutTopic{}
 	for _, t := range topics {
-		out = append(out, topicHeadOut{t.Id.String(), t.Name})
+		out = append(out, topicListOutTopic{t.Id.String(), t.Name})
 	}
 	return createTextResult(marshalJSON(struct {
-		Topics []topicHeadOut `json:"topics"`
+		Topics []topicListOutTopic `json:"topics"`
 	}{out})), nil, nil
 }
 
