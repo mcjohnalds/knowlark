@@ -1,720 +1,534 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Knowlark</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d6b4f'/%3E%3Cpath d='M8 25c3-8.5 8-13 14-15' stroke='%23f3f1e9' stroke-width='5.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='24' cy='8' r='4.5' fill='%23f3f1e9'/%3E%3C/svg%3E"
-    />
-    <style>
-      :root {
-        color-scheme: light dark;
-        --fg: #18201c;
-        --bg: #fcfbf7;
-        --muted: #5f6b64;
-        --line: #e4e1d6;
-        --bubble: #e8e4d8;
-        --accent: #1d6b4f;
-        --accent-fg: #fbfaf6;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --fg: #e9e8e0;
-          --bg: #111715;
-          --muted: #93a09a;
-          --line: #29332f;
-          --bubble: #26312d;
-          --accent: #5fc499;
-          --accent-fg: #0c1512;
-        }
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        font:
-          16px/1.65 system-ui,
-          sans-serif;
-        color: var(--fg);
-        background: var(--bg);
-        margin: 0;
-        -webkit-font-smoothing: antialiased;
-      }
-      .wrap {
-        max-width: 56rem;
-        margin: 0 auto;
-        padding: 0 1.5rem;
-      }
-      header {
-        border-bottom: 1px solid var(--line);
-      }
-      header .wrap {
-        display: flex;
-        justify-content: space-between;
-        height: 4rem;
-        align-items: center;
-      }
-      .mark {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        font-weight: 600;
-        font-size: 1.0625rem;
-      }
-      .mark svg {
-        flex: none;
-        color: var(--accent);
-      }
-      header a {
-        color: var(--muted);
-        font-size: 0.9375rem;
-        text-decoration: none;
-      }
-      header a:hover {
-        color: var(--fg);
-      }
-      footer {
-        border-top: 1px solid var(--line);
-        font-size: 0.875rem;
-      }
-      footer .wrap {
-        display: flex;
-        gap: 1.5rem;
-        min-height: 5rem;
-        align-items: center;
-        flex-wrap: wrap;
-      }
-      footer span {
-        color: var(--muted);
-        margin-right: auto;
-      }
-      footer a {
-        color: var(--muted);
-        font-weight: 500;
-        text-decoration: none;
-      }
-      footer a:hover {
-        color: var(--fg);
-      }
-      h1 {
-        font-weight: 600;
-        font-size: clamp(2rem, 5vw, 2.75rem);
-        line-height: 1.2;
-        text-wrap: balance;
-        max-width: 20ch;
-        margin: 4rem 0 1.25rem;
-      }
-      p {
-        margin: 0 0 2rem;
-      }
-      .lead {
-        color: var(--muted);
-        font-size: 1.125rem;
-        text-wrap: pretty;
-        max-width: 32rem;
-        margin-bottom: 2rem;
-      }
-      .fine {
-        color: var(--muted);
-        font-size: 0.875rem;
-        margin: 1rem 0 3.5rem;
-      }
-      a {
-        color: inherit;
-        text-underline-offset: 3px;
-      }
-      :focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: 3px;
-      }
-      .btn {
-        display: inline-block;
-        background: var(--accent);
-        color: var(--accent-fg);
-        font-weight: 600;
-        text-decoration: none;
-        padding: 0.75rem 1.75rem;
-        border-radius: 6px;
-      }
-      .chat {
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        margin: 0 0 3rem;
-        padding: 0.75rem;
-        font-size: 0.875rem;
-      }
-      .wrap > .chat {
-        max-width: 40rem;
-        margin: 0 0 4rem;
-      }
-      .chat p {
-        margin-bottom: 0.75rem;
-      }
-      .chat p:last-child {
-        margin-bottom: 0;
-      }
-      .chat h2 {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        font-family: inherit;
-        font-size: 0.75rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--muted);
-        margin: -0.75rem -0.75rem 0.85rem;
-        padding: 0.6rem 0.85rem;
-        border-bottom: 1px solid var(--line);
-      }
-      .chat span {
-        display: inline-block;
-        max-width: 62%;
-        text-align: left;
-        padding: 0.5rem 0.8rem;
-        border-radius: 10px;
-        background: var(--bubble);
-      }
-      .you {
-        text-align: right;
-      }
-      .you span {
-        background: var(--accent);
-        color: var(--accent-fg);
-      }
-      .ai {
-        text-align: left;
-      }
-      .chat .file {
-        margin-bottom: 0.5rem;
-      }
-      .chat .file span {
-        display: inline-flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 0.3rem;
-        width: 4rem;
-        height: 4rem;
-        background: var(--bubble);
-        color: var(--muted);
-        font-size: 0.625rem;
-        padding: 0;
-        border-radius: 10px;
-      }
-      section {
-        border-top: 1px solid var(--line);
-        padding: 4rem 0;
-      }
-      h2 {
-        font-weight: 600;
-        font-size: 1.5rem;
-        line-height: 1.3;
-        margin: 0 0 2rem;
-      }
-      h3 {
-        font-size: 1rem;
-        letter-spacing: -0.01em;
-        margin: 0 0 0.5rem;
-      }
-      .prose p {
-        margin-bottom: 1rem;
-      }
-      .prose h3 {
-        margin-top: 2.5rem;
-      }
-      .prose h3:first-of-type {
-        margin-top: 0;
-      }
-      .who {
-        display: flex;
-        gap: 2rem;
-        align-items: start;
-      }
-      .face {
-        flex: none;
-        width: 8rem;
-        height: 8rem;
-        border-radius: 50%;
-        background: var(--bubble);
-      }
-      .note p {
-        max-width: 34rem;
-        margin-bottom: 1rem;
-      }
-      .note .fine {
-        font-size: 0.875rem;
-        margin: 1.5rem 0 0;
-      }
-      .item {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 3rem;
-        align-items: center;
-        margin-bottom: 3.5rem;
-      }
-      .item:last-child {
-        margin-bottom: 0;
-      }
-      .items > .item:nth-child(even) .fig {
-        order: -1;
-      }
-      .fig {
-        width: 100%;
-        height: auto;
-        color: var(--accent);
-      }
-      ol {
-        list-style: none;
-        counter-reset: step;
-        margin: 0;
-        padding: 0;
-      }
-      ol > li {
-        counter-increment: step;
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 3rem;
-        align-items: center;
-        margin-bottom: 3rem;
-      }
-      ol > li:last-child {
-        margin-bottom: 0;
-      }
-      ol > li > p {
-        display: flex;
-        gap: 0.5rem;
-        margin: 0;
-      }
-      ol > li > p::before {
-        content: counter(step) ".";
-        color: var(--muted);
-      }
-      ol > li .chat {
-        margin: 0;
-      }
-      .uses {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-        gap: 1.5rem;
-      }
-      .uses .chat {
-        margin: 0;
-      }
-      .uses .chat span {
-        max-width: 100%;
-      }
-      @media (max-width: 44rem) {
-        ol > li,
-        .item {
-          grid-template-columns: 1fr;
-          gap: 1.25rem;
-        }
-        .wrap {
-          padding: 0 1.25rem;
-        }
-        h1 {
-          margin-top: 3.5rem;
-        }
-        .items > .item:nth-child(even) .fig {
-          order: 0;
-        }
-        .uses {
-          grid-template-columns: 1fr;
-        }
-        .who {
-          gap: 1.5rem;
-        }
-        .face {
-          width: 5rem;
-          height: 5rem;
-        }
-        section {
-          padding: 3rem 0 3.5rem;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <div class="wrap">
-        <span class="mark">
-          <svg
-            width="26"
-            height="26"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="4"
-            stroke-linecap="round"
-          >
-            <path d="M5 19c2.5-6.5 6-10 11-11.5" />
-            <circle
-              cx="18.5"
-              cy="6"
-              r="3.4"
-              fill="currentColor"
-              stroke="none"
-            />
-          </svg>
-          Knowlark
-        </span>
-        <a href="/login">Sign in</a>
+{{define "title"}}Knowlark{{end}} {{define "styles"}}
+<style>
+  .chat {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin: 0 0 3rem;
+    padding: 0.75rem;
+    font-size: 0.875rem;
+  }
+  .wrap > .chat {
+    max-width: 40rem;
+    margin: 0 0 4rem;
+  }
+  .chat p {
+    margin-bottom: 0.75rem;
+  }
+  .chat p:last-child {
+    margin-bottom: 0;
+  }
+  .chat h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: -0.75rem -0.75rem 0.85rem;
+    padding: 0.6rem 0.85rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .chat span {
+    display: inline-block;
+    max-width: 62%;
+    text-align: left;
+    padding: 0.5rem 0.8rem;
+    border-radius: 10px;
+    background: var(--bubble);
+  }
+  .you {
+    text-align: right;
+  }
+  .you span {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .ai {
+    text-align: left;
+  }
+  .chat .file {
+    margin-bottom: 0.5rem;
+  }
+  .chat .file span {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    width: 4rem;
+    height: 4rem;
+    background: var(--bubble);
+    color: var(--muted);
+    font-size: 0.625rem;
+    padding: 0;
+    border-radius: 10px;
+  }
+  section {
+    border-top: 1px solid var(--line);
+    padding: 4rem 0;
+  }
+  h2 {
+    font-weight: 600;
+    font-size: 1.5rem;
+    line-height: 1.3;
+    margin: 0 0 2rem;
+  }
+  h3 {
+    font-size: 1rem;
+    letter-spacing: -0.01em;
+    margin: 0 0 0.5rem;
+  }
+  .prose p {
+    margin-bottom: 1rem;
+  }
+  .prose h3 {
+    margin-top: 2.5rem;
+  }
+  .prose h3:first-of-type {
+    margin-top: 0;
+  }
+  .who {
+    display: flex;
+    gap: 2rem;
+    align-items: start;
+  }
+  .face {
+    flex: none;
+    width: 8rem;
+    height: 8rem;
+    border-radius: 50%;
+    background: var(--bubble);
+  }
+  .note p {
+    max-width: 34rem;
+    margin-bottom: 1rem;
+  }
+  .note .fine {
+    font-size: 0.875rem;
+    margin: 1.5rem 0 0;
+  }
+  .item {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3rem;
+    align-items: center;
+    margin-bottom: 3.5rem;
+  }
+  .item:last-child {
+    margin-bottom: 0;
+  }
+  .items > .item:nth-child(even) .fig {
+    order: -1;
+  }
+  .fig {
+    width: 100%;
+    height: auto;
+    color: var(--accent);
+  }
+  ol {
+    list-style: none;
+    counter-reset: step;
+    margin: 0;
+    padding: 0;
+  }
+  ol > li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3rem;
+    align-items: center;
+    margin-bottom: 3rem;
+  }
+  ol > li:last-child {
+    margin-bottom: 0;
+  }
+  ol > li > p {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0;
+  }
+  ol > li > p::before {
+    content: counter(step) ".";
+    color: var(--muted);
+  }
+  ol > li .chat {
+    margin: 0;
+  }
+  .uses {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1.5rem;
+  }
+  .uses .chat {
+    margin: 0;
+  }
+  .uses .chat span {
+    max-width: 100%;
+  }
+  @media (max-width: 44rem) {
+    ol > li,
+    .item {
+      grid-template-columns: 1fr;
+      gap: 1.25rem;
+    }
+    .items > .item:nth-child(even) .fig {
+      order: 0;
+    }
+    .uses {
+      grid-template-columns: 1fr;
+    }
+    .who {
+      gap: 1.5rem;
+    }
+    .face {
+      width: 5rem;
+      height: 5rem;
+    }
+    section {
+      padding: 3rem 0 3.5rem;
+    }
+  }
+</style>
+{{end}} {{define "body"}}
+<div class="wrap">
+  <h1>Walk into the exam knowing you'll pass.</h1>
+  <p class="lead">
+    Your AI uses Knowlark MCP to quiz you. Knowlark resurfaces knowledge just
+    before you forget. Study less. Remember more.
+  </p>
+
+  <a class="btn" href="/login">Get started</a>
+  <p class="fine">100 questions free. Then $7 a month.</p>
+
+  <div class="chat">
+    <h2>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        stroke-width="2.4"
+        stroke-linecap="round"
+      >
+        <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+      </svg>
+      AI
+    </h2>
+    <p class="you file">
+      <span>
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
+          />
+          <path d="M14 3v4h4" />
+        </svg>
+        chapter.pdf
+      </span>
+    </p>
+    <p class="you">
+      <span>Add this chapter on photosynthesis to Knowlark.</span>
+    </p>
+    <p class="ai"><span>Added a topic to Knowlark.</span></p>
+    <p class="you"><span>Quiz me.</span></p>
+    <p class="ai">
+      <span>Plants release oxygen. Where does the oxygen come from?</span>
+    </p>
+    <p class="you">
+      <span>From water. The plant splits water molecules.</span>
+    </p>
+    <p class="ai">
+      <span>Correct. Another?</span>
+    </p>
+  </div>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>How Knowlark works</h2>
+    <ol>
+      <li>
+        <p>Connect Claude, ChatGPT, Cursor, or any AI to Knowlark MCP.</p>
+        <div class="chat">
+          <p class="you"><span>Add the Knowlark MCP server.</span></p>
+          <p class="ai"><span>Connected to Knowlark.</span></p>
+        </div>
+      </li>
+      <li>
+        <p>
+          Paste learning material, or have your AI search the web, then tell
+          your AI to save the material to Knowlark.
+        </p>
+        <div class="chat">
+          <p class="you file">
+            <span>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
+                />
+                <path d="M14 3v4h4" />
+              </svg>
+              chapter.pdf
+            </span>
+          </p>
+          <p class="you">
+            <span>Add this chapter on photosynthesis to Knowlark.</span>
+          </p>
+          <p class="ai"><span>Added a topic to Knowlark.</span></p>
+        </div>
+      </li>
+      <li>
+        <p>
+          Ask your AI to quiz you. Knowlark picks what to ask and tracks what
+          you know.
+        </p>
+        <div class="chat">
+          <p class="you"><span>Quiz me.</span></p>
+          <p class="ai">
+            <span>Plants release oxygen. Where does the oxygen come from?</span>
+          </p>
+          <p class="you">
+            <span>From water. The plant splits water molecules.</span>
+          </p>
+          <p class="ai"><span>Correct. Another?</span></p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wrap prose">
+    <h2>Why Knowlark?</h2>
+    <div class="items">
+      <div class="item">
+        <div>
+          <h3>The science</h3>
+          <p>
+            You forget most of what you read within a week. Rereading barely
+            helps.
+          </p>
+          <p>
+            Recalling knowledge works better, and spreading recalls across days
+            beats one sitting. Cognitive psychologists rate these as the only
+            two study techniques with strong evidence. Knowlark is built on
+            both.
+          </p>
+        </div>
+        <svg
+          class="fig"
+          viewBox="0 0 320 150"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        >
+          <path d="M20 130h280" stroke="var(--line)" />
+          <path
+            d="M20 25c20 70 40 93 280 101"
+            stroke="var(--muted)"
+            stroke-dasharray="4 6"
+          />
+          <path d="M20 25c16 35 28 45 48 49" />
+          <path d="M68 74V25c24 27 40 35 68 38" />
+          <path d="M136 63V25c40 20 64 25 100 27" />
+          <path d="M236 52V25c30 9 46 11 64 12" />
+          <circle cx="68" cy="25" r="3.5" fill="currentColor" />
+          <circle cx="136" cy="25" r="3.5" fill="currentColor" />
+          <circle cx="236" cy="25" r="3.5" fill="currentColor" />
+        </svg>
       </div>
-    </header>
-
-    <div class="wrap">
-      <h1>Walk into the exam knowing you'll pass.</h1>
-      <p class="lead">
-        Your AI uses Knowlark MCP to quiz you. Knowlark resurfaces knowledge
-        just before you forget. Study less. Remember more.
-      </p>
-
-      <a class="btn" href="/login">Get started</a>
-      <p class="fine">100 questions free. Then $7 a month.</p>
-
-      <div class="chat">
-        <h2>
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
+      <div class="item">
+        <div>
+          <h3>Enter, Knowlark</h3>
+          <p>
+            Knowlark makes you answer questions, which locks in knowledge for
+            life.
+          </p>
+          <p>
+            Knowlark uses successive relearning: recall a concept until you get
+            it right, then recall again days later.
+          </p>
+        </div>
+        <svg
+          class="fig"
+          viewBox="0 0 320 150"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        >
+          <path d="M20 105h280" stroke="var(--line)" />
+          <path d="M40 105q15-30 30 0" stroke="var(--muted)" />
+          <path d="M70 105q27-45 55 0" stroke="var(--muted)" />
+          <path d="M125 105q45-58 90 0" stroke="var(--muted)" />
+          <path d="M215 105q40-70 80 0" stroke="var(--muted)" />
+          <circle cx="40" cy="105" r="5" fill="currentColor" />
+          <circle cx="70" cy="105" r="5" fill="currentColor" />
+          <circle cx="125" cy="105" r="5" fill="currentColor" />
+          <circle cx="215" cy="105" r="5" fill="currentColor" />
+          <circle cx="295" cy="105" r="5" fill="currentColor" />
+        </svg>
+      </div>
+      <div class="item">
+        <div>
+          <h3>Funner than flashcards</h3>
+          <p>
+            Flashcards make you build a deck before you can start. Knowlark
+            generates novel questions on the fly.
+          </p>
+        </div>
+        <svg class="fig" viewBox="0 0 320 160">
+          <rect
+            x="20"
+            y="10"
+            width="150"
+            height="28"
+            rx="14"
+            fill="var(--bubble)"
+          />
+          <rect
+            x="150"
+            y="48"
+            width="150"
+            height="28"
+            rx="14"
+            fill="var(--accent)"
+          />
+          <path
+            d="M162 62l5 6 11-12"
+            fill="none"
+            stroke="var(--accent-fg)"
             stroke-width="2.4"
             stroke-linecap="round"
-          >
-            <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
-          </svg>
-          AI
-        </h2>
-        <p class="you file">
-          <span>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
-              />
-              <path d="M14 3v4h4" />
-            </svg>
-            chapter.pdf
-          </span>
-        </p>
-        <p class="you">
-          <span>Add this chapter on photosynthesis to Knowlark.</span>
-        </p>
-        <p class="ai"><span>Added a topic to Knowlark.</span></p>
-        <p class="you"><span>Quiz me.</span></p>
-        <p class="ai">
-          <span>Plants release oxygen. Where does the oxygen come from?</span>
-        </p>
-        <p class="you">
-          <span>From water. The plant splits water molecules.</span>
-        </p>
-        <p class="ai">
-          <span>Correct. Another?</span>
-        </p>
+            stroke-linejoin="round"
+          />
+          <rect
+            x="20"
+            y="86"
+            width="120"
+            height="28"
+            rx="14"
+            fill="var(--bubble)"
+          />
+          <rect
+            x="180"
+            y="124"
+            width="120"
+            height="28"
+            rx="14"
+            fill="var(--accent)"
+          />
+          <path
+            d="M192 138l5 6 11-12"
+            fill="none"
+            stroke="var(--accent-fg)"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
       </div>
     </div>
+  </div>
+</section>
 
-    <section>
-      <div class="wrap">
-        <h2>How Knowlark works</h2>
-        <ol>
-          <li>
-            <p>Connect Claude, ChatGPT, Cursor, or any AI to Knowlark MCP.</p>
-            <div class="chat">
-              <p class="you"><span>Add the Knowlark MCP server.</span></p>
-              <p class="ai"><span>Connected to Knowlark.</span></p>
-            </div>
-          </li>
-          <li>
-            <p>
-              Paste learning material, or have your AI search the web, then tell
-              your AI to save the material to Knowlark.
-            </p>
-            <div class="chat">
-              <p class="you file">
-                <span>
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
-                    />
-                    <path d="M14 3v4h4" />
-                  </svg>
-                  chapter.pdf
-                </span>
-              </p>
-              <p class="you">
-                <span>Add this chapter on photosynthesis to Knowlark.</span>
-              </p>
-              <p class="ai"><span>Added a topic to Knowlark.</span></p>
-            </div>
-          </li>
-          <li>
-            <p>
-              Ask your AI to quiz you. Knowlark picks what to ask and tracks
-              what you know.
-            </p>
-            <div class="chat">
-              <p class="you"><span>Quiz me.</span></p>
-              <p class="ai">
-                <span
-                  >Plants release oxygen. Where does the oxygen come from?</span
-                >
-              </p>
-              <p class="you">
-                <span>From water. The plant splits water molecules.</span>
-              </p>
-              <p class="ai"><span>Correct. Another?</span></p>
-            </div>
-          </li>
-        </ol>
-      </div>
-    </section>
+<section>
+  <div class="wrap">
+    <h2>Use cases</h2>
+    <ul class="uses">
+      <li class="chat">
+        <h2>Cloud certification</h2>
+        <p class="ai">
+          <span>
+            Which S3 storage class is cheapest for data you read once a year?
+          </span>
+        </p>
+      </li>
+      <li class="chat">
+        <h2>Medical school</h2>
+        <p class="ai">
+          <span>
+            Which nerve carries taste from the back third of the tongue?
+          </span>
+        </p>
+      </li>
+      <li class="chat">
+        <h2>JavaScript</h2>
+        <p class="ai">
+          <span>What does Promise.all do when one promise rejects?</span>
+        </p>
+      </li>
+      <li class="chat">
+        <h2>Bar exam</h2>
+        <p class="ai">
+          <span>What makes an offer irrevocable under the UCC?</span>
+        </p>
+      </li>
+      <li class="chat">
+        <h2>Spanish</h2>
+        <p class="ai">
+          <span>When do you use ser instead of estar?</span>
+        </p>
+      </li>
+      <li class="chat">
+        <h2>Codebase</h2>
+        <p class="ai">
+          <span
+            >Which service retries a failed payout, and how many times?</span
+          >
+        </p>
+      </li>
+    </ul>
+  </div>
+</section>
 
-    <section>
-      <div class="wrap prose">
-        <h2>Why Knowlark?</h2>
-        <div class="items">
-          <div class="item">
-            <div>
-              <h3>The science</h3>
-              <p>
-                You forget most of what you read within a week. Rereading barely
-                helps.
-              </p>
-              <p>
-                Recalling knowledge works better, and spreading recalls across
-                days beats one sitting. Cognitive psychologists rate these as
-                the only two study techniques with strong evidence. Knowlark is
-                built on both.
-              </p>
-            </div>
-            <svg
-              class="fig"
-              viewBox="0 0 320 150"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M20 130h280" stroke="var(--line)" />
-              <path
-                d="M20 25c20 70 40 93 280 101"
-                stroke="var(--muted)"
-                stroke-dasharray="4 6"
-              />
-              <path d="M20 25c16 35 28 45 48 49" />
-              <path d="M68 74V25c24 27 40 35 68 38" />
-              <path d="M136 63V25c40 20 64 25 100 27" />
-              <path d="M236 52V25c30 9 46 11 64 12" />
-              <circle cx="68" cy="25" r="3.5" fill="currentColor" />
-              <circle cx="136" cy="25" r="3.5" fill="currentColor" />
-              <circle cx="236" cy="25" r="3.5" fill="currentColor" />
-            </svg>
-          </div>
-          <div class="item">
-            <div>
-              <h3>Enter, Knowlark</h3>
-              <p>
-                Knowlark makes you answer questions, which locks in knowledge
-                for life.
-              </p>
-              <p>
-                Knowlark uses successive relearning: recall a concept until you
-                get it right, then recall again days later.
-              </p>
-            </div>
-            <svg
-              class="fig"
-              viewBox="0 0 320 150"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M20 105h280" stroke="var(--line)" />
-              <path d="M40 105q15-30 30 0" stroke="var(--muted)" />
-              <path d="M70 105q27-45 55 0" stroke="var(--muted)" />
-              <path d="M125 105q45-58 90 0" stroke="var(--muted)" />
-              <path d="M215 105q40-70 80 0" stroke="var(--muted)" />
-              <circle cx="40" cy="105" r="5" fill="currentColor" />
-              <circle cx="70" cy="105" r="5" fill="currentColor" />
-              <circle cx="125" cy="105" r="5" fill="currentColor" />
-              <circle cx="215" cy="105" r="5" fill="currentColor" />
-              <circle cx="295" cy="105" r="5" fill="currentColor" />
-            </svg>
-          </div>
-          <div class="item">
-            <div>
-              <h3>Funner than flashcards</h3>
-              <p>
-                Flashcards make you build a deck before you can start. Knowlark
-                generates novel questions on the fly.
-              </p>
-            </div>
-            <svg class="fig" viewBox="0 0 320 160">
-              <rect
-                x="20"
-                y="10"
-                width="150"
-                height="28"
-                rx="14"
-                fill="var(--bubble)"
-              />
-              <rect
-                x="150"
-                y="48"
-                width="150"
-                height="28"
-                rx="14"
-                fill="var(--accent)"
-              />
-              <path
-                d="M162 62l5 6 11-12"
-                fill="none"
-                stroke="var(--accent-fg)"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <rect
-                x="20"
-                y="86"
-                width="120"
-                height="28"
-                rx="14"
-                fill="var(--bubble)"
-              />
-              <rect
-                x="180"
-                y="124"
-                width="120"
-                height="28"
-                rx="14"
-                fill="var(--accent)"
-              />
-              <path
-                d="M192 138l5 6 11-12"
-                fill="none"
-                stroke="var(--accent-fg)"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </div>
-        </div>
+<section>
+  <div class="wrap note">
+    <h2>Why I built Knowlark</h2>
+    <div class="who">
+      <div class="face"></div>
+      <div>
+        <p>
+          I was trying to learn the payments code at work. I read it, and a week
+          later I could not remember it.
+        </p>
+        <p>
+          Rereading did not help. Being asked did. So I built Knowlark to quiz
+          me until the answers came without thinking.
+        </p>
+        <p class="fine">John Andrew Owen</p>
       </div>
-    </section>
+    </div>
+  </div>
+</section>
 
-    <section>
-      <div class="wrap">
-        <h2>Use cases</h2>
-        <ul class="uses">
-          <li class="chat">
-            <h2>Cloud certification</h2>
-            <p class="ai">
-              <span>
-                Which S3 storage class is cheapest for data you read once a
-                year?
-              </span>
-            </p>
-          </li>
-          <li class="chat">
-            <h2>Medical school</h2>
-            <p class="ai">
-              <span>
-                Which nerve carries taste from the back third of the tongue?
-              </span>
-            </p>
-          </li>
-          <li class="chat">
-            <h2>JavaScript</h2>
-            <p class="ai">
-              <span>What does Promise.all do when one promise rejects?</span>
-            </p>
-          </li>
-          <li class="chat">
-            <h2>Bar exam</h2>
-            <p class="ai">
-              <span>What makes an offer irrevocable under the UCC?</span>
-            </p>
-          </li>
-          <li class="chat">
-            <h2>Spanish</h2>
-            <p class="ai">
-              <span>When do you use ser instead of estar?</span>
-            </p>
-          </li>
-          <li class="chat">
-            <h2>Codebase</h2>
-            <p class="ai">
-              <span
-                >Which service retries a failed payout, and how many
-                times?</span
-              >
-            </p>
-          </li>
-        </ul>
-      </div>
-    </section>
-
-    <section>
-      <div class="wrap note">
-        <h2>Why I built Knowlark</h2>
-        <div class="who">
-          <div class="face"></div>
-          <div>
-            <p>
-              I was trying to learn the payments code at work. I read it, and a
-              week later I could not remember it.
-            </p>
-            <p>
-              Rereading did not help. Being asked did. So I built Knowlark to
-              quiz me until the answers came without thinking.
-            </p>
-            <p class="fine">John Andrew Owen</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="wrap">
-        <h2>Start today</h2>
-        <a class="btn" href="/login">Get started</a>
-        <p class="fine">100 questions free. Then $7 a month.</p>
-      </div>
-    </section>
-
-    <footer>
-      <div class="wrap">
-        <span>&copy; 2026 Knowlark</span>
-        <a href="mailto:john@adowen.com">Contact</a>
-        <a href="/privacy">Privacy</a>
-        <a href="/terms">Terms</a>
-      </div>
-    </footer>
-  </body>
-</html>
+<section>
+  <div class="wrap">
+    <h2>Start today</h2>
+    <a class="btn" href="/login">Get started</a>
+    <p class="fine">100 questions free. Then $7 a month.</p>
+  </div>
+</section>
+{{end}}

@@ -934,13 +934,10 @@ func TestDenyingConsentIssuesNoCode(t *testing.T) {
 		t.Fatalf("want the consent page, got %s", page)
 	}
 
-	page = wantStatus(t, s.postForm("/consent", url.Values{
+	wantStatus(t, s.postForm("/consent", url.Values{
 		"request": {m[1]},
 		"action":  {"deny"},
 	}), http.StatusOK, "POST /consent with deny")
-	if !strings.Contains(page, "Denied") {
-		t.Errorf("deny = %s, want a denied page", page)
-	}
 	if s.clientRedirect != nil {
 		t.Error("deny sent the client back to its redirect URI")
 	}

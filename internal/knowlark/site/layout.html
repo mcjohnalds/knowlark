@@ -1,0 +1,246 @@
+{{define "page"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{template "title" .}}</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d6b4f'/%3E%3Cpath d='M8 25c3-8.5 8-13 14-15' stroke='%23f3f1e9' stroke-width='5.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='24' cy='8' r='4.5' fill='%23f3f1e9'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --fg: #18201c;
+        --bg: #fcfbf7;
+        --muted: #5f6b64;
+        --line: #e4e1d6;
+        --bubble: #e8e4d8;
+        --accent: #1d6b4f;
+        --accent-fg: #fbfaf6;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fg: #e9e8e0;
+          --bg: #111715;
+          --muted: #93a09a;
+          --line: #29332f;
+          --bubble: #26312d;
+          --accent: #5fc499;
+          --accent-fg: #0c1512;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font:
+          16px/1.65 system-ui,
+          sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        flex: 1;
+      }
+      .wrap {
+        width: 100%;
+        max-width: 56rem;
+        margin: 0 auto;
+        padding: 0 1.5rem;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+      }
+      header .wrap {
+        display: flex;
+        justify-content: space-between;
+        height: 4rem;
+        align-items: center;
+      }
+      header a {
+        color: var(--muted);
+        font-size: 0.9375rem;
+        text-decoration: none;
+      }
+      header a:hover {
+        color: var(--fg);
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: inherit;
+        font-weight: 600;
+        font-size: 1.0625rem;
+        text-decoration: none;
+      }
+      .mark svg {
+        flex: none;
+        color: var(--accent);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        font-size: 0.875rem;
+      }
+      footer .wrap {
+        display: flex;
+        gap: 1.5rem;
+        min-height: 5rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      footer span {
+        color: var(--muted);
+        margin-right: auto;
+      }
+      footer a {
+        color: var(--muted);
+        font-weight: 500;
+        text-decoration: none;
+      }
+      footer a:hover {
+        color: var(--fg);
+      }
+      h1 {
+        font-weight: 600;
+        font-size: clamp(2rem, 5vw, 2.75rem);
+        line-height: 1.2;
+        text-wrap: balance;
+        max-width: 20ch;
+        margin: 4rem 0 1.25rem;
+      }
+      p {
+        margin: 0 0 2rem;
+      }
+      .lead {
+        color: var(--muted);
+        font-size: 1.125rem;
+        text-wrap: pretty;
+        max-width: 32rem;
+        margin-bottom: 2rem;
+      }
+      .fine {
+        color: var(--muted);
+        font-size: 0.875rem;
+        margin: 1rem 0 3.5rem;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .btn {
+        display: inline-block;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font: inherit;
+        font-weight: 600;
+        text-decoration: none;
+        padding: 0.75rem 1.75rem;
+        border: 0;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .btn.plain {
+        background: none;
+        color: var(--fg);
+        border: 1px solid var(--line);
+      }
+      form {
+        margin: 0 0 2rem;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.4rem;
+      }
+      input:not([type="hidden"]) {
+        display: block;
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.7rem 0.75rem;
+        width: 100%;
+        max-width: 24rem;
+        margin-bottom: 1.25rem;
+      }
+      dl {
+        margin: 0 0 2rem;
+      }
+      dt {
+        font-weight: 600;
+        margin-top: 1rem;
+      }
+      dd {
+        color: var(--muted);
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      code {
+        font-family: ui-monospace, monospace;
+        font-size: 0.875rem;
+      }
+      @media (max-width: 44rem) {
+        .wrap {
+          padding: 0 1.25rem;
+        }
+        h1 {
+          margin-top: 3.5rem;
+        }
+      }
+    </style>
+    {{block "styles" .}}{{end}}
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <a class="mark" href="/">
+          <svg
+            width="26"
+            height="26"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4"
+            stroke-linecap="round"
+          >
+            <path d="M5 19c2.5-6.5 6-10 11-11.5" />
+            <circle
+              cx="18.5"
+              cy="6"
+              r="3.4"
+              fill="currentColor"
+              stroke="none"
+            />
+          </svg>
+          Knowlark
+        </a>
+        <a href="/login">Sign in</a>
+      </div>
+    </header>
+
+    <main>{{template "body" .}}</main>
+
+    <footer>
+      <div class="wrap">
+        <span>&copy; 2026 Knowlark</span>
+        <a href="mailto:john@adowen.com">Contact</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </div>
+    </footer>
+  </body>
+</html>
+{{end}}

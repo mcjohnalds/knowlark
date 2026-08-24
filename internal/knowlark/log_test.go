@@ -94,7 +94,7 @@ func TestRequestLogs(t *testing.T) {
 	want := []string{
 		"request request_method=GET request_path=/login request_status=200",
 		"request request_method=GET request_path=/login/nope " +
-			"request_status=404",
+			"error=page not found request_status=404",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)

@@ -6,22 +6,18 @@ import (
 )
 
 //go:embed site/index.html
-var indexPage []byte
+var indexPageContent string
 
-//go:embed site/404.html
-var notFoundPage []byte
+var indexTmpl = newPageTemplate("index", indexPageContent)
 
 func handleSite(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		writeSitePage(w, http.StatusNotFound, notFoundPage)
+		renderErrorPage(w, r, http.StatusNotFound, "page not found")
 		return
 	}
-	writeSitePage(w, http.StatusOK, indexPage)
-}
-
-func writeSitePage(w http.ResponseWriter, status int, page []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.WriteHeader(status)
-	w.Write(page)
+	if err := writePage(
+		w, http.StatusOK, publicCacheControl, indexTmpl, nil,
+	); err != nil {
+		addLog(r.Context(), "error", err.Error())
+	}
 }

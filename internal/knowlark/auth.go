@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"math/big"
 	"net"
@@ -52,7 +51,7 @@ const (
 	oneTimePasswordLifetime    = 10 * time.Minute
 	maxOneTimePasswordAttempts = 5
 
-	unavailableMessage = "Knowlark is unavailable. Try again."
+	unavailableMessage = "Something broke on our side. Try again in a minute."
 )
 
 var (
@@ -137,8 +136,7 @@ func (a *authServer) withAuthenticateMiddleware(
 			return
 		}
 		if err != nil {
-			a.failPage(w, r, http.StatusServiceUnavailable,
-				unavailableMessage, err)
+			renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		addLog(r.Context(), "request_user_id", c.userId.String())
@@ -224,9 +222,7 @@ func (a *authServer) withRequireMethodMiddleware(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != method {
-			a.failPage(
-				w, r, http.StatusMethodNotAllowed, "Method not allowed.", nil,
-			)
+			renderErrorPage(w, r, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		next(w, r)
@@ -256,18 +252,14 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	clientId := q.Get("client_id")
 	client, err := a.fetchClientDoc(r.Context(), clientId)
 	if err != nil {
-		a.failPage(w, r, http.StatusBadRequest,
-			"Cannot read the client metadata document.", err)
+		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirectURI(client.RedirectURIs, redirect) {
-		a.failPage(
-			w, r, http.StatusBadRequest, "Unlisted redirect_uri.",
-			fmt.Errorf(
-				"redirect_uri %q is not listed for %s", redirect, clientId,
-			),
-		)
+		renderErrorPage(w, r, http.StatusBadRequest, fmt.Sprintf(
+			"redirect_uri %q is not listed for %s", redirect, clientId,
+		))
 		return
 	}
 
@@ -312,7 +304,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	user := session.userId
 	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	if !allowed {
@@ -337,7 +329,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	to, _ := url.Parse(redirect)
@@ -354,25 +346,22 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	session, ok := getCredential(r.Context())
 	if !ok || session.kind != "session" {
-		a.failPage(w, r, http.StatusUnauthorized,
-			"You are signed out. Start again.", nil)
+		renderErrorPage(w, r, http.StatusUnauthorized, "not signed in")
 		return
 	}
 	user := session.userId
 	req, err := a.parseClaims(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
-		a.failPage(
-			w, r, http.StatusBadRequest, "Form expired. Start again.", nil,
-		)
+		renderErrorPage(w, r, http.StatusBadRequest, "bad consent request")
 		return
 	}
 	if r.FormValue("action") != "approve" {
-		renderMessagePage(w, http.StatusOK, "Denied. Close this page.")
+		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
 	err = authorizeClient(r.Context(), a.pool, user, req.Client)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
@@ -509,12 +498,12 @@ func (a *authServer) handleSendOneTimePassword(
 			ExpiresAt:    time.Now().Add(oneTimePasswordLifetime),
 		})
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
@@ -528,14 +517,11 @@ func (a *authServer) handleVerifyOneTimePassword(
 ) {
 	req, err := a.parseClaims(r.FormValue("request"), "login")
 	if err != nil {
-		a.failPage(
-			w, r, http.StatusBadRequest, "Sign in expired. Start again.", err,
-		)
+		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !sameNonce(r, req.Nonce) {
-		a.failPage(w, r, http.StatusBadRequest,
-			"Sign in did not start in this browser. Start again.", nil)
+		renderErrorPage(w, r, http.StatusBadRequest, "wrong browser")
 		return
 	}
 
@@ -548,12 +534,11 @@ func (a *authServer) handleVerifyOneTimePassword(
 			Now:          time.Now(),
 		})
 	if errors.Is(err, errInvalidOneTimePassword) {
-		a.failPage(w, r, http.StatusBadRequest,
-			"That one-time password is wrong or too old. Start again.", err)
+		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	a.startSession(w, r, req.EmailAddress, req.Return)
@@ -572,7 +557,7 @@ func (a *authServer) startSession(
 ) {
 	user, err := ensureUser(r.Context(), a.pool, emailAddress)
 	if err != nil {
-		a.failPage(w, r, http.StatusServiceUnavailable, unavailableMessage, err)
+		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	addLog(r.Context(), "user_id", user.String())
@@ -594,83 +579,29 @@ func (a *authServer) startSession(
 	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
 }
 
-const pageLayout = `
-{{define "page"}}
-	<!doctype html>
-	<html lang="en">
-	  <head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>{{template "title" .}}</title>
-		<style>
-		  body {
-			font:
-			  16px/1.5 system-ui,
-			  sans-serif;
-			margin: 0 auto;
-			max-width: 32rem;
-			padding: 3rem 1rem;
-		  }
-		  dt {
-			font-weight: 600;
-			margin-top: 1rem;
-		  }
-		  dd {
-			margin: 0;
-			overflow-wrap: anywhere;
-		  }
-		  button {
-			font: inherit;
-			padding: 0.5rem 1.25rem;
-			margin-right: 0.5rem;
-		  }
-		  input {
-			font: inherit;
-			padding: 0.5rem;
-			width: 100%;
-			box-sizing: border-box;
-			margin-bottom: 1rem;
-		  }
-		</style>
-	  </head>
-	  <body>{{template "body" .}}</body>
-	</html>
-{{end}}
-`
-
-func newPageTemplate(name, content string) *template.Template {
-	return template.Must(template.New(name).Parse(pageLayout + content))
-}
-
-func writePage(
-	w http.ResponseWriter, status int, t *template.Template, data any,
-) error {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.WriteHeader(status)
-	return t.ExecuteTemplate(w, "page", data)
-}
-
 var emailAddressTmpl = newPageTemplate("address", `
-{{define "title"}}Sign in to Knowlark{{end}}
+{{define "title"}}Sign in &mdash; Knowlark{{end}}
 {{define "body"}}
-	<h1>Sign in to Knowlark</h1>
-	<p>
-	  Enter your email address. Knowlark emails you a six digit one-time password.
-	</p>
-	<form method="post" action="/login">
-	  <input type="hidden" name="next" value="{{.Next}}" />
-	  <label for="email_address">Email address</label>
-	  <input
-		id="email_address"
-		type="email"
-		name="email_address"
-		autocomplete="email"
-		autofocus
-		required
-	  />
-	  <button>Send the one-time password</button>
-	</form>
+	<div class="wrap">
+	  <h1>Sign in to Knowlark</h1>
+	  <p class="lead">
+		Enter your email address. Knowlark emails you a six digit one-time
+		password.
+	  </p>
+	  <form method="post" action="/login">
+		<input type="hidden" name="next" value="{{.Next}}" />
+		<label for="email_address">Email address</label>
+		<input
+		  id="email_address"
+		  type="email"
+		  name="email_address"
+		  autocomplete="email"
+		  autofocus
+		  required
+		/>
+		<button class="btn">Send the one-time password</button>
+	  </form>
+	</div>
 {{end}}
 `)
 
@@ -678,38 +609,43 @@ func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
 	data := struct{ Next string }{next}
-	if err := writePage(w, http.StatusOK, emailAddressTmpl, data); err != nil {
+	err := writePage(
+		w, http.StatusOK, privateCacheControl, emailAddressTmpl, data,
+	)
+	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
 }
 
 var oneTimePasswordTmpl = newPageTemplate("password", `
-{{define "title"}}Enter your one-time password{{end}}
+{{define "title"}}One-time password &mdash; Knowlark{{end}}
 {{define "body"}}
-	<h1>Enter your one-time password</h1>
-	<p>
-	  Knowlark emailed a six digit one-time password to
-	  <strong>{{.EmailAddress}}</strong>.
-	</p>
-	<form method="post" action="/login/verify">
-	  <input type="hidden" name="request" value="{{.Request}}" />
-	  <label for="one_time_password">One-time password</label>
-	  <input
-		id="one_time_password"
-		type="text"
-		name="one_time_password"
-		inputmode="numeric"
-		autocomplete="one-time-code"
-		autofocus
-		required
-	  />
-	  <button>Sign in</button>
-	</form>
-	<form method="post" action="/login">
-	  <input type="hidden" name="next" value="{{.Next}}" />
-	  <input type="hidden" name="email_address" value="{{.EmailAddress}}" />
-	  <button>Send another one-time password</button>
-	</form>
+	<div class="wrap">
+	  <h1>Enter your one-time password</h1>
+	  <p class="lead">
+		Knowlark emailed a six digit one-time password to
+		<strong>{{.EmailAddress}}</strong>.
+	  </p>
+	  <form method="post" action="/login/verify">
+		<input type="hidden" name="request" value="{{.Request}}" />
+		<label for="one_time_password">One-time password</label>
+		<input
+		  id="one_time_password"
+		  type="text"
+		  name="one_time_password"
+		  inputmode="numeric"
+		  autocomplete="one-time-code"
+		  autofocus
+		  required
+		/>
+		<button class="btn">Sign in</button>
+	  </form>
+	  <form method="post" action="/login">
+		<input type="hidden" name="next" value="{{.Next}}" />
+		<input type="hidden" name="email_address" value="{{.EmailAddress}}" />
+		<button class="btn plain">Send another one-time password</button>
+	  </form>
+	</div>
 {{end}}
 `)
 
@@ -738,36 +674,44 @@ func (a *authServer) renderOneTimePasswordPage(
 	data := struct{ EmailAddress, Next, Request string }{
 		in.emailAddress, in.next, request,
 	}
-	err := writePage(w, http.StatusOK, oneTimePasswordTmpl, data)
+	err := writePage(
+		w, http.StatusOK, privateCacheControl, oneTimePasswordTmpl, data,
+	)
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
 }
 
 var consentTmpl = newPageTemplate("consent", `
-{{define "title"}}Authorize {{.Client}}{{end}}
+{{define "title"}}Authorize {{.Client}} &mdash; Knowlark{{end}}
 {{define "body"}}
-	<h1>Authorize {{.Client}}</h1>
-	<p><strong>{{.Client}}</strong> wants to use Knowlark as you.</p>
-	<dl>
-	  <dt>It will be able to</dt>
-	  <dd>
-		Read, add, change, and delete your topics, and record your quiz
-		attempts.
-	  </dd>
-	  <dt>It will not be able to</dt>
-	  <dd>See your email address, or reach anything else in your account.</dd>
-	  <dt>It identifies itself as</dt>
-	  <dd><code>{{.ClientId}}</code></dd>
-	  <dt>After you approve, you go to</dt>
-	  <dd><code>{{.Redirect}}</code></dd>
-	</dl>
-	<p>Approve this only if you just asked {{.Client}} to connect to Knowlark.</p>
-	<form method="post" action="/consent">
-	  <input type="hidden" name="request" value="{{.Request}}" />
-	  <button name="action" value="approve">Approve</button>
-	  <button name="action" value="deny">Deny</button>
-	</form>
+	<div class="wrap">
+	  <h1>Authorize {{.Client}}</h1>
+	  <p class="lead">
+		<strong>{{.Client}}</strong> wants to use Knowlark as you.
+	  </p>
+	  <dl>
+		<dt>It will be able to</dt>
+		<dd>
+		  Read, add, change, and delete your topics, and record your quiz
+		  attempts.
+		</dd>
+		<dt>It will not be able to</dt>
+		<dd>See your email address, or reach anything else in your account.</dd>
+		<dt>It identifies itself as</dt>
+		<dd><code>{{.ClientId}}</code></dd>
+		<dt>After you approve, you go to</dt>
+		<dd><code>{{.Redirect}}</code></dd>
+	  </dl>
+	  <p>
+		Approve this only if you just asked {{.Client}} to connect to Knowlark.
+	  </p>
+	  <form method="post" action="/consent">
+		<input type="hidden" name="request" value="{{.Request}}" />
+		<button class="btn" name="action" value="approve">Approve</button>
+		<button class="btn plain" name="action" value="deny">Deny</button>
+	  </form>
+	</div>
 {{end}}
 `)
 
@@ -792,30 +736,10 @@ func (a *authServer) renderConsentPage(
 	data := struct{ Client, ClientId, Redirect, Request string }{
 		in.name, in.client, in.redirect, req,
 	}
-	if err := writePage(w, http.StatusOK, consentTmpl, data); err != nil {
+	err := writePage(w, http.StatusOK, privateCacheControl, consentTmpl, data)
+	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 	}
-}
-
-var messageTmpl = newPageTemplate("message", `
-{{define "title"}}Knowlark{{end}}
-{{define "body"}}
-	<p>{{.Message}}</p>
-{{end}}
-`)
-
-func renderMessagePage(w http.ResponseWriter, status int, msg string) {
-	writePage(w, status, messageTmpl, struct{ Message string }{msg})
-}
-
-func (a *authServer) failPage(
-	w http.ResponseWriter, r *http.Request, status int, msg string, cause error,
-) {
-	if cause == nil {
-		cause = errors.New(msg)
-	}
-	addLog(r.Context(), "error", cause.Error())
-	renderMessagePage(w, status, msg)
 }
 
 type failOAuthOptions struct {
@@ -851,7 +775,7 @@ func (a *authServer) failRedirect(
 	addLog(r.Context(), "error", in.errorCode+": "+in.desc)
 	to, err := url.Parse(in.redirect)
 	if err != nil {
-		renderMessagePage(w, http.StatusBadRequest, in.desc)
+		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	v := to.Query()
