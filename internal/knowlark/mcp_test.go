@@ -593,8 +593,10 @@ func TestAttemptTools(t *testing.T) {
 	exhaustTopic(t, cs, topicId)
 
 	want := fmt.Sprintf(
-		`{"attempts":[{"attempt_id":%q,"question":"qfalse"},`+
-			`{"attempt_id":%q,"question":"qtrue"}]}`, failedId, passedId)
+		`{"attempts":[`+
+			`{"attempt_id":%q,"question":"qfalse","correct":false},`+
+			`{"attempt_id":%q,"question":"qtrue","correct":true}]}`,
+		failedId, passedId)
 	if got := resultText(t, callTool(t, cs, "attempt_list",
 		map[string]any{"concept_id": conceptId})); got != want {
 		t.Fatalf("attempt list = %s, want %s", got, want)

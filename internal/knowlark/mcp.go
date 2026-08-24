@@ -658,6 +658,7 @@ type attemptListIn struct {
 type attemptOut struct {
 	AttemptId string `json:"attempt_id"`
 	Question  string `json:"question"`
+	Correct   bool   `json:"correct"`
 }
 
 func (m *mcpServer) handleAttemptListToolCall(
@@ -678,7 +679,7 @@ func (m *mcpServer) handleAttemptListToolCall(
 	}
 	out := []attemptOut{}
 	for _, a := range attempts {
-		out = append(out, attemptOut{a.Id.String(), a.Question})
+		out = append(out, attemptOut{a.Id.String(), a.Question, a.Correct})
 	}
 	return createTextResult(marshalJSON(struct {
 		Attempts []attemptOut `json:"attempts"`
@@ -1035,6 +1036,7 @@ func createAttempt(
 type listAttemptsResult struct {
 	Id       uuid.UUID
 	Question string
+	Correct  bool
 }
 
 func listAttempts(
@@ -1048,7 +1050,7 @@ func listAttempts(
 			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
 		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
-			SELECT id, question FROM attempts
+			SELECT id, question, correct FROM attempts
 			WHERE concept_id = @concept_id
 			ORDER BY created_at, id
 		`, pgx.NamedArgs{"concept_id": conceptId})
