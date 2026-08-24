@@ -8,11 +8,14 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
+
+env:
+  AWS_REGION: us-west-2
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: >-
+      codebuild-knowlark-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,10 +35,5 @@ jobs:
       - run: npm install --global prettier@3.9.6
 
       - run: go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
-
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
-          aws-region: us-west-2
 
       - run: ./deploy-app.sh
