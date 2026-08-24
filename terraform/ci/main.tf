@@ -79,7 +79,6 @@ resource "aws_cloudwatch_log_group" "ci" {
 resource "aws_codebuild_project" "ci" {
   name                   = "knowlark-ci"
   service_role           = aws_iam_role.ci.arn
-  build_timeout          = 30
   concurrent_build_limit = 1
 
   source {
@@ -93,9 +92,9 @@ resource "aws_codebuild_project" "ci" {
   }
 
   environment {
-    type         = "ARM_CONTAINER"
-    compute_type = "BUILD_GENERAL1_LARGE"
-    image        = "aws/codebuild/amazonlinux-aarch64-standard:3.0"
+    type         = "ARM_LAMBDA_CONTAINER"
+    compute_type = "BUILD_LAMBDA_10GB"
+    image        = "aws/codebuild/amazonlinux-aarch64-lambda-standard:nodejs24"
 
     environment_variable {
       name  = "STATE_BUCKET"

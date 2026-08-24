@@ -7,11 +7,13 @@ terraform_version=1.15.8
 shfmt_version=3.13.1
 prettier_version=3.9.6
 
+cache_dir=/tmp/cache
+
 # Use same flags for Go vet, test, and build so they all share the same cache.
-GOROOT=/cache/go
-GOCACHE=/cache/go-build
-GOMODCACHE=/cache/go-mod
-PATH=/cache/bin:/cache/go/bin:$PATH
+GOROOT=$cache_dir/go
+GOCACHE=$cache_dir/go-build
+GOMODCACHE=$cache_dir/go-mod
+PATH=$cache_dir/bin:$cache_dir/go/bin:$PATH
 CGO_ENABLED=0
 GOFLAGS=-trimpath
 export GOROOT GOCACHE GOMODCACHE PATH CGO_ENABLED GOFLAGS
@@ -24,41 +26,41 @@ cache_url() {
   versions="$1 $terraform_version $shfmt_version $prettier_version"
   key=$(printf '%s\n' "$versions" | cat - go.mod go.sum | sha256sum |
     cut -c1-16) || return 1
-  echo "s3://$BUILD_BUCKET/cache/toolchain-$key.tzst"
+  echo "s3://$BUILD_BUCKET/cache/toolchain-$key.tgz"
 }
 
 restore_cache() {
-  aws s3 cp "$1" - | tar -C / -x --zstd
+  aws s3 cp "$1" - | tar -C /tmp -xz
 }
 
 save_cache() {
   echo "Saving the toolchain cache to $1."
-  tar -C / -c --zstd cache | aws s3 cp - "$1" >/dev/null
+  tar -C /tmp -cz cache | aws s3 cp - "$1" >/dev/null
 }
 
 build_cache() {
-  rm -rf /cache || return 1
-  mkdir -p /cache/bin "$GOCACHE" "$GOMODCACHE" || return 1
+  rm -rf "$cache_dir" || return 1
+  mkdir -p "$cache_dir/bin" "$GOCACHE" "$GOMODCACHE" || return 1
 
-  fetch "https://go.dev/dl/go$1.linux-arm64.tar.gz" | tar -C /cache -xz ||
-    return 1
+  fetch "https://go.dev/dl/go$1.linux-arm64.tar.gz" |
+    tar -C "$cache_dir" -xz || return 1
 
   release=https://releases.hashicorp.com/terraform/$terraform_version
   file=terraform_${terraform_version}_linux_arm64.zip
   fetch -o /tmp/terraform.zip "$release/$file" || return 1
-  unzip -qod /cache/bin /tmp/terraform.zip || return 1
+  unzip -qod "$cache_dir/bin" /tmp/terraform.zip || return 1
 
   release=https://github.com/mvdan/sh/releases/download/v$shfmt_version
   file=shfmt_v${shfmt_version}_linux_arm64
-  fetch -o /cache/bin/shfmt "$release/$file" || return 1
-  chmod +x /cache/bin/shfmt || return 1
+  fetch -o "$cache_dir/bin/shfmt" "$release/$file" || return 1
+  chmod +x "$cache_dir/bin/shfmt" || return 1
 
-  npm install --prefix /cache/prettier --no-fund --no-audit \
+  npm install --prefix "$cache_dir/prettier" --no-fund --no-audit \
     "prettier@$prettier_version" >/dev/null || return 1
-  bin=/cache/prettier/node_modules/prettier/bin/prettier.cjs
-  printf '#!/bin/sh\nexec node %s "$@"\n' "$bin" >/cache/bin/prettier ||
-    return 1
-  chmod +x /cache/bin/prettier || return 1
+  bin=$cache_dir/prettier/node_modules/prettier/bin/prettier.cjs
+  printf '#!/bin/sh\nexec node %s "$@"\n' "$bin" \
+    >"$cache_dir/bin/prettier" || return 1
+  chmod +x "$cache_dir/bin/prettier" || return 1
 
   go mod download && go build ./...
 }
