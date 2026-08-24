@@ -1,0 +1,41 @@
+name: ci
+
+on: push
+
+concurrency:
+  group: ci
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - run: npm install --global prettier@3.9.6
+
+      - run: go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
+          aws-region: us-west-2
+
+      - run: ./deploy-app.sh

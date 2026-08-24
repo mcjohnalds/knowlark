@@ -22,26 +22,28 @@ learning to study efficiently.
 If Route 53 has no `sandbox.adowen.com` hosted zone, create one. Then add the
 name servers of that zone to `adowen.com`.
 
-Deploy CI and app:
+Create the role that GitHub Actions assumes:
 
 ```
-AWS_PROFILE=sandbox ./deploy-ci.sh
-AWS_PROFILE=sandbox ./deploy-app-via-ci.sh
+AWS_PROFILE=sandbox ./create-ci-role.sh
 ```
 
-## Deploy CI
+## Run tests
+
+Push to a feature branch to let CI run tests.
+
+## Deploy the app
+
+Push to `main` to let CI deploy the app.
+
+## Run locally
 
 ```
-AWS_PROFILE=sandbox ./deploy-ci.sh
+AWS_PROFILE=sandbox ./dev.sh 8080
 ```
 
-## Deploy app
-
-```
-AWS_PROFILE=sandbox ./deploy-app-via-ci.sh
-```
-
-This also runs the tests.
+This starts the main server locally. It connects to the sandbox DSQL cluster.
+Instead of sending emails via SES, it just logs.
 
 ## Ops
 
@@ -69,5 +71,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Function names must be actions, not things.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
-- Do not run Knowlark locally.
 - Do not copy implementation code from Foo into TestFoo.

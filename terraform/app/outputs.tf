@@ -26,6 +26,10 @@ output "main_cluster_endpoint" {
   value = local.main_dsql
 }
 
+output "test_cluster_endpoint" {
+  value = local.test_dsql
+}
+
 output "test_bucket" {
   value = aws_s3_bucket.test.bucket
 }

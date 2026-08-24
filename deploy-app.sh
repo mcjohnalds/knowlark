@@ -3,82 +3,84 @@ set -o pipefail
 
 . "$(dirname "$0")/lib.sh" || exit 1
 
-terraform_version=1.15.8
-shfmt_version=3.13.1
-prettier_version=3.9.6
-
-cache_dir=/tmp/cache
-
-# Use same flags for Go vet, test, and build so they all share the same cache.
-GOROOT=$cache_dir/go
-GOCACHE=$cache_dir/go-build
-GOMODCACHE=$cache_dir/go-mod
-PATH=$cache_dir/bin:$cache_dir/go/bin:$PATH
 CGO_ENABLED=0
 GOFLAGS=-trimpath
-export GOROOT GOCACHE GOMODCACHE PATH CGO_ENABLED GOFLAGS
+export CGO_ENABLED GOFLAGS
 
-fetch() {
-  curl -sSfL --retry 10 --retry-all-errors "$@"
+create_state_bucket() {
+  if ! aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; then
+    echo "Creating s3://$1 for the Terraform state."
+    aws s3api create-bucket --bucket "$1" \
+      --create-bucket-configuration "LocationConstraint=$AWS_REGION" \
+      >/dev/null || return 1
+  fi
+
+  aws s3api put-bucket-versioning --bucket "$1" \
+    --versioning-configuration Status=Enabled || return 1
+
+  public_access=$(
+    cat <<'JSON'
+{
+  "BlockPublicAcls": true,
+  "IgnorePublicAcls": true,
+  "BlockPublicPolicy": true,
+  "RestrictPublicBuckets": true
 }
+JSON
+  )
 
-cache_url() {
-  versions="$1 $terraform_version $shfmt_version $prettier_version"
-  key=$(printf '%s\n' "$versions" | cat - go.mod go.sum | sha256sum |
-    cut -c1-16) || return 1
-  echo "s3://$BUILD_BUCKET/cache/toolchain-$key.tgz"
+  aws s3api put-public-access-block --bucket "$1" \
+    --public-access-block-configuration "$public_access" || return 1
+
+  lifecycle=$(
+    cat <<'JSON'
+{
+  "Rules": [
+    {
+      "ID": "expire-old-state-versions",
+      "Status": "Enabled",
+      "Filter": {},
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 30,
+        "NewerNoncurrentVersions": 10
+      },
+      "AbortIncompleteMultipartUpload": {
+        "DaysAfterInitiation": 7
+      }
+    }
+  ]
 }
+JSON
+  )
 
-restore_cache() {
-  aws s3 cp "$1" - | tar -C /tmp -xz
-}
-
-save_cache() {
-  echo "Saving the toolchain cache to $1."
-  tar -C /tmp -cz cache | aws s3 cp - "$1" >/dev/null
-}
-
-build_cache() {
-  rm -rf "$cache_dir" || return 1
-  mkdir -p "$cache_dir/bin" "$GOCACHE" "$GOMODCACHE" || return 1
-
-  fetch "https://go.dev/dl/go$1.linux-arm64.tar.gz" |
-    tar -C "$cache_dir" -xz || return 1
-
-  release=https://releases.hashicorp.com/terraform/$terraform_version
-  file=terraform_${terraform_version}_linux_arm64.zip
-  fetch -o /tmp/terraform.zip "$release/$file" || return 1
-  unzip -qod "$cache_dir/bin" /tmp/terraform.zip || return 1
-
-  release=https://github.com/mvdan/sh/releases/download/v$shfmt_version
-  file=shfmt_v${shfmt_version}_linux_arm64
-  fetch -o "$cache_dir/bin/shfmt" "$release/$file" || return 1
-  chmod +x "$cache_dir/bin/shfmt" || return 1
-
-  npm install --prefix "$cache_dir/prettier" --no-fund --no-audit \
-    "prettier@$prettier_version" >/dev/null || return 1
-  bin=$cache_dir/prettier/node_modules/prettier/bin/prettier.cjs
-  printf '#!/bin/sh\nexec node %s "$@"\n' "$bin" \
-    >"$cache_dir/bin/prettier" || return 1
-  chmod +x "$cache_dir/bin/prettier" || return 1
-
-  go mod download && go build ./...
+  aws s3api put-bucket-lifecycle-configuration --bucket "$1" \
+    --lifecycle-configuration "$lifecycle" || return 1
 }
 
 init_terraform() {
   terraform -chdir="terraform/$1" init -input=false \
-    -backend-config="bucket=$STATE_BUCKET" \
+    -backend-config="bucket=$state_bucket" \
     -backend-config="region=$AWS_REGION"
 }
 
 apply_terraform() {
-  terraform -chdir="terraform/$1" apply -input=false -auto-approve \
+  root=$1
+  shift
+  echo "Applying terraform/$root."
+  terraform -chdir="terraform/$root" apply -input=false -auto-approve \
+    -var "region=$AWS_REGION" "$@"
+}
+
+plan_terraform() {
+  root=$1
+  echo "Planning terraform/$root."
+  terraform -chdir="terraform/$root" plan -input=false \
     -var "region=$AWS_REGION"
 }
 
 build_lambdas() {
-  for dir in cmd/*; do
-    name=${dir#cmd/}
+  for dir in cmd/lambdas/*; do
+    name=${dir#cmd/lambdas/}
     mkdir -p "build/$name" || return 1
     # -s -w drops the debug info. We do this to speed up the upload.
     GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" \
@@ -94,7 +96,7 @@ build_lambdas() {
 
 test_server() {
   TEST_CLUSTER_ENDPOINT=$(
-    terraform -chdir=terraform/test output -raw test_cluster_endpoint
+    terraform -chdir=terraform/app output -raw test_cluster_endpoint
   ) go test ./...
 }
 
@@ -128,27 +130,20 @@ report_deployment() {
   echo
 }
 
-go_version=$(awk '$1 == "go" { print $2; exit }' go.mod | grep .) ||
-  die "cannot read the Go version from go.mod"
+branch=$GITHUB_REF_NAME
+[ -n "$branch" ] || die "cannot read the branch"
 
-cache=$(cache_url "$go_version") || die "cannot build the cache key"
+account=$(aws sts get-caller-identity --query Account --output text) ||
+  die "cannot read the AWS account id"
+state_bucket=knowlark-tfstate-$account-$AWS_REGION
+
+create_state_bucket "$state_bucket" || die "cannot create the state bucket"
 
 mkdir -p build || die "cannot create the build directory"
-
-if restore_cache "$cache" >build/cache.log 2>&1; then
-  echo "Restored the toolchain from $cache."
-else
-  echo "No toolchain at $cache. Building it."
-  build_cache "$go_version" || die "cannot build the toolchain"
-  save_cache "$cache" || die "cannot save the toolchain"
-fi
 
 echo "Initializing terraform."
 
 # Terraform init is slow so we run in parallel.
-init_terraform test >build/terraform-test.log 2>&1 &
-test_pid=$!
-
 init_terraform app >build/terraform-app.log 2>&1 &
 app_pid=$!
 
@@ -168,24 +163,25 @@ node --test edge/ >build/edge-test.log 2>&1 || {
 
 build_lambdas || die "cannot build the lambdas"
 
-wait "$test_pid" || {
-  cat build/terraform-test.log >&2
-  die "cannot initialize terraform/test"
-}
-
 wait "$app_pid" || {
   cat build/terraform-app.log >&2
   die "cannot initialize terraform/app"
 }
 
-cat build/terraform-test.log build/terraform-app.log
+cat build/terraform-app.log
 
-echo "Applying terraform/test."
-apply_terraform test || die "cannot apply terraform/test"
+if [ "$branch" = main ]; then
+  apply_terraform app -target=aws_dsql_cluster.test ||
+    die "cannot create the test cluster"
+fi
 
 test_server || die "the server tests failed"
 
-echo "Applying terraform/app."
+if [ "$branch" != main ]; then
+  plan_terraform app || die "cannot plan terraform/app"
+  exit 0
+fi
+
 apply_terraform app || die "cannot apply terraform/app"
 
 echo "Migrating the database."
