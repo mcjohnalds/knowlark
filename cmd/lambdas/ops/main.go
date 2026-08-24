@@ -15,7 +15,7 @@ func main() {
 
 	dsqlHost := os.Getenv("DSQL_HOST")
 	if dsqlHost == "" {
-		log.Error("DSQL_HOST is empty")
+		log.Error("DSQL_HOST is missing")
 		os.Exit(1)
 	}
 
