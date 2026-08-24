@@ -15,7 +15,7 @@ func main() {
 
 	dsqlHost := os.Getenv("DSQL_HOST")
 	if dsqlHost == "" {
-		log.Error("DSQL_HOST not set")
+		log.Error("DSQL_HOST is not set")
 		os.Exit(1)
 	}
 
