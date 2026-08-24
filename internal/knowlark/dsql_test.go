@@ -207,8 +207,8 @@ func checkUserRows(t *testing.T, rows testUserRows, want int) {
 }
 
 func TestMigrateRerunsTheLastMigration(t *testing.T) {
-	// TestMigrateRerunsTheLastMigration must not run in parallel because the
-	// migration drops and recreates the tables that the other tests use.
+	// TestMigrateRerunsTheLastMigration must not run in parallel because it
+	// rewinds the shared schema version row that the other tests rely on.
 	pool := testDSQL(t)
 	ctx := context.Background()
 	log := NewLogger(io.Discard)
