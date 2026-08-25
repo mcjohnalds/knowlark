@@ -314,7 +314,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			name:     client.ClientName,
 			client:   clientId,
 			redirect: redirect,
-			returnTo: "/authorize?" + r.URL.RawQuery,
+			next:     "/authorize?" + r.URL.RawQuery,
 		})
 		return
 	}
@@ -365,7 +365,7 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	http.Redirect(w, r, req.Return, http.StatusFound)
+	http.Redirect(w, r, req.Next, http.StatusFound)
 }
 
 func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -493,13 +493,13 @@ func (a *authServer) issueTokens(
 }
 
 func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	a.renderEmailAddressPage(w, r, r.URL.Query().Get("next"))
+	a.renderEmailAddressPage(w, r, cleanNextPath(r.URL.Query().Get("next")))
 }
 
 func (a *authServer) handleSendOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	next := r.FormValue("next")
+	next := cleanNextPath(r.FormValue("next"))
 	emailAddress := strings.ToLower(
 		strings.TrimSpace(r.FormValue("email_address")))
 	if err := checkEmailAddress(emailAddress); err != nil {
@@ -558,7 +558,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	a.startSession(w, r, req.EmailAddress, req.Return)
+	a.startSession(w, r, req.EmailAddress, req.Next)
 }
 
 func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -593,7 +593,10 @@ func (a *authServer) startSession(
 		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
+	if next == "" {
+		next = "/"
+	}
+	http.Redirect(w, r, next, http.StatusFound)
 }
 
 func (a *authServer) renderEmailAddressPage(
@@ -629,7 +632,7 @@ func (a *authServer) renderOneTimePasswordPage(
 		Typ:          "login",
 		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
 		Nonce:        nonce,
-		Return:       opts.next,
+		Next:         opts.next,
 		EmailAddress: opts.emailAddress,
 	})
 
@@ -654,7 +657,7 @@ type renderConsentPageOptions struct {
 	name     string
 	client   string
 	redirect string
-	returnTo string
+	next     string
 }
 
 func (a *authServer) renderConsentPage(
@@ -665,7 +668,7 @@ func (a *authServer) renderConsentPage(
 		Exp:    time.Now().Add(consentFormLifetime).Unix(),
 		Sub:    opts.user.String(),
 		Client: opts.client,
-		Return: opts.returnTo,
+		Next:   opts.next,
 	})
 	page, err := site.RenderConsent(site.ConsentPage{
 		Client:   opts.name,
@@ -953,7 +956,7 @@ type claims struct {
 	Sub          string `json:"sub,omitempty"`
 	Client       string `json:"client,omitempty"`
 	Nonce        string `json:"nonce,omitempty"`
-	Return       string `json:"return,omitempty"`
+	Next         string `json:"next,omitempty"`
 	EmailAddress string `json:"email_address,omitempty"`
 	Grant        string `json:"grant,omitempty"`
 	Rotation     int    `json:"rotation,omitempty"`
@@ -1008,11 +1011,16 @@ func sameNonce(r *http.Request, want string) bool {
 		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
 }
 
-func safeNextPath(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+func cleanNextPath(next string) string {
+	if strings.Contains(next, `\`) {
 		return "/"
 	}
-	return next
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" ||
+		!strings.HasPrefix(u.Path, "/") {
+		return "/"
+	}
+	return u.String()
 }
 
 func randomToken() string {

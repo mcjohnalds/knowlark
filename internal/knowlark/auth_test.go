@@ -713,7 +713,7 @@ func TestAnExpiredSignInIsRejected(t *testing.T) {
 		Typ:          "login",
 		Exp:          time.Now().Add(-time.Minute).Unix(),
 		Nonce:        randomToken(),
-		Return:       "/",
+		Next:         "/",
 		EmailAddress: s.emailAddress,
 	})
 	s.verifyFails(expired, s.mail.readOneTimePassword(s.emailAddress),
@@ -796,12 +796,36 @@ func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	request := s.askForOneTimePassword("//evil.example/")
+	request := s.askForOneTimePassword(`/\evil.example/`)
 
 	res := s.verify(request, s.mail.readOneTimePassword(s.emailAddress))
 	readBody(t, res)
+	if got := res.Request.URL.Host; got != s.origin.Host {
+		t.Errorf("sign in landed on host %q, want %q", got, s.origin.Host)
+	}
 	if got := res.Request.URL.Path; got != "/" {
 		t.Errorf("sign in landed on %q, want /", got)
+	}
+}
+
+func TestCleanNextPathKeepsTheUserOnKnowlark(t *testing.T) {
+	t.Parallel()
+	offsite := []string{
+		"", "//evil.example/", `/\evil.example/`, `/\/evil.example/`,
+		`\\evil.example\`, "https://evil.example/", "javascript:alert(1)",
+		"authorize", "../authorize",
+	}
+	for _, next := range offsite {
+		if got := cleanNextPath(next); got != "/" {
+			t.Errorf("cleanNextPath(%q) = %q, want /", next, got)
+		}
+	}
+
+	onsite := []string{"/", "/authorize?client_id=a&state=b", "/login"}
+	for _, next := range onsite {
+		if got := cleanNextPath(next); got != next {
+			t.Errorf("cleanNextPath(%q) = %q, want it unchanged", next, got)
+		}
 	}
 }
 
@@ -959,7 +983,7 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 		Exp:    time.Now().Add(consentFormLifetime).Unix(),
 		Sub:    uuid.NewString(),
 		Client: signedIn.clientId,
-		Return: redirectURI,
+		Next:   redirectURI,
 	})
 	wantStatus(t, s.postForm("/consent", url.Values{
 		"request": {forged},
