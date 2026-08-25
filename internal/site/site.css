@@ -164,8 +164,9 @@ header a:hover {
   text-decoration: none;
 }
 
-.mark svg {
+.mark .lark {
   flex: none;
+  width: 1.9rem;
   color: var(--accent);
 }
 
@@ -396,6 +397,32 @@ footer a:hover {
   height: 8rem;
   border-radius: 50%;
   background: var(--bubble);
+}
+
+.mascot-sizes {
+  display: flex;
+  align-items: flex-end;
+  gap: 3rem;
+  margin-bottom: 4rem;
+  color: var(--accent);
+}
+
+.lark {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.mascot-large {
+  width: 14rem;
+}
+
+.mascot-medium {
+  width: 5rem;
+}
+
+.mascot-small {
+  width: 2rem;
 }
 
 .stories {

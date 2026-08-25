@@ -1,4 +1,27 @@
-{{define "page"}}
+{{define "lark"}}
+<svg class="lark" viewBox="0 0 120 120" fill="none">
+  <g fill="currentColor">
+    <path d="M75 25C71 15 64 10 53 11c8 8 11 13 11 22z" />
+    <path d="M36 52C22 46 10 44 0 46c10 12 20 26 38 38z" />
+    <ellipse cx="56" cy="68" rx="30" ry="26" />
+    <circle cx="78" cy="42" r="19" />
+    <path d="M94 37 114 45 94 52z" />
+  </g>
+  <path
+    d="M50 92v12h6M64 90v14h6"
+    stroke="currentColor"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M42 62c16-4 32 6 34 22-16 6-32-2-36-14z"
+    fill="var(--accent-foreground)"
+    opacity="0.35"
+  />
+  <circle cx="84" cy="38" r="3.6" fill="var(--accent-foreground)" />
+</svg>
+{{end}} {{define "page"}}
 <!doctype html>
 <html lang="en">
   <head>
@@ -7,34 +30,14 @@
     <title>{{template "title" .}}</title>
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d6b4f'/%3E%3Cpath d='M8 25c3-8.5 8-13 14-15' stroke='%23f3f1e9' stroke-width='5.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='24' cy='8' r='4.5' fill='%23f3f1e9'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='30' fill='%231d6b4f'/%3E%3Cg transform='translate(9 11) scale(0.86)' fill='%23f3f1e9'%3E%3Cpath d='M75 25C71 15 64 10 53 11c8 8 11 13 11 22z'/%3E%3Cpath d='M36 52C22 46 10 44 0 46c10 12 20 26 38 38z'/%3E%3Cellipse cx='56' cy='68' rx='30' ry='26'/%3E%3Ccircle cx='78' cy='42' r='19'/%3E%3Cpath d='M94 37 114 45 94 52z'/%3E%3Cpath d='M50 92v12h6M64 90v14h6' fill='none' stroke='%23f3f1e9' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='84' cy='38' r='3.6' fill='%231d6b4f'/%3E%3C/g%3E%3C/svg%3E"
     />
     {{template "style"}}
   </head>
   <body>
     <header>
       <div class="wrap">
-        <a class="mark" href="/">
-          <svg
-            width="26"
-            height="26"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="4"
-            stroke-linecap="round"
-          >
-            <path d="M5 19c2.5-6.5 6-10 11-11.5" />
-            <circle
-              cx="18.5"
-              cy="6"
-              r="3.4"
-              fill="currentColor"
-              stroke="none"
-            />
-          </svg>
-          Knowlark
-        </a>
+        <a class="mark" href="/"> {{template "lark"}} Knowlark </a>
         <a href="/login">Sign in</a>
       </div>
     </header>

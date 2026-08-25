@@ -45,6 +45,10 @@ var Stories = []Story{
 		},
 	},
 	{
+		Name:   "mascot",
+		Render: RenderMascot,
+	},
+	{
 		Name: "error",
 		Render: func() ([]byte, error) {
 			return RenderError(ErrorPage{Message: "page not found"})

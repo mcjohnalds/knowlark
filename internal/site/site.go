@@ -28,6 +28,7 @@ var (
 	consentTemplate         = parsePage("consent")
 	errorTemplate           = parsePage("error")
 	storiesTemplate         = parsePage("stories")
+	mascotTemplate          = parsePage("mascot")
 )
 
 func renderPage(t *template.Template, data any) ([]byte, error) {
@@ -77,4 +78,8 @@ type ErrorPage struct {
 
 func RenderError(in ErrorPage) ([]byte, error) {
 	return renderPage(errorTemplate, in)
+}
+
+func RenderMascot() ([]byte, error) {
+	return renderPage(mascotTemplate, nil)
 }
