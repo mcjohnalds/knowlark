@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
+
+const textContentType = "text/plain; charset=utf-8"
 
 func TestPublicPageCanonical(t *testing.T) {
 	const base = "https://knowlark.example"
@@ -53,6 +56,78 @@ func TestAssetsAreServed(t *testing.T) {
 	checkAsset(t, s, "/og-image.png", "image/png", publicCacheControl)
 	checkAsset(t, s, "/apple-touch-icon.png", "image/png",
 		publicCacheControl)
+}
+
+func getCrawlerFile(
+	t *testing.T, s *testSite, path, contentType string,
+) string {
+	t.Helper()
+	res := s.get(path)
+	what := "GET " + path
+	body := wantStatus(t, res, http.StatusOK, what)
+	checkHeader(t, res, what, "Content-Type", contentType)
+	return body
+}
+
+func TestRobotsPointsAtTheSitemap(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	body := getCrawlerFile(t, s, "/robots.txt", textContentType)
+	want := "Sitemap: " + s.url + "/sitemap.xml"
+	if !strings.Contains(body, want) {
+		t.Errorf("robots.txt has no %q", want)
+	}
+}
+
+func TestSitemapListsTheHomePage(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	const xmlContentType = "application/xml; charset=utf-8"
+	body := getCrawlerFile(t, s, "/sitemap.xml", xmlContentType)
+	want := "<loc>" + s.url + "/</loc>"
+	if !strings.Contains(body, want) {
+		t.Errorf("the sitemap has no %q", want)
+	}
+}
+
+func TestSecurityTextNamesAContact(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	body := getCrawlerFile(
+		t, s, "/.well-known/security.txt", textContentType,
+	)
+	want := "Contact: mailto:john@adowen.com"
+	if !strings.Contains(body, want) {
+		t.Errorf("security.txt has no %q", want)
+	}
+}
+
+func TestSecurityTextExpiresSixMonthsFromNow(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	body := getCrawlerFile(
+		t, s, "/.well-known/security.txt", textContentType,
+	)
+	want := "Expires: " +
+		s.clock.Now().AddDate(0, 6, 0).UTC().Format(time.RFC3339)
+	if !strings.Contains(body, want) {
+		t.Errorf("security.txt has no %q", want)
+	}
+}
+
+func TestGuideNamesTheMCPServer(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	body := getCrawlerFile(t, s, "/llms.txt", textContentType)
+	want := "MCP server at " + s.url + "/mcp"
+	if !strings.Contains(body, want) {
+		t.Errorf("llms.txt has no %q", want)
+	}
 }
 
 func TestUnknownPageIsNotIndexed(t *testing.T) {

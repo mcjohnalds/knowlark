@@ -24,7 +24,7 @@ func NewMux(
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	s := &siteServer{baseURL: cfg.baseURL}
+	s := &siteServer{baseURL: cfg.baseURL, clock: cfg.clock}
 	mux.HandleFunc("/", s.handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.HandleFunc("/inter.woff2", handleFont)
@@ -34,6 +34,12 @@ func NewMux(
 	mux.HandleFunc("/apple-touch-icon.png", handleAppleTouchIcon)
 	mux.HandleFunc("GET /terms", s.handleTerms)
 	mux.HandleFunc("GET /privacy", s.handlePrivacy)
+	mux.HandleFunc("GET /robots.txt", s.handleRobots)
+	mux.HandleFunc("GET /sitemap.xml", s.handleSitemap)
+	mux.HandleFunc("GET /llms.txt", s.handleLargeLanguageModelGuide)
+	mux.HandleFunc(
+		"GET /.well-known/security.txt", s.handleSecurityText,
+	)
 	mux.Handle(
 		"/stories/",
 		http.StripPrefix("/stories", site.NewStoriesHandler(cfg.baseURL)),

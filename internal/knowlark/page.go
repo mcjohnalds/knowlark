@@ -93,6 +93,7 @@ func handleOpenGraphImage(w http.ResponseWriter, r *http.Request) {
 
 type siteServer struct {
 	baseURL string
+	clock   clock
 }
 
 func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +144,53 @@ func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
 		cacheControl: publicCacheControl,
 		page:         page,
 	})
+}
+
+func (s *siteServer) handleRobots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.RenderRobots(s.baseURL))
+}
+
+func (s *siteServer) handleSitemap(w http.ResponseWriter, r *http.Request) {
+	sitemap, err := site.RenderSitemap(s.baseURL)
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(sitemap)
+}
+
+func (s *siteServer) handleSecurityText(
+	w http.ResponseWriter, r *http.Request,
+) {
+	expires := s.clock.Now().AddDate(0, 6, 0)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.RenderSecurityText(s.baseURL, expires))
+}
+
+func (s *siteServer) handleLargeLanguageModelGuide(
+	w http.ResponseWriter, r *http.Request,
+) {
+	guide, err := site.RenderLargeLanguageModelGuide(s.baseURL)
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(guide)
 }
 
 func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
