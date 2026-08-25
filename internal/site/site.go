@@ -204,7 +204,7 @@ type ConsentPage struct {
 }
 
 func RenderConsent(route Route, in ConsentPage) ([]byte, error) {
-	return renderPage(consentTemplate, newHead(newHeadOptions{
+	return renderSignedInPage(consentTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Authorize " + in.Client + " — Knowlark",
 		description: "Let an AI client use your Knowlark account.",

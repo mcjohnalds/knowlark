@@ -1169,6 +1169,26 @@ func TestDenyingConsentIssuesNoCode(t *testing.T) {
 	}
 }
 
+func TestSignedInPagesOfferNoSignInLink(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signInBrowser()
+
+	clientId := s.docs.client("Test Client", redirectURI)
+	_, challenge := pkce()
+	consent := wantStatus(t, s.get(s.authorizeURL(clientId, challenge)),
+		http.StatusOK, "GET /authorize")
+	if strings.Contains(consent, `href="/login"`) {
+		t.Errorf("the consent page offers a sign in link, got %s", consent)
+	}
+
+	account := wantStatus(t, s.get(accountPath),
+		http.StatusOK, "GET /account")
+	if strings.Contains(account, `href="/login"`) {
+		t.Errorf("the account page offers a sign in link, got %s", account)
+	}
+}
+
 func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
