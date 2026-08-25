@@ -17,10 +17,6 @@ function onRequest(request) {
     ];
   }
 
-  if (request.clientIp) {
-    headers["x-client-ip"] = [{ key: "X-Client-Ip", value: request.clientIp }];
-  }
-
   let body = Buffer.alloc(0);
   if (request.body && request.body.data) {
     const encoding = request.body.encoding === "base64" ? "base64" : "utf8";

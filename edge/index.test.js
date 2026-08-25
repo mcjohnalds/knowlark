@@ -73,17 +73,6 @@ test("a request with no token gains no forwarded header", () => {
   assert.equal(request.headers["x-forwarded-authorization"], undefined);
 });
 
-test("the viewer address travels to the origin", () => {
-  const request = onRequest({
-    headers: {
-      "x-client-ip": [{ key: "X-Client-Ip", value: "10.0.0.1" }],
-    },
-    clientIp: "203.0.113.7",
-  });
-  assert.equal(request.headers["x-client-ip"][0].value, "203.0.113.7");
-  assert.equal(request.headers["x-client-ip"][0].key, "X-Client-Ip");
-});
-
 test("the renamed challenge goes back under its own name", () => {
   const challenge = 'Bearer resource_metadata="https://x/.well-known"';
   const response = onResponse({
