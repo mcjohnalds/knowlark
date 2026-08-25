@@ -184,6 +184,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		UserId:    rows.userId,
 		ConceptId: rows.conceptId,
 		Question:  "q",
+		Answer:    "a",
 		Correct:   true,
 		CreatedAt: clock.Now(),
 	})

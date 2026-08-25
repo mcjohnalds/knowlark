@@ -121,6 +121,12 @@ const instructionNoTopics = `
 The user has no learning material. Ask the user to add some.
 `
 
+const instructionPreviousAnswer = "Tell the user that they answered %q the " +
+	"last time you asked about this concept."
+
+const instructionNextReview = "Tell the user that you will ask about this " +
+	"concept again in %s."
+
 type mcpServer struct {
 	pool  *pgxpool.Pool
 	clock clock
@@ -243,9 +249,12 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 			Properties: map[string]*jsonschema.Schema{
 				"concept_id": {Type: "string"},
 				"question":   {Type: "string"},
+				"answer":     {Type: "string"},
 				"correct":    {Type: "boolean"},
 			},
-			Required: []string{"concept_id", "question", "correct"},
+			Required: []string{
+				"concept_id", "question", "answer", "correct",
+			},
 		},
 	}, m.handleAttemptCreateToolCall)
 
@@ -676,6 +685,7 @@ func (m *mcpServer) handleConceptDeleteToolCall(
 type attemptCreateIn struct {
 	ConceptId string `json:"concept_id"`
 	Question  string `json:"question"`
+	Answer    string `json:"answer"`
 	Correct   bool   `json:"correct"`
 }
 
@@ -698,21 +708,29 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
 	createdAt := m.clock.Now()
-	attemptId, err := createAttempt(ctx, m.pool, createAttemptOptions{
+	attempt, err := createAttempt(ctx, m.pool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
 		Question:  in.Question,
+		Answer:    in.Answer,
 		Correct:   in.Correct,
 		CreatedAt: createdAt,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
-	addLog(ctx, "attempt_id", attemptId.String())
-	return createTextResult(marshalJSON(attemptCreateOut{
-		AttemptId: attemptId.String(),
+	addLog(ctx, "attempt_id", attempt.AttemptId.String())
+	texts := []string{marshalJSON(attemptCreateOut{
+		AttemptId: attempt.AttemptId.String(),
 		CreatedAt: formatTime(createdAt),
-	})), nil, nil
+	})}
+	if attempt.PreviousAnswer != nil {
+		texts = append(texts, fmt.Sprintf(
+			instructionPreviousAnswer, *attempt.PreviousAnswer))
+	}
+	texts = append(texts, fmt.Sprintf(instructionNextReview,
+		formatReviewGap(attempt.DueAt.Sub(createdAt))))
+	return createTextResult(texts...), nil, nil
 }
 
 type attemptListIn struct {
@@ -723,6 +741,7 @@ type attemptOut struct {
 	AttemptId string `json:"attempt_id"`
 	CreatedAt string `json:"created_at"`
 	Question  string `json:"question"`
+	Answer    string `json:"answer"`
 	Correct   bool   `json:"correct"`
 }
 
@@ -752,6 +771,7 @@ func (m *mcpServer) handleAttemptListToolCall(
 			AttemptId: a.Id.String(),
 			CreatedAt: formatTime(a.CreatedAt),
 			Question:  a.Question,
+			Answer:    a.Answer,
 			Correct:   a.Correct,
 		})
 	}
@@ -1087,17 +1107,25 @@ type createAttemptOptions struct {
 	UserId    uuid.UUID
 	ConceptId uuid.UUID
 	Question  string
+	Answer    string
 	Correct   bool
 	CreatedAt time.Time
 }
 
+type createAttemptResult struct {
+	AttemptId      uuid.UUID
+	PreviousAnswer *string
+	DueAt          time.Time
+}
+
 func createAttempt(
 	ctx context.Context, pool *pgxpool.Pool, opts createAttemptOptions,
-) (uuid.UUID, error) {
-	attemptId := uuid.New()
+) (createAttemptResult, error) {
+	res := createAttemptResult{AttemptId: uuid.New()}
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
+		res.PreviousAnswer = nil
 		attempts, err := selectQuizAttempts(ctx, tx, opts.UserId)
 		if err != nil {
 			return fmt.Errorf("select attempts: %w", err)
@@ -1105,20 +1133,25 @@ func createAttempt(
 		if !isConceptDue(attempts, opts.ConceptId, opts.CreatedAt) {
 			return errors.New("concept is not due")
 		}
+		previous, err := selectLastAttempt(ctx, tx, opts.ConceptId)
+		if err != nil {
+			return fmt.Errorf("select last attempt: %w", err)
+		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO attempts (
-				id, concept_id, created_at, question, correct
+				id, concept_id, created_at, question, answer, correct
 			)
-			SELECT @id, c.id, @created_at, @question, @correct
+			SELECT @id, c.id, @created_at, @question, @answer, @correct
 			FROM concepts c
 			JOIN topics t ON t.id = c.topic_id
 			WHERE c.id = @concept_id AND t.user_id = @user_id
 		`, pgx.NamedArgs{
-			"id":         attemptId,
+			"id":         res.AttemptId,
 			"concept_id": opts.ConceptId,
 			"user_id":    opts.UserId,
 			"created_at": opts.CreatedAt,
 			"question":   opts.Question,
+			"answer":     opts.Answer,
 			"correct":    opts.Correct,
 		})
 		if err != nil {
@@ -1127,15 +1160,46 @@ func createAttempt(
 		if tag.RowsAffected() == 0 {
 			return errors.New("unknown concept")
 		}
+		if opts.Correct && previous != nil && !previous.Correct {
+			res.PreviousAnswer = &previous.Answer
+		}
+		as := append(selectConceptAttempts(attempts, opts.ConceptId),
+			quizAttempt{
+				ConceptId: opts.ConceptId,
+				CreatedAt: opts.CreatedAt,
+				Correct:   opts.Correct,
+			})
+		res.DueAt = opts.CreatedAt.Add(getReviewInterval(as).Time)
 		return nil
 	})
-	return attemptId, err
+	return res, err
+}
+
+type selectLastAttemptResult struct {
+	Answer  string
+	Correct bool
+}
+
+func selectLastAttempt(
+	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID,
+) (*selectLastAttemptResult, error) {
+	rows, err := queryStructs[selectLastAttemptResult](ctx, tx, `
+		SELECT answer, correct FROM attempts
+		WHERE concept_id = @concept_id
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	`, pgx.NamedArgs{"concept_id": conceptId})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
 }
 
 type listAttemptsResult struct {
 	Id        uuid.UUID
 	CreatedAt time.Time
 	Question  string
+	Answer    string
 	Correct   bool
 }
 
@@ -1150,7 +1214,7 @@ func listAttempts(
 			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
 		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
-			SELECT id, created_at, question, correct FROM attempts
+			SELECT id, created_at, question, answer, correct FROM attempts
 			WHERE concept_id = @concept_id
 			ORDER BY created_at, id
 		`, pgx.NamedArgs{"concept_id": conceptId})
@@ -1343,6 +1407,23 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 		res.Content = append(res.Content, &mcp.TextContent{Text: t})
 	}
 	return res
+}
+
+func formatReviewGap(d time.Duration) string {
+	if d < time.Hour {
+		return formatUnit(int(d/time.Minute), "minute")
+	}
+	if d < 24*time.Hour {
+		return formatUnit(int(d/time.Hour), "hour")
+	}
+	return formatUnit(int(d/(24*time.Hour)), "day")
+}
+
+func formatUnit(n int, unit string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, unit)
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
 }
 
 func formatTime(t time.Time) string {

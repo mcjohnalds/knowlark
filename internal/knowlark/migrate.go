@@ -143,6 +143,7 @@ func runDSQLMigration12(
 			concept_id uuid        NOT NULL,
 			created_at timestamptz NOT NULL,
 			question   text        NOT NULL,
+			answer     text        NOT NULL,
 			correct    boolean     NOT NULL,
 			PRIMARY KEY (id)
 		)

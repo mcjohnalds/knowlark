@@ -156,12 +156,31 @@ func createTestAttempt(
 	t *testing.T, cs *mcp.ClientSession, conceptId string, correct bool,
 ) (string, string) {
 	t.Helper()
-	res := callTool(t, cs, "attempt_create", map[string]any{
+	res := createTestAnswer(
+		t, cs, conceptId, fmt.Sprintf("a%t", correct), correct)
+	return resultId(t, res, "attempt_id"), resultId(t, res, "created_at")
+}
+
+func createTestAnswer(
+	t *testing.T, cs *mcp.ClientSession, conceptId, answer string,
+	correct bool,
+) *mcp.CallToolResult {
+	t.Helper()
+	return callTool(t, cs, "attempt_create", map[string]any{
 		"concept_id": conceptId,
 		"question":   fmt.Sprintf("q%t", correct),
+		"answer":     answer,
 		"correct":    correct,
 	})
-	return resultId(t, res, "attempt_id"), resultId(t, res, "created_at")
+}
+
+func attemptInstructions(t *testing.T, res *mcp.CallToolResult) []string {
+	t.Helper()
+	texts := resultTexts(t, res)
+	if len(texts) < 2 {
+		t.Fatalf("want an instruction block, got %d blocks", len(texts))
+	}
+	return texts[1:]
 }
 
 func attemptOtherConcepts(
@@ -274,6 +293,7 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			args: map[string]any{
 				"concept_id": conceptId,
 				"question":   "q",
+				"answer":     "a",
 				"correct":    true,
 			},
 			want: "create attempt",
@@ -643,12 +663,14 @@ func TestAttemptTools(t *testing.T) {
 			AttemptId: failedId,
 			CreatedAt: failedAt,
 			Question:  "qfalse",
+			Answer:    "afalse",
 			Correct:   false,
 		},
 		{
 			AttemptId: passedId,
 			CreatedAt: passedAt,
 			Question:  "qtrue",
+			Answer:    "atrue",
 			Correct:   true,
 		},
 	}})
@@ -879,6 +901,7 @@ func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
 		args: map[string]any{
 			"concept_id": conceptId,
 			"question":   "q",
+			"answer":     "a",
 			"correct":    true,
 		},
 		want: "concept is not due",
@@ -892,6 +915,94 @@ func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
 	createTestAttempt(t, cs, conceptId, true)
 }
 
+func TestReviewGapWording(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"1 minute", "1 minute", "10 minutes", "1 day", "6 days", "15 days",
+		"37 days", "92 days",
+	}
+	if len(want) != len(reviewIntervals) {
+		t.Fatalf("want %d intervals, got %d", len(want), len(reviewIntervals))
+	}
+	for i, l := range reviewIntervals {
+		if got := formatReviewGap(l.Time); got != want[i] {
+			t.Errorf("gap %d = %q, want %q", i, got, want[i])
+		}
+	}
+	if got := formatReviewGap(2 * time.Hour); got != "2 hours" {
+		t.Errorf("gap = %q, want %q", got, "2 hours")
+	}
+}
+
+func nextReviewLine(gap string) string {
+	return "Tell the user that you will ask about this concept again in " +
+		gap + "."
+}
+
+func previousAnswerLine(answer string) string {
+	return fmt.Sprintf("Tell the user that they answered %q the last time "+
+		"you asked about this concept.", answer)
+}
+
+func TestAttemptCreateReportsProgress(t *testing.T) {
+	t.Parallel()
+	cs, clock := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+	conceptId, _ := createTestConcept(t, cs, topicId, "n")
+
+	rest := func() {
+		t.Helper()
+		clock.advance(time.Minute + time.Second)
+		attemptOtherConcepts(t, cs, topicId, 3)
+	}
+	check := func(res *mcp.CallToolResult, want ...string) {
+		t.Helper()
+		got := attemptInstructions(t, res)
+		if !slices.Equal(got, want) {
+			t.Fatalf("attempt create = %q, want %q", got, want)
+		}
+	}
+
+	res := createTestAnswer(t, cs, conceptId, "Sunlight, directly.", false)
+	check(res, nextReviewLine("1 minute"))
+
+	rest()
+	res = createTestAnswer(t, cs, conceptId, "Water, maybe.", false)
+	check(res, nextReviewLine("1 minute"))
+
+	rest()
+	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
+	check(res, previousAnswerLine("Water, maybe."),
+		nextReviewLine("1 minute"))
+
+	rest()
+	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
+	check(res, nextReviewLine("10 minutes"))
+
+	freshId, _ := createTestConcept(t, cs, topicId, "fresh")
+	res = createTestAnswer(t, cs, freshId, "A first answer.", true)
+	check(res, nextReviewLine("1 minute"))
+
+	emptyId, _ := createTestConcept(t, cs, topicId, "empty")
+	res = createTestAnswer(t, cs, emptyId, "", false)
+	check(res, nextReviewLine("1 minute"))
+
+	rest()
+	res = createTestAnswer(t, cs, emptyId, "A late answer.", true)
+	check(res, previousAnswerLine(""), nextReviewLine("1 minute"))
+
+	got := resultText(t, callTool(t, cs, "attempt_list",
+		map[string]any{"concept_id": conceptId}))
+	for _, answer := range []string{
+		"Sunlight, directly.", "Water, maybe.", "ATP and NADPH.",
+	} {
+		want := fmt.Sprintf("%q:%q", "answer", answer)
+		if !strings.Contains(got, want) {
+			t.Errorf("attempt list = %s, want %s", got, want)
+		}
+	}
+}
+
 func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
@@ -902,6 +1013,7 @@ func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 	res := callTool(t, cs, "attempt_create", map[string]any{
 		"concept_id": conceptId,
 		"question":   "q",
+		"answer":     "a",
 		"correct":    90,
 	})
 	if !res.IsError {
