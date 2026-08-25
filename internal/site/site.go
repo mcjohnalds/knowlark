@@ -183,6 +183,7 @@ type OneTimePasswordPage struct {
 	EmailAddress string
 	Next         string
 	Request      string
+	Message      string
 }
 
 func RenderOneTimePassword(

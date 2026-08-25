@@ -577,9 +577,23 @@ func (a *authServer) handleSendOneTimePassword(
 		})
 		return
 	}
+	nonce := randomToken()
+	http.SetCookie(w, &http.Cookie{
+		Name: nonceCookieName, Value: nonce, Path: "/",
+		MaxAge: int(oneTimePasswordLifetime.Seconds()),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
 	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
 		emailAddress: emailAddress,
 		next:         next,
+		status:       http.StatusOK,
+		request: a.signClaims(&claims{
+			Typ:          "login",
+			Exp:          a.cfg.clock.Now().Add(oneTimePasswordLifetime).Unix(),
+			Nonce:        nonce,
+			Next:         next,
+			EmailAddress: emailAddress,
+		}),
 	})
 }
 
@@ -613,10 +627,13 @@ func (a *authServer) handleVerifyOneTimePassword(
 			Now:          a.cfg.clock.Now(),
 		})
 	if errors.Is(err, errInvalidOneTimePassword) {
-		renderErrorPage(w, r, renderErrorPageOptions{
-			baseURL: a.cfg.baseURL,
-			status:  http.StatusBadRequest,
-			message: err.Error(),
+		addLog(r.Context(), "error", err.Error())
+		a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
+			emailAddress: req.EmailAddress,
+			next:         req.Next,
+			request:      r.FormValue("request"),
+			status:       http.StatusBadRequest,
+			message:      err.Error(),
 		})
 		return
 	}
@@ -726,25 +743,14 @@ func (a *authServer) renderEmailAddressPage(
 type renderOneTimePasswordPageOptions struct {
 	emailAddress string
 	next         string
+	request      string
+	status       int
+	message      string
 }
 
 func (a *authServer) renderOneTimePasswordPage(
 	w http.ResponseWriter, r *http.Request, opts renderOneTimePasswordPageOptions,
 ) {
-	nonce := randomToken()
-	http.SetCookie(w, &http.Cookie{
-		Name: nonceCookieName, Value: nonce, Path: "/",
-		MaxAge: int(oneTimePasswordLifetime.Seconds()),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	request := a.signClaims(&claims{
-		Typ:          "login",
-		Exp:          a.cfg.clock.Now().Add(oneTimePasswordLifetime).Unix(),
-		Nonce:        nonce,
-		Next:         opts.next,
-		EmailAddress: opts.emailAddress,
-	})
-
 	page, err := site.RenderOneTimePassword(
 		site.Route{
 			BaseURL: a.cfg.baseURL,
@@ -754,7 +760,8 @@ func (a *authServer) renderOneTimePasswordPage(
 		site.OneTimePasswordPage{
 			EmailAddress: opts.emailAddress,
 			Next:         opts.next,
-			Request:      request,
+			Request:      opts.request,
+			Message:      opts.message,
 		},
 	)
 	if err != nil {
@@ -766,7 +773,7 @@ func (a *authServer) renderOneTimePasswordPage(
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       http.StatusOK,
+		status:       opts.status,
 		cacheControl: privateCacheControl,
 		page:         page,
 	})

@@ -372,12 +372,14 @@ func (s *testSite) verify(request, password string) *http.Response {
 	})
 }
 
-func (s *testSite) verifyFails(request, password, what string) {
+func (s *testSite) verifyFails(request, password, what string) string {
 	s.t.Helper()
-	wantStatus(s.t, s.verify(request, password), http.StatusBadRequest, what)
+	page := wantStatus(
+		s.t, s.verify(request, password), http.StatusBadRequest, what)
 	if s.hasSession() {
 		s.t.Errorf("%s set a session cookie", what)
 	}
+	return page
 }
 
 func (s *testSite) signInBrowser() {
@@ -689,8 +691,11 @@ func TestAWrongOneTimePasswordIsRejected(t *testing.T) {
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
-	s.verifyFails(request, differentPassword(password),
+	page := s.verifyFails(request, differentPassword(password),
 		"a wrong one-time password")
+	if !strings.Contains(page, `name="one_time_password"`) {
+		t.Errorf("a wrong guess dropped the sign in form: %s", page)
+	}
 
 	readBody(t, s.verify(request, password))
 	if !s.hasSession() {
