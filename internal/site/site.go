@@ -12,6 +12,13 @@ var templateFiles embed.FS
 //go:embed site.css
 var styleSheet string
 
+//go:embed author-photo.webp
+var authorPhoto []byte
+
+func AuthorPhoto() []byte {
+	return authorPhoto
+}
+
 func parsePage(name string) *template.Template {
 	page := template.Must(template.ParseFS(
 		templateFiles, "templates/layout.html", "templates/"+name+".html",

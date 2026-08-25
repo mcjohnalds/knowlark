@@ -41,6 +41,12 @@ func renderErrorPage(
 	})
 }
 
+func handleAuthorPhoto(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/webp")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.AuthorPhoto())
+}
+
 func handleSite(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		renderErrorPage(w, r, http.StatusNotFound, "page not found")

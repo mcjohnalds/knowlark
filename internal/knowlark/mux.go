@@ -25,6 +25,7 @@ func NewMux(
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", handleSite)
+	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.Handle(
 		"/stories/",
 		http.StripPrefix("/stories", site.NewStoriesHandler()),
