@@ -434,6 +434,32 @@ func (s *testSite) authorize(clientId, challenge string) string {
 	return code
 }
 
+func (s *testSite) authorizeForResource(clientId, resource string) string {
+	s.t.Helper()
+	_, challenge := pkce()
+	path := s.authorizeURL(clientId, challenge) +
+		"&resource=" + url.QueryEscape(resource)
+	readBody(s.t, s.get(path))
+	back := s.clientRedirect
+	s.clientRedirect = nil
+	if back == nil {
+		return ""
+	}
+	return back.Query().Get("code")
+}
+
+func (s *testSite) authorizeStatus(clientId string) int {
+	s.t.Helper()
+	_, challenge := pkce()
+	res := s.get(s.authorizeURL(clientId, challenge))
+	readBody(s.t, res)
+	if s.clientRedirect != nil {
+		s.clientRedirect = nil
+		s.t.Error("a rejected client was redirected to anyway")
+	}
+	return res.StatusCode
+}
+
 func (s *testSite) exchange(clientId, code, verifier string) *http.Response {
 	s.t.Helper()
 	return s.postForm("/token", url.Values{
@@ -1095,20 +1121,6 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	}
 }
 
-func (s *testSite) authorizeForResource(clientId, resource string) string {
-	s.t.Helper()
-	_, challenge := pkce()
-	path := s.authorizeURL(clientId, challenge) +
-		"&resource=" + url.QueryEscape(resource)
-	readBody(s.t, s.get(path))
-	back := s.clientRedirect
-	s.clientRedirect = nil
-	if back == nil {
-		return ""
-	}
-	return back.Query().Get("code")
-}
-
 func TestAuthorizeAcceptsThisServerAsTheResource(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
@@ -1522,18 +1534,6 @@ func TestGrantsSurviveARestart(t *testing.T) {
 		t.Fatal("the client had to consent again after a restart")
 	}
 	s.clientRedirect = nil
-}
-
-func (s *testSite) authorizeStatus(clientId string) int {
-	s.t.Helper()
-	_, challenge := pkce()
-	res := s.get(s.authorizeURL(clientId, challenge))
-	readBody(s.t, res)
-	if s.clientRedirect != nil {
-		s.clientRedirect = nil
-		s.t.Error("a rejected client was redirected to anyway")
-	}
-	return res.StatusCode
 }
 
 func TestBadClientDocumentsAreRejected(t *testing.T) {

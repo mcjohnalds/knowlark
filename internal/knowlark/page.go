@@ -74,12 +74,6 @@ func handleFavicon(w http.ResponseWriter, r *http.Request) {
 	w.Write(site.Favicon)
 }
 
-func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", assetCacheControl)
-	w.Write(site.AppleTouchIcon)
-}
-
 func handleIcon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Header().Set("Cache-Control", assetCacheControl)
@@ -90,6 +84,12 @@ func handleOpenGraphImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.OpenGraphImage)
+}
+
+func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", assetCacheControl)
+	w.Write(site.AppleTouchIcon)
 }
 
 type siteServer struct {
@@ -147,6 +147,27 @@ func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
+	page, err := site.RenderPrivacy(site.Route{
+		BaseURL: s.baseURL,
+		Path:    "/privacy",
+		Robots:  "index",
+	})
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: publicCacheControl,
+		page:         page,
+	})
+}
+
 func (s *siteServer) handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", publicCacheControl)
@@ -168,15 +189,6 @@ func (s *siteServer) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	w.Write(sitemap)
 }
 
-func (s *siteServer) handleSecurityText(
-	w http.ResponseWriter, r *http.Request,
-) {
-	expires := s.clock.Now().AddDate(0, 6, 0)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", publicCacheControl)
-	w.Write(site.RenderSecurityText(s.baseURL, expires))
-}
-
 func (s *siteServer) handleLargeLanguageModelGuide(
 	w http.ResponseWriter, r *http.Request,
 ) {
@@ -194,23 +206,11 @@ func (s *siteServer) handleLargeLanguageModelGuide(
 	w.Write(guide)
 }
 
-func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
-	page, err := site.RenderPrivacy(site.Route{
-		BaseURL: s.baseURL,
-		Path:    "/privacy",
-		Robots:  "index",
-	})
-	if err != nil {
-		renderErrorPage(w, r, renderErrorPageOptions{
-			baseURL: s.baseURL,
-			status:  http.StatusInternalServerError,
-			message: err.Error(),
-		})
-		return
-	}
-	writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: publicCacheControl,
-		page:         page,
-	})
+func (s *siteServer) handleSecurityText(
+	w http.ResponseWriter, r *http.Request,
+) {
+	expires := s.clock.Now().AddDate(0, 6, 0)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.RenderSecurityText(s.baseURL, expires))
 }

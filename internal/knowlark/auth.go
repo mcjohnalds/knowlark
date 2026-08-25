@@ -62,6 +62,53 @@ var (
 	errInvalidOneTimePassword = errors.New("invalid one-time password")
 )
 
+type ServerConfig struct {
+	baseURL     string
+	fromAddress string
+	signingKey  []byte
+	fetch       *http.Client
+	clock       clock
+}
+
+func LoadServerConfig(
+	ctx context.Context, awsCfg aws.Config,
+) (*ServerConfig, error) {
+	cfg := &ServerConfig{
+		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
+		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
+		fetch:       newSafeHTTPClient(),
+		clock:       systemClock{},
+	}
+	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
+	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {
+		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
+			"SIGNING_KEY_SECRET_ID must be set")
+	}
+	key, err := fetchSigningKey(ctx, awsCfg, secretId)
+	if err != nil {
+		return nil, err
+	}
+	cfg.signingKey = key
+	return cfg, nil
+}
+
+func fetchSigningKey(
+	ctx context.Context, awsCfg aws.Config, secretId string,
+) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
+	defer cancel()
+
+	out, err := secretsmanager.NewFromConfig(awsCfg).GetSecretValue(ctx,
+		&secretsmanager.GetSecretValueInput{SecretId: aws.String(secretId)})
+	if err != nil {
+		return nil, fmt.Errorf("get signing key: %w", err)
+	}
+	if out.SecretString == nil || *out.SecretString == "" {
+		return nil, errors.New("signing key is empty")
+	}
+	return []byte(*out.SecretString), nil
+}
+
 type authServer struct {
 	cfg  *ServerConfig
 	pool *pgxpool.Pool
@@ -117,6 +164,11 @@ type credential struct {
 }
 
 type credentialKey struct{}
+
+func getCredential(ctx context.Context) (credential, bool) {
+	c, ok := ctx.Value(credentialKey{}).(credential)
+	return c, ok
+}
 
 func (a *authServer) withAuthenticateMiddleware(
 	next http.Handler,
@@ -194,11 +246,6 @@ func (a *authServer) parseCredential(
 	return credential{
 		userId: userId, kind: kind, expiry: time.Unix(claims.Exp, 0),
 	}, nil
-}
-
-func getCredential(ctx context.Context) (credential, bool) {
-	c, ok := ctx.Value(credentialKey{}).(credential)
-	return c, ok
 }
 
 func (a *authServer) verifyToken(
@@ -1212,53 +1259,6 @@ func randomToken() string {
 func (a *authServer) resource() string { return a.cfg.baseURL + "/mcp" }
 
 func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
-
-type ServerConfig struct {
-	baseURL     string
-	fromAddress string
-	signingKey  []byte
-	fetch       *http.Client
-	clock       clock
-}
-
-func LoadServerConfig(
-	ctx context.Context, awsCfg aws.Config,
-) (*ServerConfig, error) {
-	cfg := &ServerConfig{
-		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
-		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
-		fetch:       newSafeHTTPClient(),
-		clock:       systemClock{},
-	}
-	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
-	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {
-		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
-			"SIGNING_KEY_SECRET_ID must be set")
-	}
-	key, err := fetchSigningKey(ctx, awsCfg, secretId)
-	if err != nil {
-		return nil, err
-	}
-	cfg.signingKey = key
-	return cfg, nil
-}
-
-func fetchSigningKey(
-	ctx context.Context, awsCfg aws.Config, secretId string,
-) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
-	defer cancel()
-
-	out, err := secretsmanager.NewFromConfig(awsCfg).GetSecretValue(ctx,
-		&secretsmanager.GetSecretValueInput{SecretId: aws.String(secretId)})
-	if err != nil {
-		return nil, fmt.Errorf("get signing key: %w", err)
-	}
-	if out.SecretString == nil || *out.SecretString == "" {
-		return nil, errors.New("signing key is empty")
-	}
-	return []byte(*out.SecretString), nil
-}
 
 func ensureUser(
 	ctx context.Context, pool *pgxpool.Pool, emailAddress string,

@@ -127,6 +127,14 @@ const instructionPreviousAnswer = "Tell the user that they answered %q the " +
 const instructionNextReview = "Tell the user that you will ask about this " +
 	"concept again in %s."
 
+func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
+	server := newMCPServer(pool, clk)
+	return mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
+	)
+}
+
 type mcpServer struct {
 	pool  *pgxpool.Pool
 	clock clock
@@ -282,14 +290,6 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 	}, m.handleAttemptUpdateToolCall)
 
 	return server
-}
-
-func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
-	server := newMCPServer(pool, clk)
-	return mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-	)
 }
 
 func withLogMethodMiddleware() mcp.Middleware {

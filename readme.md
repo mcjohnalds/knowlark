@@ -76,6 +76,8 @@ Follow steps in `./agent-e2e-test.md`.
 
 - One wide log per request.
 - Max 80 characters per line.
+- Put callers above the helpers they call. Keep a type, its constructor, and its
+  methods together.
 - Function names must be actions, not things.
 - If a function takes too many options, use an options struct.
 - Top-level names must be unambiguous.
