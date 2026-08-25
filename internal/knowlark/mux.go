@@ -26,6 +26,7 @@ func NewMux(
 
 	mux.HandleFunc("/", handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
+	mux.HandleFunc("/inter.woff2", handleFont)
 	mux.HandleFunc("GET /terms", handleTerms)
 	mux.HandleFunc("GET /privacy", handlePrivacy)
 	mux.Handle(

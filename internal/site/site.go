@@ -15,8 +15,15 @@ var styleSheet string
 //go:embed author-photo.webp
 var authorPhoto []byte
 
+//go:embed inter.woff2
+var font []byte
+
 func AuthorPhoto() []byte {
 	return authorPhoto
+}
+
+func Font() []byte {
+	return font
 }
 
 func parsePage(name string) *template.Template {

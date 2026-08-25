@@ -9,6 +9,7 @@ import (
 const (
 	privateCacheControl = "private, no-store"
 	publicCacheControl  = "public, max-age=300"
+	fontCacheControl    = "public, max-age=31536000, immutable"
 )
 
 type writePageOptions struct {
@@ -45,6 +46,12 @@ func handleAuthorPhoto(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("Cache-Control", publicCacheControl)
 	w.Write(site.AuthorPhoto())
+}
+
+func handleFont(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", fontCacheControl)
+	w.Write(site.Font())
 }
 
 func handleSite(w http.ResponseWriter, r *http.Request) {

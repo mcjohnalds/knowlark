@@ -1,3 +1,11 @@
+@font-face {
+  font-family: Inter;
+  src: url("/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: optional;
+}
+
 :root {
   color-scheme: light dark;
   --foreground: #18201c;
@@ -27,7 +35,8 @@
 
 body {
   font:
-    16px/1.65 system-ui,
+    16px/1.65 Inter,
+    system-ui,
     sans-serif;
   color: var(--foreground);
   background: var(--background);
