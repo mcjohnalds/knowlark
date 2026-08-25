@@ -1,0 +1,25 @@
+{{define "title"}}Authorize {{.Client}} &mdash; Knowlark{{end}} {{define
+"body"}}
+<div class="wrap">
+  <h1>Authorize {{.Client}}</h1>
+  <p class="lead"><strong>{{.Client}}</strong> wants to use Knowlark as you.</p>
+  <dl>
+    <dt>It will be able to</dt>
+    <dd>
+      Read, add, change, and delete your topics, and record your quiz attempts.
+    </dd>
+    <dt>It will not be able to</dt>
+    <dd>See your email address, or reach anything else in your account.</dd>
+    <dt>It identifies itself as</dt>
+    <dd><code>{{.ClientId}}</code></dd>
+    <dt>After you approve, you go to</dt>
+    <dd><code>{{.Redirect}}</code></dd>
+  </dl>
+  <p>Approve this only if you just asked {{.Client}} to connect to Knowlark.</p>
+  <form method="post" action="/consent">
+    <input type="hidden" name="request" value="{{.Request}}" />
+    <button class="btn" name="action" value="approve">Approve</button>
+    <button class="btn plain" name="action" value="deny">Deny</button>
+  </form>
+</div>
+{{end}}

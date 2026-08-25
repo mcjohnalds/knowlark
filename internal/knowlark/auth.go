@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/knowlark/internal/site"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
@@ -595,78 +596,20 @@ func (a *authServer) startSession(
 	http.Redirect(w, r, safeNextPath(next), http.StatusFound)
 }
 
-var emailAddressTmpl = newPageTemplate("address", `
-{{define "title"}}Sign in &mdash; Knowlark{{end}}
-{{define "body"}}
-	<div class="wrap">
-	  <h1>Sign in to Knowlark</h1>
-	  <p class="lead">
-		Enter your email address. Knowlark emails you a six digit one-time
-		password.
-	  </p>
-	  <form method="post" action="/login">
-		<input type="hidden" name="next" value="{{.Next}}" />
-		<label for="email_address">Email address</label>
-		<input
-		  id="email_address"
-		  type="email"
-		  name="email_address"
-		  autocomplete="email"
-		  autofocus
-		  required
-		/>
-		<button class="btn">Send the one-time password</button>
-	  </form>
-	</div>
-{{end}}
-`)
-
 func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
-	data := struct{ Next string }{next}
-	err := writePage(w, writePageOptions{
+	page, err := site.RenderEmailAddress(site.EmailAddressPage{Next: next})
+	if err != nil {
+		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writePage(w, writePageOptions{
 		status:       http.StatusOK,
 		cacheControl: privateCacheControl,
-		template:     emailAddressTmpl,
-		data:         data,
+		page:         page,
 	})
-	if err != nil {
-		addLog(r.Context(), "error", err.Error())
-	}
 }
-
-var oneTimePasswordTmpl = newPageTemplate("password", `
-{{define "title"}}One-time password &mdash; Knowlark{{end}}
-{{define "body"}}
-	<div class="wrap">
-	  <h1>Enter your one-time password</h1>
-	  <p class="lead">
-		Knowlark emailed a six digit one-time password to
-		<strong>{{.EmailAddress}}</strong>.
-	  </p>
-	  <form method="post" action="/login/verify">
-		<input type="hidden" name="request" value="{{.Request}}" />
-		<label for="one_time_password">One-time password</label>
-		<input
-		  id="one_time_password"
-		  type="text"
-		  name="one_time_password"
-		  inputmode="numeric"
-		  autocomplete="one-time-code"
-		  autofocus
-		  required
-		/>
-		<button class="btn">Sign in</button>
-	  </form>
-	  <form method="post" action="/login">
-		<input type="hidden" name="next" value="{{.Next}}" />
-		<input type="hidden" name="email_address" value="{{.EmailAddress}}" />
-		<button class="btn plain">Send another one-time password</button>
-	  </form>
-	</div>
-{{end}}
-`)
 
 type renderOneTimePasswordPageOptions struct {
 	emailAddress string
@@ -690,52 +633,21 @@ func (a *authServer) renderOneTimePasswordPage(
 		EmailAddress: opts.emailAddress,
 	})
 
-	data := struct{ EmailAddress, Next, Request string }{
-		opts.emailAddress, opts.next, request,
-	}
-	err := writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: privateCacheControl,
-		template:     oneTimePasswordTmpl,
-		data:         data,
+	page, err := site.RenderOneTimePassword(site.OneTimePasswordPage{
+		EmailAddress: opts.emailAddress,
+		Next:         opts.next,
+		Request:      request,
 	})
 	if err != nil {
-		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		return
 	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		page:         page,
+	})
 }
-
-var consentTmpl = newPageTemplate("consent", `
-{{define "title"}}Authorize {{.Client}} &mdash; Knowlark{{end}}
-{{define "body"}}
-	<div class="wrap">
-	  <h1>Authorize {{.Client}}</h1>
-	  <p class="lead">
-		<strong>{{.Client}}</strong> wants to use Knowlark as you.
-	  </p>
-	  <dl>
-		<dt>It will be able to</dt>
-		<dd>
-		  Read, add, change, and delete your topics, and record your quiz
-		  attempts.
-		</dd>
-		<dt>It will not be able to</dt>
-		<dd>See your email address, or reach anything else in your account.</dd>
-		<dt>It identifies itself as</dt>
-		<dd><code>{{.ClientId}}</code></dd>
-		<dt>After you approve, you go to</dt>
-		<dd><code>{{.Redirect}}</code></dd>
-	  </dl>
-	  <p>
-		Approve this only if you just asked {{.Client}} to connect to Knowlark.
-	  </p>
-	  <form method="post" action="/consent">
-		<input type="hidden" name="request" value="{{.Request}}" />
-		<button class="btn" name="action" value="approve">Approve</button>
-		<button class="btn plain" name="action" value="deny">Deny</button>
-	  </form>
-	</div>
-{{end}}
-`)
 
 type renderConsentPageOptions struct {
 	user     uuid.UUID
@@ -755,18 +667,21 @@ func (a *authServer) renderConsentPage(
 		Client: opts.client,
 		Return: opts.returnTo,
 	})
-	data := struct{ Client, ClientId, Redirect, Request string }{
-		opts.name, opts.client, opts.redirect, req,
-	}
-	err := writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: privateCacheControl,
-		template:     consentTmpl,
-		data:         data,
+	page, err := site.RenderConsent(site.ConsentPage{
+		Client:   opts.name,
+		ClientId: opts.client,
+		Redirect: opts.redirect,
+		Request:  req,
 	})
 	if err != nil {
-		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		return
 	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		page:         page,
+	})
 }
 
 type failOAuthOptions struct {

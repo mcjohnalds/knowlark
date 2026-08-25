@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mcjohnalds/knowlark/internal/site"
 )
 
 type Mailer interface {
@@ -24,6 +25,10 @@ func NewMux(
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", handleSite)
+	mux.Handle(
+		"/stories/",
+		http.StripPrefix("/stories", site.NewStoriesHandler()),
+	)
 
 	a := newAuthServer(cfg, pool, mail)
 	a.routes(mux)

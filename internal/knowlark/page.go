@@ -1,9 +1,9 @@
 package knowlark
 
 import (
-	_ "embed"
-	"html/template"
 	"net/http"
+
+	"github.com/mcjohnalds/knowlark/internal/site"
 )
 
 const (
@@ -11,45 +11,49 @@ const (
 	publicCacheControl  = "public, max-age=300"
 )
 
-//go:embed site/layout.html
-var pageLayout string
-
-func newPageTemplate(name, content string) *template.Template {
-	return template.Must(template.New(name).Parse(pageLayout + content))
-}
-
 type writePageOptions struct {
 	status       int
 	cacheControl string
-	template     *template.Template
-	data         any
+	page         []byte
 }
 
-func writePage(w http.ResponseWriter, opts writePageOptions) error {
+func writePage(w http.ResponseWriter, opts writePageOptions) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", opts.cacheControl)
 	w.WriteHeader(opts.status)
-	return opts.template.ExecuteTemplate(w, "page", opts.data)
+	w.Write(opts.page)
 }
-
-var errorTmpl = newPageTemplate("error", `
-{{define "title"}}Error &mdash; Knowlark{{end}}
-{{define "body"}}
-	<div class="wrap">
-	  <h1>Error</h1>
-	  <p class="lead">{{.}}</p>
-	</div>
-{{end}}
-`)
 
 func renderErrorPage(
 	w http.ResponseWriter, r *http.Request, status int, msg string,
 ) {
 	addLog(r.Context(), "error", msg)
+	page, err := site.RenderError(site.ErrorPage{Message: msg})
+	if err != nil {
+		addLog(r.Context(), "error", err.Error())
+		http.Error(w, "error", http.StatusInternalServerError)
+		return
+	}
 	writePage(w, writePageOptions{
 		status:       status,
 		cacheControl: privateCacheControl,
-		template:     errorTmpl,
-		data:         msg,
+		page:         page,
+	})
+}
+
+func handleSite(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		renderErrorPage(w, r, http.StatusNotFound, "page not found")
+		return
+	}
+	page, err := site.RenderIndex()
+	if err != nil {
+		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: publicCacheControl,
+		page:         page,
 	})
 }

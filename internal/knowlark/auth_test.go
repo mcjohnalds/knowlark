@@ -139,7 +139,7 @@ func (h *docHost) client(name string, redirects ...string) string {
 	})
 }
 
-type site struct {
+type testSite struct {
 	t              *testing.T
 	url            string
 	origin         *url.URL
@@ -155,11 +155,11 @@ type site struct {
 	start          func()
 }
 
-func newSite(t *testing.T) *site {
+func newTestSite(t *testing.T) *testSite {
 	t.Helper()
 	pool := testDSQL(t)
 
-	var s site
+	var s testSite
 	var mux atomic.Pointer[http.Handler]
 	server := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +219,7 @@ func newSite(t *testing.T) *site {
 	return &s
 }
 
-func (s *site) userId() string {
+func (s *testSite) userId() string {
 	s.t.Helper()
 	userId, err := withDSQLTransactionResult(
 		context.Background(), s.pool,
@@ -237,7 +237,7 @@ func (s *site) userId() string {
 	return userId
 }
 
-func (s *site) countUsers() int {
+func (s *testSite) countUsers() int {
 	s.t.Helper()
 	n, err := withDSQLTransactionResult(
 		context.Background(), s.pool,
@@ -253,7 +253,7 @@ func (s *site) countUsers() int {
 	return n
 }
 
-func (s *site) wipe() {
+func (s *testSite) wipe() {
 	userId, err := uuid.Parse(s.userId())
 	if err != nil {
 		return
@@ -263,7 +263,7 @@ func (s *site) wipe() {
 	}
 }
 
-func (s *site) get(path string) *http.Response {
+func (s *testSite) get(path string) *http.Response {
 	s.t.Helper()
 	res, err := s.browser.Get(s.url + path)
 	if err != nil {
@@ -272,7 +272,7 @@ func (s *site) get(path string) *http.Response {
 	return res
 }
 
-func (s *site) postForm(path string, form url.Values) *http.Response {
+func (s *testSite) postForm(path string, form url.Values) *http.Response {
 	s.t.Helper()
 	res, err := s.browser.PostForm(s.url+path, form)
 	if err != nil {
@@ -322,7 +322,7 @@ func pkce() (verifier, challenge string) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func (s *site) authorizeURL(clientId, challenge string) string {
+func (s *testSite) authorizeURL(clientId, challenge string) string {
 	return "/authorize?" + url.Values{
 		"response_type":         {"code"},
 		"client_id":             {clientId},
@@ -335,7 +335,7 @@ func (s *site) authorizeURL(clientId, challenge string) string {
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
-func (s *site) askForOneTimePassword(next string) string {
+func (s *testSite) askForOneTimePassword(next string) string {
 	s.t.Helper()
 	page := wantStatus(s.t, s.postForm("/login", url.Values{
 		"email_address": {s.emailAddress},
@@ -348,7 +348,7 @@ func (s *site) askForOneTimePassword(next string) string {
 	return m[1]
 }
 
-func (s *site) verify(request, password string) *http.Response {
+func (s *testSite) verify(request, password string) *http.Response {
 	s.t.Helper()
 	return s.postForm("/login/verify", url.Values{
 		"request":           {request},
@@ -356,7 +356,7 @@ func (s *site) verify(request, password string) *http.Response {
 	})
 }
 
-func (s *site) verifyFails(request, password, what string) {
+func (s *testSite) verifyFails(request, password, what string) {
 	s.t.Helper()
 	wantStatus(s.t, s.verify(request, password), http.StatusBadRequest, what)
 	if s.hasSession() {
@@ -364,7 +364,7 @@ func (s *site) verifyFails(request, password, what string) {
 	}
 }
 
-func (s *site) signInBrowser() {
+func (s *testSite) signInBrowser() {
 	s.t.Helper()
 	request := s.askForOneTimePassword("/")
 	page := wantStatus(s.t,
@@ -375,7 +375,7 @@ func (s *site) signInBrowser() {
 	}
 }
 
-func (s *site) hasSession() bool {
+func (s *testSite) hasSession() bool {
 	s.t.Helper()
 	for _, c := range s.browser.Jar.Cookies(s.origin) {
 		if c.Name == sessionCookieName {
@@ -385,7 +385,7 @@ func (s *site) hasSession() bool {
 	return false
 }
 
-func (s *site) authorize(clientId, challenge string) string {
+func (s *testSite) authorize(clientId, challenge string) string {
 	s.t.Helper()
 	if !s.hasSession() {
 		s.signInBrowser()
@@ -416,7 +416,7 @@ func (s *site) authorize(clientId, challenge string) string {
 	return code
 }
 
-func (s *site) exchange(clientId, code, verifier string) *http.Response {
+func (s *testSite) exchange(clientId, code, verifier string) *http.Response {
 	s.t.Helper()
 	return s.postForm("/token", url.Values{
 		"grant_type":    {"authorization_code"},
@@ -427,7 +427,7 @@ func (s *site) exchange(clientId, code, verifier string) *http.Response {
 	})
 }
 
-func (s *site) refresh(refreshToken, clientId string) *http.Response {
+func (s *testSite) refresh(refreshToken, clientId string) *http.Response {
 	s.t.Helper()
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -439,7 +439,7 @@ func (s *site) refresh(refreshToken, clientId string) *http.Response {
 	return s.postForm("/token", form)
 }
 
-func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
+func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
 	s.t.Helper()
 	c := *s.browser
 	c.Jar = nil
@@ -459,7 +459,7 @@ func (s *site) connectMCP(accessToken string) *mcp.ClientSession {
 	return cs
 }
 
-func (s *site) accessTokenFor(user string) string {
+func (s *testSite) accessTokenFor(user string) string {
 	s.t.Helper()
 	return s.auth.signClaims(&claims{
 		Typ: "access",
@@ -469,7 +469,7 @@ func (s *site) accessTokenFor(user string) string {
 	})
 }
 
-func (s *site) postMCP(accessToken string) *http.Response {
+func (s *testSite) postMCP(accessToken string) *http.Response {
 	s.t.Helper()
 	c := *s.browser
 	if accessToken != "" {
@@ -501,7 +501,7 @@ type signInResult struct {
 	refreshToken string
 }
 
-func (s *site) signIn() signInResult {
+func (s *testSite) signIn() signInResult {
 	s.t.Helper()
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
@@ -522,7 +522,7 @@ func (s *site) signIn() signInResult {
 
 func TestMCPNeedsAToken(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 
 	res := s.postMCP("")
 	want := s.url + "/.well-known/oauth-protected-resource"
@@ -535,7 +535,7 @@ func TestMCPNeedsAToken(t *testing.T) {
 
 func TestTheAccessTokenPicksTheUser(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	cs := s.connectMCP(s.signIn().accessToken)
 
 	topicId, _ := createTestTopic(t, cs, "n", "c")
@@ -549,7 +549,7 @@ func TestTheAccessTokenPicksTheUser(t *testing.T) {
 
 func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	access := s.signIn().accessToken
 
 	c, err := s.auth.parseClaims(access, "access")
@@ -571,7 +571,7 @@ func TestSignInMapsTheEmailAddressToOneUser(t *testing.T) {
 
 func TestANewUserSignsIn(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 
 	page := readBody(t, s.get("/login"))
 	if !strings.Contains(page, `name="email_address"`) {
@@ -594,7 +594,7 @@ func TestANewUserSignsIn(t *testing.T) {
 
 func TestTheSessionCookieIsLocked(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("/")
 
 	res := s.verify(request, s.mail.readOneTimePassword(s.emailAddress))
@@ -629,7 +629,7 @@ func TestTheSessionCookieIsLocked(t *testing.T) {
 
 func TestAReturningUserSignsInWithASecondPassword(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	s.signInBrowser()
 	first := s.mail.readOneTimePassword(s.emailAddress)
 	userId := s.userId()
@@ -655,7 +655,7 @@ func TestAReturningUserSignsInWithASecondPassword(t *testing.T) {
 
 func TestAWrongOneTimePasswordIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
@@ -677,7 +677,7 @@ func differentPassword(password string) string {
 
 func TestGuessingStopsAfterFiveTries(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
@@ -689,7 +689,7 @@ func TestGuessingStopsAfterFiveTries(t *testing.T) {
 
 func TestAFailedSendStopsTheSignIn(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	s.mail.failEverySend(errors.New("SES is down"))
 
 	page := wantStatus(t, s.postForm("/login", url.Values{
@@ -706,7 +706,7 @@ func TestAFailedSendStopsTheSignIn(t *testing.T) {
 
 func TestAnExpiredSignInIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	s.askForOneTimePassword("/")
 
 	expired := s.auth.signClaims(&claims{
@@ -722,7 +722,7 @@ func TestAnExpiredSignInIsRejected(t *testing.T) {
 
 func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("/")
 
 	err := executeDSQLWithRetry(context.Background(), s.pool, `
@@ -743,7 +743,7 @@ func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 
 func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
@@ -758,7 +758,7 @@ func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
 
 func TestResendReplacesTheOneTimePassword(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	stale := s.askForOneTimePassword("/")
 	first := s.mail.readOneTimePassword(s.emailAddress)
 
@@ -781,7 +781,7 @@ func TestResendReplacesTheOneTimePassword(t *testing.T) {
 
 func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
 
@@ -795,7 +795,7 @@ func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 
 func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	request := s.askForOneTimePassword("//evil.example/")
 
 	res := s.verify(request, s.mail.readOneTimePassword(s.emailAddress))
@@ -807,7 +807,7 @@ func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 
 func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	for _, address := range []string{"", "   ", "nope", "a@b@c.example",
 		"Someone <someone@example.com>",
 		strings.Repeat("a", 250) + "@example.com"} {
@@ -838,7 +838,7 @@ func TestTokenForAnotherServerIsRejected(t *testing.T) {
 
 func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	clientId := s.signIn().clientId
 	_, challenge := pkce()
 
@@ -904,7 +904,7 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 
 func TestConsentIsPerClient(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	s.signIn()
 
 	other := s.docs.client("Another Client", redirectURI)
@@ -922,7 +922,7 @@ func TestConsentIsPerClient(t *testing.T) {
 
 func TestDenyingConsentIssuesNoCode(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	s.signInBrowser()
 	clientId := s.docs.client("Test Client", redirectURI)
 	_, challenge := pkce()
@@ -951,7 +951,7 @@ func TestDenyingConsentIssuesNoCode(t *testing.T) {
 
 func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	signedIn := s.signIn()
 
 	forged := s.auth.signClaims(&claims{
@@ -972,7 +972,7 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 
 func TestTokenRejectsBadGrants(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 
 	page := wantStatus(t, s.postForm("/token", url.Values{
 		"grant_type": {"password"},
@@ -985,7 +985,7 @@ func TestTokenRejectsBadGrants(t *testing.T) {
 
 func TestAnAuthorizationCodeIsSingleUse(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
@@ -1002,7 +1002,7 @@ func TestAnAuthorizationCodeIsSingleUse(t *testing.T) {
 
 func TestAnAuthorizationCodeIsBoundToItsRequest(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	clientId := s.docs.client(
 		"Test Client", redirectURI, otherRedirectURI)
 	thief := s.docs.client("Thief", redirectURI)
@@ -1041,7 +1041,7 @@ func TestAnAuthorizationCodeIsBoundToItsRequest(t *testing.T) {
 
 func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
 	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
@@ -1064,7 +1064,7 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 
 func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	refresh := s.signIn().refreshToken
 
 	page := wantStatus(t, s.refresh(refresh, ""), http.StatusOK, "a refresh")
@@ -1081,7 +1081,7 @@ func TestRefreshRotatesAndReuseRevokes(t *testing.T) {
 
 func TestARefreshTokenIsBoundToItsClient(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	refresh := s.signIn().refreshToken
 	thief := s.docs.client("Thief", redirectURI)
 
@@ -1093,7 +1093,7 @@ func TestARefreshTokenIsBoundToItsClient(t *testing.T) {
 
 func TestTokensAreNotInterchangeable(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	signedIn := s.signIn()
 
 	wantStatus(t, s.postMCP(signedIn.refreshToken),
@@ -1112,7 +1112,7 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 
 func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	access := s.signIn().accessToken
 
 	parts := strings.Split(access, ".")
@@ -1135,7 +1135,7 @@ func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 
 func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	expired := s.auth.signClaims(&claims{
 		Typ: "access",
 		Aud: s.url + "/mcp",
@@ -1148,7 +1148,7 @@ func TestExpiredAccessTokenIsRejected(t *testing.T) {
 
 func TestGrantsSurviveARestart(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	signedIn := s.signIn()
 	s.start()
 
@@ -1163,7 +1163,7 @@ func TestGrantsSurviveARestart(t *testing.T) {
 	s.clientRedirect = nil
 }
 
-func (s *site) authorizeStatus(clientId string) int {
+func (s *testSite) authorizeStatus(clientId string) int {
 	s.t.Helper()
 	_, challenge := pkce()
 	res := s.get(s.authorizeURL(clientId, challenge))
@@ -1177,7 +1177,7 @@ func (s *site) authorizeStatus(clientId string) int {
 
 func TestBadClientDocumentsAreRejected(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	for _, tc := range []struct{ name, id string }{{
 		"a redirect URI on another host",
 		s.docs.put("/bad-host.json", map[string]any{
@@ -1287,7 +1287,7 @@ func TestMatchRedirectURI(t *testing.T) {
 
 func TestMetadata(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 
 	got := decodeJSON(
 		t, readBody(t, s.get("/.well-known/oauth-protected-resource")))

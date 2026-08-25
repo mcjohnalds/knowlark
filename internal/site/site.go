@@ -1,0 +1,74 @@
+package site
+
+import (
+	"bytes"
+	"embed"
+	"html/template"
+)
+
+//go:embed templates/*.html
+var templateFiles embed.FS
+
+func parsePage(name string) *template.Template {
+	return template.Must(template.ParseFS(
+		templateFiles, "templates/layout.html", "templates/"+name+".html",
+	))
+}
+
+var (
+	indexTemplate           = parsePage("index")
+	emailAddressTemplate    = parsePage("email-address")
+	oneTimePasswordTemplate = parsePage("one-time-password")
+	consentTemplate         = parsePage("consent")
+	errorTemplate           = parsePage("error")
+	storiesTemplate         = parsePage("stories")
+)
+
+func renderPage(t *template.Template, data any) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "page", data); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func RenderIndex() ([]byte, error) {
+	return renderPage(indexTemplate, nil)
+}
+
+type EmailAddressPage struct {
+	Next string
+}
+
+func RenderEmailAddress(in EmailAddressPage) ([]byte, error) {
+	return renderPage(emailAddressTemplate, in)
+}
+
+type OneTimePasswordPage struct {
+	EmailAddress string
+	Next         string
+	Request      string
+}
+
+func RenderOneTimePassword(in OneTimePasswordPage) ([]byte, error) {
+	return renderPage(oneTimePasswordTemplate, in)
+}
+
+type ConsentPage struct {
+	Client   string
+	ClientId string
+	Redirect string
+	Request  string
+}
+
+func RenderConsent(in ConsentPage) ([]byte, error) {
+	return renderPage(consentTemplate, in)
+}
+
+type ErrorPage struct {
+	Message string
+}
+
+func RenderError(in ErrorPage) ([]byte, error) {
+	return renderPage(errorTemplate, in)
+}

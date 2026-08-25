@@ -83,7 +83,7 @@ func summarizeLogs(lines []map[string]any, keys ...string) []string {
 
 func TestRequestLogs(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	readBody(t, s.get("/login"))
 	readBody(t, s.get("/login/nope"))
 
@@ -194,7 +194,7 @@ func TestRequestLogsTheViewerAddressFromTheEdge(t *testing.T) {
 
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
-	s := newSite(t)
+	s := newTestSite(t)
 	access := s.signIn().accessToken
 
 	if _, err := s.connectMCP(access).CallTool(

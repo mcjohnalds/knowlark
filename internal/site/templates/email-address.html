@@ -1,0 +1,21 @@
+{{define "title"}}Sign in &mdash; Knowlark{{end}} {{define "body"}}
+<div class="wrap">
+  <h1>Sign in to Knowlark</h1>
+  <p class="lead">
+    Enter your email address. Knowlark emails you a six digit one-time password.
+  </p>
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Next}}" />
+    <label for="email_address">Email address</label>
+    <input
+      id="email_address"
+      type="email"
+      name="email_address"
+      autocomplete="email"
+      autofocus
+      required
+    />
+    <button class="btn">Send the one-time password</button>
+  </form>
+</div>
+{{end}}
