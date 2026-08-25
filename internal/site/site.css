@@ -211,8 +211,11 @@ footer a:hover {
   color: var(--muted);
   font-size: 1.125rem;
   text-wrap: pretty;
-  max-width: 32rem;
   margin-bottom: 2rem;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .fine {
