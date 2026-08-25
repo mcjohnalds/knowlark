@@ -69,6 +69,11 @@ question did not require. If the answer misses a key detail, mark it incorrect.
 
 When the user wants to add learning material to Knowlark, use ~topic_list~,
 ~topic_get~, ~topic_create~, and ~topic_update~.
+
+# Reporting
+
+After you update data in Knowlark, tell the user what you did in one short
+line.
 `
 
 const instructionDueConcept = `
