@@ -115,11 +115,11 @@ migrate_database() {
 clear_cache() {
   id=$(terraform -chdir=terraform/app output -raw distribution_id) ||
     return 1
-  echo "Clearing the CloudFront cache."
   invalidation=$(
     aws cloudfront create-invalidation --distribution-id "$id" \
       --paths "/*" --query Invalidation.Id --output text
   ) || return 1
+  echo "Clearing the CloudFront cache with $invalidation."
   aws cloudfront wait invalidation-completed --distribution-id "$id" \
     --id "$invalidation"
 }
