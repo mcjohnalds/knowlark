@@ -46,7 +46,7 @@ func TestAssetsAreServed(t *testing.T) {
 		{
 			path:         "/author-photo.webp",
 			contentType:  "image/webp",
-			cacheControl: publicCacheControl,
+			cacheControl: assetCacheControl,
 		},
 		{
 			path:         "/inter.woff2",
@@ -56,22 +56,22 @@ func TestAssetsAreServed(t *testing.T) {
 		{
 			path:         "/favicon.ico",
 			contentType:  "image/x-icon",
-			cacheControl: publicCacheControl,
+			cacheControl: assetCacheControl,
 		},
 		{
 			path:         "/icon.svg",
 			contentType:  "image/svg+xml",
-			cacheControl: publicCacheControl,
+			cacheControl: assetCacheControl,
 		},
 		{
 			path:         "/og-image.png",
 			contentType:  "image/png",
-			cacheControl: publicCacheControl,
+			cacheControl: assetCacheControl,
 		},
 		{
 			path:         "/apple-touch-icon.png",
 			contentType:  "image/png",
-			cacheControl: publicCacheControl,
+			cacheControl: assetCacheControl,
 		},
 	}
 	for _, c := range cases {

@@ -112,6 +112,18 @@ migrate_database() {
   ) run_go run ./cmd/migrate
 }
 
+clear_cache() {
+  id=$(terraform -chdir=terraform/app output -raw distribution_id) ||
+    return 1
+  echo "Clearing the CloudFront cache."
+  invalidation=$(
+    aws cloudfront create-invalidation --distribution-id "$id" \
+      --paths "/*" --query Invalidation.Id --output text
+  ) || return 1
+  aws cloudfront wait invalidation-completed --distribution-id "$id" \
+    --id "$invalidation"
+}
+
 report_deployment() {
   outputs=$(terraform -chdir=terraform/app output -json) ||
     die "cannot read the terraform/app outputs"
@@ -182,5 +194,7 @@ echo "Migrating the database."
 migrate_database || die "cannot migrate the database"
 
 apply_terraform app || die "cannot apply terraform/app"
+
+clear_cache || die "cannot clear the CloudFront cache"
 
 report_deployment

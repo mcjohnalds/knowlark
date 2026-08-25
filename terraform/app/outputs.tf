@@ -2,6 +2,10 @@ output "site_url" {
   value = local.base_url
 }
 
+output "distribution_id" {
+  value = aws_cloudfront_distribution.main.id
+}
+
 output "mcp_url" {
   value = "${local.base_url}/mcp"
 }

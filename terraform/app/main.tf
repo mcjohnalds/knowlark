@@ -349,6 +349,34 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewerExceptHostHeader"
 }
 
+resource "aws_cloudfront_cache_policy" "main" {
+  name        = "knowlark-main"
+  min_ttl     = 0
+  default_ttl = 0
+  max_ttl     = 31536000
+
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_brotli = true
+    enable_accept_encoding_gzip   = true
+
+    cookies_config {
+      cookie_behavior = "whitelist"
+
+      cookies {
+        items = ["__Host-knowlark-session"]
+      }
+    }
+
+    headers_config {
+      header_behavior = "none"
+    }
+
+    query_strings_config {
+      query_string_behavior = "all"
+    }
+  }
+}
+
 resource "aws_cloudfront_origin_access_control" "api" {
   name                              = "knowlark-api"
   origin_access_control_origin_type = "lambda"
@@ -381,11 +409,39 @@ resource "aws_cloudfront_distribution" "main" {
     }
   }
 
-  default_cache_behavior {
+  ordered_cache_behavior {
+    path_pattern           = "/mcp"
     target_origin_id       = "function"
     viewer_protocol_policy = "redirect-to-https"
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
+    compress               = true
+
+    allowed_methods = [
+      "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE",
+    ]
+
+    origin_request_policy_id = (
+      data.aws_cloudfront_origin_request_policy.all_viewer.id
+    )
+
+    lambda_function_association {
+      event_type   = "origin-request"
+      include_body = true
+      lambda_arn   = aws_lambda_function.edge.qualified_arn
+    }
+
+    lambda_function_association {
+      event_type = "origin-response"
+      lambda_arn = aws_lambda_function.edge.qualified_arn
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id       = "function"
+    viewer_protocol_policy = "redirect-to-https"
+    cached_methods         = ["GET", "HEAD"]
+    cache_policy_id        = aws_cloudfront_cache_policy.main.id
     compress               = true
 
     allowed_methods = [

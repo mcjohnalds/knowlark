@@ -9,6 +9,7 @@ import (
 const (
 	privateCacheControl = "private, no-store"
 	publicCacheControl  = "public, max-age=300"
+	assetCacheControl   = "public, max-age=3600"
 	fontCacheControl    = "public, max-age=31536000, immutable"
 )
 
@@ -57,7 +58,7 @@ func renderErrorPage(
 
 func handleAuthorPhoto(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/webp")
-	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.AuthorPhoto())
 }
 
@@ -69,25 +70,25 @@ func handleFont(w http.ResponseWriter, r *http.Request) {
 
 func handleFavicon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/x-icon")
-	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.Favicon)
 }
 
 func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.AppleTouchIcon)
 }
 
 func handleIcon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.Icon)
 }
 
 func handleOpenGraphImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Header().Set("Cache-Control", assetCacheControl)
 	w.Write(site.OpenGraphImage)
 }
 
