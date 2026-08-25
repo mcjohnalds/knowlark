@@ -52,7 +52,21 @@ func handleSite(w http.ResponseWriter, r *http.Request) {
 		renderErrorPage(w, r, http.StatusNotFound, "page not found")
 		return
 	}
-	page, err := site.RenderIndex()
+	renderPublicPage(w, r, site.RenderIndex)
+}
+
+func handleTerms(w http.ResponseWriter, r *http.Request) {
+	renderPublicPage(w, r, site.RenderTerms)
+}
+
+func handlePrivacy(w http.ResponseWriter, r *http.Request) {
+	renderPublicPage(w, r, site.RenderPrivacy)
+}
+
+func renderPublicPage(
+	w http.ResponseWriter, r *http.Request, render func() ([]byte, error),
+) {
+	page, err := render()
 	if err != nil {
 		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
 		return

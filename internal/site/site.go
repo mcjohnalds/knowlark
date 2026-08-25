@@ -36,6 +36,8 @@ var (
 	errorTemplate           = parsePage("error")
 	storiesTemplate         = parsePage("stories")
 	mascotTemplate          = parsePage("mascot")
+	termsTemplate           = parsePage("terms")
+	privacyTemplate         = parsePage("privacy")
 )
 
 func renderPage(t *template.Template, data any) ([]byte, error) {
@@ -48,6 +50,14 @@ func renderPage(t *template.Template, data any) ([]byte, error) {
 
 func RenderIndex() ([]byte, error) {
 	return renderPage(indexTemplate, nil)
+}
+
+func RenderTerms() ([]byte, error) {
+	return renderPage(termsTemplate, nil)
+}
+
+func RenderPrivacy() ([]byte, error) {
+	return renderPage(privacyTemplate, nil)
 }
 
 type EmailAddressPage struct {

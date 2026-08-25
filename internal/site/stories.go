@@ -45,6 +45,14 @@ var Stories = []Story{
 		},
 	},
 	{
+		Name:   "terms",
+		Render: RenderTerms,
+	},
+	{
+		Name:   "privacy",
+		Render: RenderPrivacy,
+	},
+	{
 		Name:   "mascot",
 		Render: RenderMascot,
 	},
