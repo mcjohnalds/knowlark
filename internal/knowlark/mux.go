@@ -35,7 +35,7 @@ func NewMux(
 	mux.Handle(
 		"/mcp",
 		withCorsMiddleware(withForwardAuthorizationMiddleware(
-			a.withRequireTokenMiddleware(mcpHandler(pool)),
+			a.withRequireTokenMiddleware(mcpHandler(pool, cfg.clock)),
 		)),
 	)
 

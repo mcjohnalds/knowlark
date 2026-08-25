@@ -326,7 +326,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			ClientId:  clientId,
 			Redirect:  redirect,
 			Challenge: q.Get("code_challenge"),
-			ExpiresAt: time.Now().Add(authorizationCodeLifetime),
+			ExpiresAt: a.cfg.clock.Now().Add(authorizationCodeLifetime),
 		},
 	)
 	if err != nil {
@@ -394,6 +394,7 @@ func (a *authServer) exchangeAuthorizationCode(
 			ClientId: r.FormValue("client_id"),
 			Redirect: r.FormValue("redirect_uri"),
 			Verifier: base64.RawURLEncoding.EncodeToString(sum[:]),
+			Now:      a.cfg.clock.Now(),
 		})
 	if errors.Is(err, errInvalidGrant) {
 		a.failInvalidGrant(w, r, "invalid authorization code")
@@ -477,7 +478,7 @@ func (a *authServer) issueTokens(
 		Typ: "access",
 		Aud: a.resource(),
 		Sub: opts.user.String(),
-		Exp: time.Now().Add(accessTokenLifetime).Unix(),
+		Exp: a.cfg.clock.Now().Add(accessTokenLifetime).Unix(),
 	})
 	refresh := a.signClaims(&claims{
 		Typ:      "refresh",
@@ -512,7 +513,7 @@ func (a *authServer) handleSendOneTimePassword(
 		saveOneTimePasswordOptions{
 			EmailAddress: emailAddress,
 			Hash:         a.hashOneTimePassword(emailAddress, password),
-			ExpiresAt:    time.Now().Add(oneTimePasswordLifetime),
+			ExpiresAt:    a.cfg.clock.Now().Add(oneTimePasswordLifetime),
 		})
 	if err != nil {
 		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
@@ -548,7 +549,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 			EmailAddress: req.EmailAddress,
 			Hash:         a.hashOneTimePassword(req.EmailAddress, password),
 			MaxAttempts:  maxOneTimePasswordAttempts,
-			Now:          time.Now(),
+			Now:          a.cfg.clock.Now(),
 		})
 	if errors.Is(err, errInvalidOneTimePassword) {
 		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
@@ -588,7 +589,7 @@ func (a *authServer) startSession(
 		Value: a.signClaims(&claims{
 			Typ: "session",
 			Sub: user.String(),
-			Exp: time.Now().Add(sessionLifetime).Unix(),
+			Exp: a.cfg.clock.Now().Add(sessionLifetime).Unix(),
 		}),
 		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
@@ -630,7 +631,7 @@ func (a *authServer) renderOneTimePasswordPage(
 	})
 	request := a.signClaims(&claims{
 		Typ:          "login",
-		Exp:          time.Now().Add(oneTimePasswordLifetime).Unix(),
+		Exp:          a.cfg.clock.Now().Add(oneTimePasswordLifetime).Unix(),
 		Nonce:        nonce,
 		Next:         opts.next,
 		EmailAddress: opts.emailAddress,
@@ -665,7 +666,7 @@ func (a *authServer) renderConsentPage(
 ) {
 	req := a.signClaims(&claims{
 		Typ:    "consent",
-		Exp:    time.Now().Add(consentFormLifetime).Unix(),
+		Exp:    a.cfg.clock.Now().Add(consentFormLifetime).Unix(),
 		Sub:    opts.user.String(),
 		Client: opts.client,
 		Next:   opts.next,
@@ -993,7 +994,7 @@ func (a *authServer) parseClaims(token, typ string) (*claims, error) {
 	if c.Typ != typ {
 		return nil, fmt.Errorf("want %s token, got %s", typ, c.Typ)
 	}
-	if c.Exp != 0 && time.Now().After(time.Unix(c.Exp, 0)) {
+	if c.Exp != 0 && a.cfg.clock.Now().After(time.Unix(c.Exp, 0)) {
 		return nil, errors.New("expired")
 	}
 	return &c, nil
@@ -1040,6 +1041,7 @@ type ServerConfig struct {
 	fromAddress string
 	signingKey  []byte
 	fetch       *http.Client
+	clock       clock
 }
 
 func LoadServerConfig(
@@ -1049,6 +1051,7 @@ func LoadServerConfig(
 		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
 		fetch:       newSafeHTTPClient(),
+		clock:       systemClock{},
 	}
 	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
 	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {
@@ -1243,6 +1246,7 @@ type redeemAuthorizationCodeOptions struct {
 	ClientId string
 	Redirect string
 	Verifier string
+	Now      time.Time
 }
 
 type redeemAuthorizationCodeResult struct {
@@ -1268,13 +1272,14 @@ func redeemAuthorizationCode(
 			SET used = true
 			WHERE code_hash = @code_hash
 				AND used = false
-				AND expires_at > now()
+				AND expires_at > @now
 				AND client_id = @client_id
 				AND redirect_uri = @redirect_uri
 				AND code_challenge = @code_challenge
 			RETURNING grant_id, user_id
 		`, pgx.NamedArgs{
 			"code_hash":      opts.Hash,
+			"now":            opts.Now,
 			"client_id":      opts.ClientId,
 			"redirect_uri":   opts.Redirect,
 			"code_challenge": opts.Verifier,

@@ -152,6 +152,7 @@ type testSite struct {
 	docs           *docHost
 	clientRedirect *url.URL
 	logs           *logSink
+	clock          *testClock
 	start          func()
 }
 
@@ -185,11 +186,13 @@ func newTestSite(t *testing.T) *testSite {
 	s.pool = pool
 	s.docs = newDocHost(t)
 	s.logs = &logSink{}
+	s.clock = newTestClock()
 	s.cfg = &ServerConfig{
 		baseURL:     server.URL,
 		fromAddress: "knowlark@example.com",
 		signingKey:  []byte(randomToken()),
 		fetch:       s.docs.fetch,
+		clock:       s.clock,
 	}
 	s.auth = newAuthServer(s.cfg, pool, s.mail)
 	s.start = func() {
@@ -462,16 +465,6 @@ func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
 	return cs
 }
 
-func (s *testSite) accessTokenFor(user string) string {
-	s.t.Helper()
-	return s.auth.signClaims(&claims{
-		Typ: "access",
-		Aud: s.url + "/mcp",
-		Sub: user,
-		Exp: time.Now().Add(accessTokenLifetime).Unix(),
-	})
-}
-
 func (s *testSite) postMCP(accessToken string) *http.Response {
 	s.t.Helper()
 	c := *s.browser
@@ -713,38 +706,44 @@ func TestAFailedSendStopsTheSignIn(t *testing.T) {
 func TestAnExpiredSignInIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	s.askForOneTimePassword("/")
+	request := s.askForOneTimePassword("/")
+	password := s.mail.readOneTimePassword(s.emailAddress)
 
-	expired := s.auth.signClaims(&claims{
-		Typ:          "login",
-		Exp:          time.Now().Add(-time.Minute).Unix(),
-		Nonce:        randomToken(),
-		Next:         "/",
-		EmailAddress: s.emailAddress,
-	})
-	s.verifyFails(expired, s.mail.readOneTimePassword(s.emailAddress),
-		"an expired sign in")
+	s.clock.advance(oneTimePasswordLifetime + time.Second)
+	s.verifyFails(request, password, "an expired sign in")
 }
 
 func TestAnExpiredOneTimePasswordIsRejected(t *testing.T) {
 	t.Parallel()
-	s := newTestSite(t)
-	request := s.askForOneTimePassword("/")
+	pool := testDSQL(t)
+	ctx := context.Background()
+	emailAddress := uuid.NewString() + "@example.com"
+	expiresAt := newTestClock().Now().Add(oneTimePasswordLifetime)
 
-	err := executeDSQLWithRetry(context.Background(), s.pool, `
-		UPDATE one_time_passwords
-		SET expires_at = @expires_at
-		WHERE email_address = @email_address
-	`, pgx.NamedArgs{
-		"expires_at":    time.Now().Add(-time.Minute),
-		"email_address": s.emailAddress,
-	})
-	if err != nil {
-		t.Fatal(err)
+	redeem := func(now time.Time) error {
+		err := saveOneTimePassword(ctx, pool, saveOneTimePasswordOptions{
+			EmailAddress: emailAddress,
+			Hash:         "hash",
+			ExpiresAt:    expiresAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return redeemOneTimePassword(ctx, pool,
+			redeemOneTimePasswordOptions{
+				EmailAddress: emailAddress,
+				Hash:         "hash",
+				MaxAttempts:  maxOneTimePasswordAttempts,
+				Now:          now,
+			})
 	}
 
-	s.verifyFails(request, s.mail.readOneTimePassword(s.emailAddress),
-		"an expired one-time password")
+	if err := redeem(expiresAt.Add(-time.Second)); err != nil {
+		t.Errorf("a live one-time password = %v, want it accepted", err)
+	}
+	if err := redeem(expiresAt); !errors.Is(err, errInvalidOneTimePassword) {
+		t.Errorf("an expired one-time password = %v, want it rejected", err)
+	}
 }
 
 func TestASignInFromAnotherBrowserIsRejected(t *testing.T) {
@@ -857,7 +856,10 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 func TestTokenForAnotherServerIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAuthServer(
-		&ServerConfig{baseURL: "https://knowlark.example"}, nil, nil,
+		&ServerConfig{
+			baseURL: "https://knowlark.example",
+			clock:   newTestClock(),
+		}, nil, nil,
 	)
 	other := a.signClaims(&claims{Typ: "access", Aud: "https://example.com/mcp",
 		Sub: "user-a", Exp: 1 << 40})
@@ -986,7 +988,7 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 
 	forged := s.auth.signClaims(&claims{
 		Typ:    "consent",
-		Exp:    time.Now().Add(consentFormLifetime).Unix(),
+		Exp:    s.clock.Now().Add(consentFormLifetime).Unix(),
 		Sub:    uuid.NewString(),
 		Client: signedIn.clientId,
 		Next:   redirectURI,
@@ -1073,21 +1075,16 @@ func TestAnExpiredAuthorizationCodeIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	clientId := s.docs.client("Test Client", redirectURI)
+
 	verifier, challenge := pkce()
 	code := s.authorize(clientId, challenge)
+	s.clock.advance(authorizationCodeLifetime - time.Second)
+	wantStatus(t, s.exchange(clientId, code, verifier),
+		http.StatusOK, "a code one second before it expires")
 
-	err := executeDSQLWithRetry(context.Background(), s.pool, `
-		UPDATE authorization_codes
-		SET expires_at = @expires_at
-		WHERE user_id = @user_id
-	`, pgx.NamedArgs{
-		"expires_at": time.Now().Add(-time.Minute),
-		"user_id":    s.userId(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	verifier, challenge = pkce()
+	code = s.authorize(clientId, challenge)
+	s.clock.advance(authorizationCodeLifetime)
 	wantStatus(t, s.exchange(clientId, code, verifier),
 		http.StatusBadRequest, "an expired code")
 }
@@ -1132,7 +1129,7 @@ func TestTokensAreNotInterchangeable(t *testing.T) {
 	session := s.auth.signClaims(&claims{
 		Typ: "session",
 		Sub: uuid.NewString(),
-		Exp: time.Now().Add(sessionLifetime).Unix(),
+		Exp: s.clock.Now().Add(sessionLifetime).Unix(),
 	})
 	wantStatus(t, s.postMCP(session),
 		http.StatusUnauthorized, "a session token at /mcp")
@@ -1166,13 +1163,11 @@ func TestAccessTokenClaimsCannotBeEdited(t *testing.T) {
 func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	expired := s.auth.signClaims(&claims{
-		Typ: "access",
-		Aud: s.url + "/mcp",
-		Sub: uuid.NewString(),
-		Exp: time.Now().Add(-time.Minute).Unix(),
-	})
-	wantStatus(t, s.postMCP(expired),
+	access := s.signIn().accessToken
+	callTool(t, s.connectMCP(access), "topic_list", nil)
+
+	s.clock.advance(accessTokenLifetime + time.Second)
+	wantStatus(t, s.postMCP(access),
 		http.StatusUnauthorized, "an expired access token")
 }
 

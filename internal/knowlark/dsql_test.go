@@ -121,6 +121,7 @@ type testUserRows struct {
 func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	t.Helper()
 	ctx := context.Background()
+	clock := newTestClock()
 	rows := testUserRows{emailAddress: uuid.NewString() + "@example.com"}
 
 	var err error
@@ -131,7 +132,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	err = saveOneTimePassword(ctx, pool, saveOneTimePasswordOptions{
 		EmailAddress: rows.emailAddress,
 		Hash:         "hash",
-		ExpiresAt:    time.Now().Add(time.Minute),
+		ExpiresAt:    clock.Now().Add(time.Minute),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +146,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 			ClientId:  "client",
 			Redirect:  "http://127.0.0.1:1/",
 			Challenge: "challenge",
-			ExpiresAt: time.Now().Add(time.Minute),
+			ExpiresAt: clock.Now().Add(time.Minute),
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +157,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 			ClientId: "client",
 			Redirect: "http://127.0.0.1:1/",
 			Verifier: "challenge",
+			Now:      clock.Now(),
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +166,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		UserId:    rows.userId,
 		Name:      "name",
 		Content:   "content",
-		CreatedAt: time.Now(),
+		CreatedAt: clock.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +175,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		UserId:    rows.userId,
 		TopicId:   rows.topicId,
 		Name:      "concept",
-		CreatedAt: time.Now(),
+		CreatedAt: clock.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +185,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		ConceptId: rows.conceptId,
 		Question:  "q",
 		Correct:   true,
-		CreatedAt: time.Now(),
+		CreatedAt: clock.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)

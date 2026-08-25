@@ -117,11 +117,12 @@ The user has no learning material. Ask the user to add some.
 `
 
 type mcpServer struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	clock clock
 }
 
-func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
-	m := &mcpServer{pool: pool}
+func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
+	m := &mcpServer{pool: pool, clock: clk}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "knowlark",
 		Title:   "Knowlark",
@@ -269,8 +270,8 @@ func newMCPServer(pool *pgxpool.Pool) *mcp.Server {
 	return server
 }
 
-func mcpHandler(pool *pgxpool.Pool) http.Handler {
-	server := newMCPServer(pool)
+func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
+	server := newMCPServer(pool, clk)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -344,7 +345,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
 	}
-	next := getNextDueConcept(state.Concepts, state.Attempts, time.Now())
+	next := getNextDueConcept(state.Concepts, state.Attempts, m.clock.Now())
 	if next != nil {
 		addLog(ctx, "quiz_instructions", "due_concept")
 		addLog(ctx, "topic_id", next.TopicId.String())
@@ -474,7 +475,7 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	if err != nil {
 		return nil, nil, err
 	}
-	createdAt := time.Now()
+	createdAt := m.clock.Now()
 	topicId, err := createTopic(ctx, m.pool, createTopicOptions{
 		UserId:    userId,
 		Name:      in.Name,
@@ -582,7 +583,7 @@ func (m *mcpServer) handleConceptCreateToolCall(
 			)
 		}
 	}
-	createdAt := time.Now()
+	createdAt := m.clock.Now()
 	conceptId, err := createConcept(ctx, m.pool, createConceptOptions{
 		UserId:    userId,
 		TopicId:   topicId,
@@ -691,7 +692,7 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse concept id: %w", err)
 	}
-	createdAt := time.Now()
+	createdAt := m.clock.Now()
 	attemptId, err := createAttempt(ctx, m.pool, createAttemptOptions{
 		UserId:    userId,
 		ConceptId: conceptId,
