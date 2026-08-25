@@ -71,4 +71,5 @@ bug.
 21. Run `agent-browser close`.
 
 22. Report the issues that you found. Do not report anything else about the end
-    to end test.
+    to end test. Users seeing a raw error message is not a problem - don't
+    report it.
