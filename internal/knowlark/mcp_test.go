@@ -224,62 +224,62 @@ func setAttemptTime(t *testing.T, attemptId string, at time.Time) {
 func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 	return []toolCase{
 		{
-			"topic_get",
-			map[string]any{"topic_id": topicId},
-			"get topic",
+			tool: "topic_get",
+			args: map[string]any{"topic_id": topicId},
+			want: "get topic",
 		},
 		{
-			"topic_update",
-			map[string]any{
+			tool: "topic_update",
+			args: map[string]any{
 				"topic_id":  topicId,
 				"name":      "n",
 				"content":   "c",
 				"exhausted": false,
 			},
-			"update topic",
+			want: "update topic",
 		},
 		{
-			"topic_delete",
-			map[string]any{"topic_id": topicId},
-			"delete topic",
+			tool: "topic_delete",
+			args: map[string]any{"topic_id": topicId},
+			want: "delete topic",
 		},
 		{
-			"concept_create",
-			map[string]any{
+			tool: "concept_create",
+			args: map[string]any{
 				"topic_id":               topicId,
 				"name":                   "n",
 				"integrated_concept_ids": []string{},
 			},
-			"create concept",
+			want: "create concept",
 		},
 		{
-			"concept_list",
-			map[string]any{"topic_id": topicId},
-			"list concepts",
+			tool: "concept_list",
+			args: map[string]any{"topic_id": topicId},
+			want: "list concepts",
 		},
 		{
-			"concept_delete",
-			map[string]any{"concept_id": conceptId},
-			"delete concept",
+			tool: "concept_delete",
+			args: map[string]any{"concept_id": conceptId},
+			want: "delete concept",
 		},
 		{
-			"attempt_create",
-			map[string]any{
+			tool: "attempt_create",
+			args: map[string]any{
 				"concept_id": conceptId,
 				"question":   "q",
 				"correct":    true,
 			},
-			"create attempt",
+			want: "create attempt",
 		},
 		{
-			"attempt_list",
-			map[string]any{"concept_id": conceptId},
-			"list attempts",
+			tool: "attempt_list",
+			args: map[string]any{"concept_id": conceptId},
+			want: "list attempts",
 		},
 		{
-			"attempt_update",
-			map[string]any{"attempt_id": attemptId, "correct": true},
-			"update attempt",
+			tool: "attempt_update",
+			args: map[string]any{"attempt_id": attemptId, "correct": true},
+			want: "update attempt",
 		},
 	}
 }
@@ -305,26 +305,40 @@ func TestConceptIsDue(t *testing.T) {
 		corrects []bool
 		want     time.Duration
 	}{
-		{"never attempted", nil, 0},
-		{"failed", []bool{false}, time.Minute},
-		{"passed once", []bool{true}, time.Minute},
-		{"passed twice", []bool{true, true}, 10 * time.Minute},
-		{"passed three times", []bool{true, true, true}, 24 * time.Hour},
+		{name: "never attempted", corrects: nil, want: 0},
+		{name: "failed", corrects: []bool{false}, want: time.Minute},
+		{name: "passed once", corrects: []bool{true}, want: time.Minute},
 		{
-			"passed four times",
-			[]bool{true, true, true, true},
-			6 * 24 * time.Hour,
+			name:     "passed twice",
+			corrects: []bool{true, true},
+			want:     10 * time.Minute,
 		},
-		{"failure resets the streak", []bool{true, true, false},
-			time.Minute},
-		{"streak restarts after a failure", []bool{false, true},
-			time.Minute},
 		{
-			"long streak stops at the last interval",
-			[]bool{
+			name:     "passed three times",
+			corrects: []bool{true, true, true},
+			want:     24 * time.Hour,
+		},
+		{
+			name:     "passed four times",
+			corrects: []bool{true, true, true, true},
+			want:     6 * 24 * time.Hour,
+		},
+		{
+			name:     "failure resets the streak",
+			corrects: []bool{true, true, false},
+			want:     time.Minute,
+		},
+		{
+			name:     "streak restarts after a failure",
+			corrects: []bool{false, true},
+			want:     time.Minute,
+		},
+		{
+			name: "long streak stops at the last interval",
+			corrects: []bool{
 				true, true, true, true, true, true, true, true, true,
 			},
-			92 * 24 * time.Hour,
+			want: 92 * 24 * time.Hour,
 		},
 	}
 	for _, c := range cases {
@@ -458,15 +472,19 @@ func TestTopicTools(t *testing.T) {
 	topicId, createdAt := createTestTopic(
 		t, cs, "Interchange fees", "Issuers charge...")
 
-	want := marshalJSON(topicListOut{[]topicListOutTopic{
-		{topicId, createdAt, "Interchange fees"},
+	want := marshalJSON(topicListOut{Topics: []topicListOutTopic{
+		{TopicId: topicId, CreatedAt: createdAt, Name: "Interchange fees"},
 	}})
 	if got := resultText(t, callTool(t, cs, "topic_list", nil)); got != want {
 		t.Fatalf("topic list = %s, want %s", got, want)
 	}
 
 	want = marshalJSON(topicGetOut{
-		topicId, createdAt, "Interchange fees", "Issuers charge...", false,
+		TopicId:   topicId,
+		CreatedAt: createdAt,
+		Name:      "Interchange fees",
+		Content:   "Issuers charge...",
+		Exhausted: false,
 	})
 	if got := getTestTopic(t, cs, topicId); got != want {
 		t.Fatalf("topic get = %s, want %s", got, want)
@@ -482,7 +500,11 @@ func TestTopicTools(t *testing.T) {
 	}
 
 	want = marshalJSON(topicGetOut{
-		topicId, createdAt, "new name", "new content", false,
+		TopicId:   topicId,
+		CreatedAt: createdAt,
+		Name:      "new name",
+		Content:   "new content",
+		Exhausted: false,
 	})
 	if got := getTestTopic(t, cs, topicId); got != want {
 		t.Fatalf("topic get = %s, want %s", got, want)
@@ -496,7 +518,11 @@ func TestTopicTools(t *testing.T) {
 	})
 
 	want = marshalJSON(topicGetOut{
-		topicId, createdAt, "new name", "new content", true,
+		TopicId:   topicId,
+		CreatedAt: createdAt,
+		Name:      "new name",
+		Content:   "new content",
+		Exhausted: true,
 	})
 	if got := getTestTopic(t, cs, topicId); got != want {
 		t.Fatalf("topic get = %s, want %s", got, want)
@@ -509,8 +535,13 @@ func TestConceptTools(t *testing.T) {
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, createdAt := createTestConcept(t, cs, topicId, "Who pays the fee")
 
-	want := marshalJSON(conceptListOut{[]conceptOut{
-		{conceptId, createdAt, "Who pays the fee", false},
+	want := marshalJSON(conceptListOut{Concepts: []conceptOut{
+		{
+			ConceptId: conceptId,
+			CreatedAt: createdAt,
+			Name:      "Who pays the fee",
+			Passing:   false,
+		},
 	}})
 	got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId}))
@@ -519,13 +550,13 @@ func TestConceptTools(t *testing.T) {
 	}
 
 	expectToolError(t, cs, toolCase{
-		"concept_create",
-		map[string]any{
+		tool: "concept_create",
+		args: map[string]any{
 			"topic_id":               topicId,
 			"name":                   "n",
 			"integrated_concept_ids": []string{conceptId, "nope"},
 		},
-		"parse integrated concept id",
+		want: "parse integrated concept id",
 	})
 }
 
@@ -536,18 +567,18 @@ func TestDuplicateNames(t *testing.T) {
 	createTestConcept(t, cs, topicId, "Who pays the fee")
 
 	expectToolError(t, cs, toolCase{
-		"topic_create",
-		map[string]any{"name": "Interchange fees", "content": "c"},
-		"create topic",
+		tool: "topic_create",
+		args: map[string]any{"name": "Interchange fees", "content": "c"},
+		want: "create topic",
 	})
 	expectToolError(t, cs, toolCase{
-		"concept_create",
-		map[string]any{
+		tool: "concept_create",
+		args: map[string]any{
 			"topic_id":               topicId,
 			"name":                   "Who pays the fee",
 			"integrated_concept_ids": []string{},
 		},
-		"create concept",
+		want: "create concept",
 	})
 
 	other := connectTestMCP(t)
@@ -569,7 +600,12 @@ func TestConceptListReportsPassing(t *testing.T) {
 	passing := func() bool {
 		got := resultText(t, callTool(t, cs, "concept_list",
 			map[string]any{"topic_id": topicId}))
-		want := marshalJSON(conceptOut{conceptId, createdAt, "n", true})
+		want := marshalJSON(conceptOut{
+			ConceptId: conceptId,
+			CreatedAt: createdAt,
+			Name:      "n",
+			Passing:   true,
+		})
 		return strings.Contains(got, want)
 	}
 
@@ -599,9 +635,19 @@ func TestAttemptTools(t *testing.T) {
 	passedId, passedAt := createTestAttempt(t, cs, conceptId, true)
 	exhaustTopic(t, cs, topicId)
 
-	want := marshalJSON(attemptListOut{[]attemptOut{
-		{failedId, formatTime(failedAt), "qfalse", false},
-		{passedId, passedAt, "qtrue", true},
+	want := marshalJSON(attemptListOut{Attempts: []attemptOut{
+		{
+			AttemptId: failedId,
+			CreatedAt: formatTime(failedAt),
+			Question:  "qfalse",
+			Correct:   false,
+		},
+		{
+			AttemptId: passedId,
+			CreatedAt: passedAt,
+			Question:  "qtrue",
+			Correct:   true,
+		},
 	}})
 	if got := resultText(t, callTool(t, cs, "attempt_list",
 		map[string]any{"concept_id": conceptId})); got != want {
@@ -622,7 +668,12 @@ func TestAttemptTools(t *testing.T) {
 
 	got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId}))
-	want = marshalJSON(conceptOut{conceptId, conceptAt, "n", false})
+	want = marshalJSON(conceptOut{
+		ConceptId: conceptId,
+		CreatedAt: conceptAt,
+		Name:      "n",
+		Passing:   false,
+	})
 	if !strings.Contains(got, want) {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}
@@ -640,7 +691,8 @@ func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
 		t.Fatalf("topic delete = %q", got)
 	}
 	got := resultText(t, callTool(t, cs, "topic_list", nil))
-	if want := marshalJSON(topicListOut{[]topicListOutTopic{}}); got != want {
+	want := marshalJSON(topicListOut{Topics: []topicListOutTopic{}})
+	if got != want {
 		t.Errorf("topic list = %s, want no topics", got)
 	}
 	if n := countRows(t, "concepts", "id", conceptId); n != 0 {
@@ -651,9 +703,9 @@ func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
 	}
 
 	expectToolError(t, cs, toolCase{
-		"topic_delete",
-		map[string]any{"topic_id": topicId},
-		"delete topic",
+		tool: "topic_delete",
+		args: map[string]any{"topic_id": topicId},
+		want: "delete topic",
 	})
 }
 
@@ -670,7 +722,8 @@ func TestConceptDeleteRemovesAttempts(t *testing.T) {
 	}
 	got := resultText(t, callTool(t, cs, "concept_list",
 		map[string]any{"topic_id": topicId}))
-	if want := marshalJSON(conceptListOut{[]conceptOut{}}); got != want {
+	want := marshalJSON(conceptListOut{Concepts: []conceptOut{}})
+	if got != want {
 		t.Errorf("concept list = %s, want no concepts", got)
 	}
 	if n := countRows(t, "attempts", "id", attemptId); n != 0 {
@@ -678,9 +731,9 @@ func TestConceptDeleteRemovesAttempts(t *testing.T) {
 	}
 
 	expectToolError(t, cs, toolCase{
-		"concept_delete",
-		map[string]any{"concept_id": conceptId},
-		"delete concept",
+		tool: "concept_delete",
+		args: map[string]any{"concept_id": conceptId},
+		want: "delete concept",
 	})
 }
 
@@ -774,8 +827,8 @@ func TestToolsHideOtherUsersData(t *testing.T) {
 	attemptId, _ := createTestAttempt(t, owner, conceptId, true)
 
 	topics := resultText(t, callTool(t, other, "topic_list", nil))
-	if want := marshalJSON(topicListOut{[]topicListOutTopic{}}); topics !=
-		want {
+	want := marshalJSON(topicListOut{Topics: []topicListOutTopic{}})
+	if topics != want {
 		t.Errorf("topic list = %s, want no topics", topics)
 	}
 	got := quizNext(t, other)
@@ -808,13 +861,13 @@ func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
 	passedId, _ := createTestAttempt(t, cs, conceptId, true)
 
 	early := toolCase{
-		"attempt_create",
-		map[string]any{
+		tool: "attempt_create",
+		args: map[string]any{
 			"concept_id": conceptId,
 			"question":   "q",
 			"correct":    true,
 		},
-		"concept is not due",
+		want: "concept is not due",
 	}
 	expectToolError(t, cs, early)
 

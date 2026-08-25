@@ -199,14 +199,26 @@ func checkUserRows(t *testing.T, rows testUserRows, want int) {
 		column string
 		value  string
 	}{
-		{"users", "id", userId},
-		{"one_time_passwords", "email_address", rows.emailAddress},
-		{"authorized_clients", "user_id", userId},
-		{"authorization_codes", "user_id", userId},
-		{"refresh_grants", "user_id", userId},
-		{"topics", "user_id", userId},
-		{"concepts", "topic_id", rows.topicId.String()},
-		{"attempts", "concept_id", rows.conceptId.String()},
+		{table: "users", column: "id", value: userId},
+		{
+			table:  "one_time_passwords",
+			column: "email_address",
+			value:  rows.emailAddress,
+		},
+		{table: "authorized_clients", column: "user_id", value: userId},
+		{table: "authorization_codes", column: "user_id", value: userId},
+		{table: "refresh_grants", column: "user_id", value: userId},
+		{table: "topics", column: "user_id", value: userId},
+		{
+			table:  "concepts",
+			column: "topic_id",
+			value:  rows.topicId.String(),
+		},
+		{
+			table:  "attempts",
+			column: "concept_id",
+			value:  rows.conceptId.String(),
+		},
 	}
 	for _, c := range counts {
 		if n := countRows(t, c.table, c.column, c.value); n != want {

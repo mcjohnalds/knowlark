@@ -444,7 +444,10 @@ func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
 	c := *s.browser
 	c.Jar = nil
 	c.CheckRedirect = nil
-	c.Transport = bearerTransport{accessToken, s.browser.Transport}
+	c.Transport = bearerTransport{
+		token: accessToken,
+		next:  s.browser.Transport,
+	}
 	impl := &mcp.Implementation{Name: "test", Version: "v0.0.1"}
 	cs, err := mcp.NewClient(impl, nil).
 		Connect(context.Background(), &mcp.StreamableClientTransport{
@@ -473,7 +476,10 @@ func (s *testSite) postMCP(accessToken string) *http.Response {
 	s.t.Helper()
 	c := *s.browser
 	if accessToken != "" {
-		c.Transport = bearerTransport{accessToken, s.browser.Transport}
+		c.Transport = bearerTransport{
+			token: accessToken,
+			next:  s.browser.Transport,
+		}
 	}
 	res, err := c.Post(
 		s.url+"/mcp", "application/json", strings.NewReader(`{}`),
@@ -1203,33 +1209,35 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	for _, tc := range []struct{ name, id string }{{
-		"a redirect URI on another host",
-		s.docs.put("/bad-host.json", map[string]any{
+		name: "a redirect URI on another host",
+		id: s.docs.put("/bad-host.json", map[string]any{
 			"redirect_uris": []string{"http://example.com/cb"},
 		}),
 	}, {
-		"a redirect URI that is not a URI",
-		s.docs.put("/bad-uri.json", map[string]any{
+		name: "a redirect URI that is not a URI",
+		id: s.docs.put("/bad-uri.json", map[string]any{
 			"redirect_uris": []string{"not a uri"},
 		}),
 	}, {
-		"a document naming someone else's client_id",
-		s.docs.put("/liar.json", map[string]any{
+		name: "a document naming someone else's client_id",
+		id: s.docs.put("/liar.json", map[string]any{
 			"client_id":     "https://someone.else.example/client.json",
 			"redirect_uris": []string{redirectURI},
 		}),
 	}, {
-		"a document with no redirect_uris",
-		s.docs.put("/no-redirects.json", map[string]any{}),
+		name: "a document with no redirect_uris",
+		id:   s.docs.put("/no-redirects.json", map[string]any{}),
 	}, {
-		"a document that is not JSON",
-		s.docs.putRaw("/not-json.json", "<html></html>"),
+		name: "a document that is not JSON",
+		id:   s.docs.putRaw("/not-json.json", "<html></html>"),
 	}, {
-		"a document over the size limit",
-		s.docs.putRaw("/huge.json", strings.Repeat("x", clientDocMaxBytes+1)),
+		name: "a document over the size limit",
+		id: s.docs.putRaw(
+			"/huge.json", strings.Repeat("x", clientDocMaxBytes+1),
+		),
 	}, {
-		"no document at that URL",
-		s.docs.url + "/missing.json",
+		name: "no document at that URL",
+		id:   s.docs.url + "/missing.json",
 	}} {
 		if got := s.authorizeStatus(tc.id); got != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", tc.name, got)
@@ -1243,15 +1251,15 @@ func TestCheckClientId(t *testing.T) {
 		id string
 		ok bool
 	}{
-		{"https://app.example/client.json", true},
-		{"https://app.example/a/b/client.json", true},
-		{"http://app.example/client.json", false},
-		{"https://app.example", false},
-		{"https://app.example/", false},
-		{"https://user:pw@app.example/client.json", false},
-		{"https://app.example/client.json#frag", false},
-		{"not a url", false},
-		{"", false},
+		{id: "https://app.example/client.json", ok: true},
+		{id: "https://app.example/a/b/client.json", ok: true},
+		{id: "http://app.example/client.json", ok: false},
+		{id: "https://app.example", ok: false},
+		{id: "https://app.example/", ok: false},
+		{id: "https://user:pw@app.example/client.json", ok: false},
+		{id: "https://app.example/client.json#frag", ok: false},
+		{id: "not a url", ok: false},
+		{id: "", ok: false},
 	} {
 		if err := checkClientId(tc.id); (err == nil) != tc.ok {
 			t.Errorf("checkClientId(%q) = %v, want ok=%v", tc.id, err, tc.ok)
@@ -1265,17 +1273,17 @@ func TestBlockedAddresses(t *testing.T) {
 		address string
 		ok      bool
 	}{
-		{"93.184.216.34:443", true},
-		{"[2606:2800:220:1:248:1893:25c8:1946]:443", true},
-		{"127.0.0.1:443", false},
-		{"[::1]:443", false},
-		{"10.0.0.1:443", false},
-		{"192.168.1.1:443", false},
-		{"172.16.0.1:443", false},
-		{"169.254.169.254:443", false},
-		{"0.0.0.0:443", false},
-		{"[fd00::1]:443", false},
-		{"224.0.0.1:443", false},
+		{address: "93.184.216.34:443", ok: true},
+		{address: "[2606:2800:220:1:248:1893:25c8:1946]:443", ok: true},
+		{address: "127.0.0.1:443", ok: false},
+		{address: "[::1]:443", ok: false},
+		{address: "10.0.0.1:443", ok: false},
+		{address: "192.168.1.1:443", ok: false},
+		{address: "172.16.0.1:443", ok: false},
+		{address: "169.254.169.254:443", ok: false},
+		{address: "0.0.0.0:443", ok: false},
+		{address: "[fd00::1]:443", ok: false},
+		{address: "224.0.0.1:443", ok: false},
 	} {
 		err := blockPrivateAddress("tcp", tc.address, nil)
 		if (err == nil) != tc.ok {
@@ -1295,12 +1303,12 @@ func TestMatchRedirectURI(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"https://app.example/cb", true},
-		{"https://app.example/cb2", false},
-		{"https://evil.example/cb", false},
-		{"http://127.0.0.1:51234/callback", true},
-		{"http://127.0.0.1:51234/other", false},
-		{"https://127.0.0.1:51234/callback", false},
+		{want: "https://app.example/cb", ok: true},
+		{want: "https://app.example/cb2", ok: false},
+		{want: "https://evil.example/cb", ok: false},
+		{want: "http://127.0.0.1:51234/callback", ok: true},
+		{want: "http://127.0.0.1:51234/other", ok: false},
+		{want: "https://127.0.0.1:51234/callback", ok: false},
 	} {
 		if got := matchRedirectURI(registered, tc.want); got != tc.ok {
 			t.Errorf("matchRedirectURI(%q) = %v, want %v",

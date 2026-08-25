@@ -23,14 +23,14 @@ type reviewInterval struct {
 }
 
 var reviewIntervals = []reviewInterval{
-	{time.Minute, 3},
-	{time.Minute, 3},
-	{10 * time.Minute, 3},
-	{24 * time.Hour, 0},
-	{6 * 24 * time.Hour, 0},
-	{15 * 24 * time.Hour, 0},
-	{37 * 24 * time.Hour, 0},
-	{92 * 24 * time.Hour, 0},
+	{Time: time.Minute, Attempts: 3},
+	{Time: time.Minute, Attempts: 3},
+	{Time: 10 * time.Minute, Attempts: 3},
+	{Time: 24 * time.Hour, Attempts: 0},
+	{Time: 6 * 24 * time.Hour, Attempts: 0},
+	{Time: 15 * 24 * time.Hour, Attempts: 0},
+	{Time: 37 * 24 * time.Hour, Attempts: 0},
+	{Time: 92 * 24 * time.Hour, Attempts: 0},
 }
 
 const initializeInstructions = `
@@ -410,10 +410,14 @@ func (m *mcpServer) handleTopicListToolCall(
 	out := []topicListOutTopic{}
 	for _, t := range topics {
 		out = append(out, topicListOutTopic{
-			t.Id.String(), formatTime(t.CreatedAt), t.Name,
+			TopicId:   t.Id.String(),
+			CreatedAt: formatTime(t.CreatedAt),
+			Name:      t.Name,
 		})
 	}
-	return createTextResult(marshalJSON(topicListOut{out})), nil, nil
+	return createTextResult(
+		marshalJSON(topicListOut{Topics: out}),
+	), nil, nil
 }
 
 type topicGetIn struct {
@@ -445,8 +449,11 @@ func (m *mcpServer) handleTopicGetToolCall(
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
 	return createTextResult(marshalJSON(topicGetOut{
-		topicId.String(), formatTime(topic.CreatedAt),
-		topic.Name, topic.Content, topic.Exhausted,
+		TopicId:   topicId.String(),
+		CreatedAt: formatTime(topic.CreatedAt),
+		Name:      topic.Name,
+		Content:   topic.Content,
+		Exhausted: topic.Exhausted,
 	})), nil, nil
 }
 
@@ -481,7 +488,8 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	return createTextResult(
 		"Created topic.",
 		marshalJSON(topicCreateOut{
-			topicId.String(), formatTime(createdAt),
+			TopicId:   topicId.String(),
+			CreatedAt: formatTime(createdAt),
 		}),
 	), nil, nil
 }
@@ -586,7 +594,8 @@ func (m *mcpServer) handleConceptCreateToolCall(
 	}
 	addLog(ctx, "concept_id", conceptId.String())
 	return createTextResult(marshalJSON(conceptCreateOut{
-		conceptId.String(), formatTime(createdAt),
+		ConceptId: conceptId.String(),
+		CreatedAt: formatTime(createdAt),
 	})), nil, nil
 }
 
@@ -624,10 +633,15 @@ func (m *mcpServer) handleConceptListToolCall(
 	out := []conceptOut{}
 	for _, c := range concepts {
 		out = append(out, conceptOut{
-			c.Id.String(), formatTime(c.CreatedAt), c.Name, c.Passing,
+			ConceptId: c.Id.String(),
+			CreatedAt: formatTime(c.CreatedAt),
+			Name:      c.Name,
+			Passing:   c.Passing,
 		})
 	}
-	return createTextResult(marshalJSON(conceptListOut{out})), nil, nil
+	return createTextResult(
+		marshalJSON(conceptListOut{Concepts: out}),
+	), nil, nil
 }
 
 type conceptDeleteIn struct {
@@ -690,7 +704,8 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	}
 	addLog(ctx, "attempt_id", attemptId.String())
 	return createTextResult(marshalJSON(attemptCreateOut{
-		attemptId.String(), formatTime(createdAt),
+		AttemptId: attemptId.String(),
+		CreatedAt: formatTime(createdAt),
 	})), nil, nil
 }
 
@@ -728,10 +743,15 @@ func (m *mcpServer) handleAttemptListToolCall(
 	out := []attemptOut{}
 	for _, a := range attempts {
 		out = append(out, attemptOut{
-			a.Id.String(), formatTime(a.CreatedAt), a.Question, a.Correct,
+			AttemptId: a.Id.String(),
+			CreatedAt: formatTime(a.CreatedAt),
+			Question:  a.Question,
+			Correct:   a.Correct,
 		})
 	}
-	return createTextResult(marshalJSON(attemptListOut{out})), nil, nil
+	return createTextResult(
+		marshalJSON(attemptListOut{Attempts: out}),
+	), nil, nil
 }
 
 type attemptUpdateIn struct {

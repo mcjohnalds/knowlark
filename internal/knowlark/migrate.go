@@ -42,7 +42,7 @@ func MigrateDSQL(
 
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
-		{12, runDSQLMigration12},
+		{version: 12, run: runDSQLMigration12},
 	}
 	for _, m := range ms {
 		if m.version <= current {

@@ -47,15 +47,22 @@ func TestOpsRejections(t *testing.T) {
 	pool := testDSQL(t)
 	missing := uuid.NewString()
 	for _, c := range []struct{ payload, want string }{
-		{`nope`, "invalid character"},
-		{`{}`, "unknown command: "},
-		{`{"command": "sudo"}`, "unknown command: sudo"},
-		{`{"command": "delete-user"}`, "not a user id"},
-		{`{"command": "delete-user", "user_id": "nope"}`, "not a user id"},
-		{`{"command": "delete-user", "user_id": 7}`, "cannot unmarshal"},
+		{payload: `nope`, want: "invalid character"},
+		{payload: `{}`, want: "unknown command: "},
+		{payload: `{"command": "sudo"}`, want: "unknown command: sudo"},
+		{payload: `{"command": "delete-user"}`, want: "not a user id"},
 		{
-			`{"command": "delete-user", "user_id": "` + missing + `"}`,
-			pgx.ErrNoRows.Error(),
+			payload: `{"command": "delete-user", "user_id": "nope"}`,
+			want:    "not a user id",
+		},
+		{
+			payload: `{"command": "delete-user", "user_id": 7}`,
+			want:    "cannot unmarshal",
+		},
+		{
+			payload: `{"command": "delete-user", "user_id": "` +
+				missing + `"}`,
+			want: pgx.ErrNoRows.Error(),
 		},
 	} {
 		_, err := callOps(t, pool, c.payload)

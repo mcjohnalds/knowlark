@@ -72,4 +72,5 @@ Follow steps in `./agent-e2e-test.md`.
 - Top-level names must be unambiguous.
 - Keep error handling simple. Let errors bubble up to the client.
 - Do not copy implementation code from Foo into TestFoo.
+- Name every field in a struct literal.
 - Do not run tests locally.
