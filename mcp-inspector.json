@@ -1,7 +1,0 @@
-{
-  "client_name": "MCP Inspector",
-  "redirect_uris": [
-    "http://localhost:6274/oauth/callback",
-    "http://127.0.0.1:6276/oauth/callback"
-  ]
-}

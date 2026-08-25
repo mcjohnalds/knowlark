@@ -673,7 +673,7 @@ func (a *authServer) renderConsentPage(
 	})
 	page, err := site.RenderConsent(site.ConsentPage{
 		Client:   opts.name,
-		ClientId: opts.client,
+		ClientId: displayClientId(opts.client),
 		Redirect: opts.redirect,
 		Request:  req,
 	})
@@ -816,6 +816,16 @@ func checkClientId(id string) error {
 		return errors.New("client_id must not have a fragment")
 	}
 	return nil
+}
+
+func displayClientId(id string) string {
+	u, err := url.Parse(id)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return id
+	}
+	u.RawQuery = ""
+	u.ForceQuery = false
+	return u.String()
 }
 
 func checkRedirectURI(raw string) error {

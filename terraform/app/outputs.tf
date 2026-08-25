@@ -33,10 +33,3 @@ output "test_cluster_endpoint" {
 output "test_bucket" {
   value = aws_s3_bucket.test.bucket
 }
-
-output "inspector_client_id" {
-  value = format(
-    "https://%s/mcp-inspector.json",
-    aws_s3_bucket.test.bucket_regional_domain_name,
-  )
-}

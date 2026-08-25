@@ -1262,6 +1262,30 @@ func TestCheckClientId(t *testing.T) {
 	}
 }
 
+func TestDisplayClientId(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{
+			id:   "https://app.example/client.json?X-Amz-Signature=abc",
+			want: "https://app.example/client.json",
+		},
+		{
+			id:   "https://app.example/client.json",
+			want: "https://app.example/client.json",
+		},
+		{id: "https://app.example/a/b.json?", want: "https://app.example/a/b.json"},
+		{id: "not a url", want: "not a url"},
+		{id: "", want: ""},
+	} {
+		if got := displayClientId(tc.id); got != tc.want {
+			t.Errorf("displayClientId(%q) = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}
+
 func TestBlockedAddresses(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

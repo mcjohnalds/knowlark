@@ -503,27 +503,8 @@ resource "aws_s3_bucket_public_access_block" "test" {
   bucket                  = aws_s3_bucket.test.id
   block_public_acls       = true
   ignore_public_acls      = true
-  block_public_policy     = false
-  restrict_public_buckets = false
-}
-
-data "aws_iam_policy_document" "test" {
-  statement {
-    principals {
-      type        = "AWS"
-      identifiers = ["*"]
-    }
-
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.test.arn}/mcp-inspector.json"]
-  }
-}
-
-resource "aws_s3_bucket_policy" "test" {
-  bucket = aws_s3_bucket.test.id
-  policy = data.aws_iam_policy_document.test.json
-
-  depends_on = [aws_s3_bucket_public_access_block.test]
+  block_public_policy     = true
+  restrict_public_buckets = true
 }
 
 resource "aws_sns_topic" "test_inbox" {

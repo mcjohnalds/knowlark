@@ -27,7 +27,7 @@ Then enter a fresh password and sign in.
 
 ## 3. Connect an agent
 
-Read the MCP Inspector client id from the `terraform/app` outputs.
+Run `./inspector-doc.sh`. It prints the MCP Inspector client id.
 
 Run `@modelcontextprotocol/inspector` with the `--cli` flag. Without the flag it
 opens a web browser.

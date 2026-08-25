@@ -112,33 +112,17 @@ migrate_database() {
   ) run_go run ./cmd/migrate
 }
 
-upload_inspector_doc() {
-  jq --arg id "$2" '{client_id: $id} + .' mcp-inspector.json \
-    >build/client-doc.json || die "cannot build the inspector document"
-  aws s3 cp build/client-doc.json "s3://$1/mcp-inspector.json" \
-    --content-type application/json --cache-control max-age=300 >/dev/null ||
-    die "cannot upload the inspector document"
-}
-
 report_deployment() {
   outputs=$(terraform -chdir=terraform/app output -json) ||
     die "cannot read the terraform/app outputs"
-  test_bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
-    die "cannot read the test_bucket output"
-  inspector=$(printf '%s' "$outputs" | jq -re .inspector_client_id.value) ||
-    die "cannot read the inspector_client_id output"
   mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
     die "cannot read the mcp_url output"
   sign_in_url=$(printf '%s' "$outputs" | jq -re .sign_in_url.value) ||
     die "cannot read the sign_in_url output"
 
-  echo "Uploading the client ID metadata document for MCP Inspector."
-  upload_inspector_doc "$test_bucket" "$inspector"
-
   echo
-  echo "MCP endpoint:        $mcp_url"
-  echo "Sign in:             $sign_in_url"
-  echo "Inspector client id: $inspector"
+  echo "MCP endpoint: $mcp_url"
+  echo "Sign in:      $sign_in_url"
   echo
 }
 
