@@ -106,8 +106,6 @@ test_server() {
   ) run_go test -parallel 16 ./...
 }
 
-# Migrate before we deploy the new code. If we deployed first, the new code
-# would serve traffic against the old schema until the migration finished.
 migrate_database() {
   DSQL_HOST=$(
     terraform -chdir=terraform/app output -raw main_cluster_endpoint
