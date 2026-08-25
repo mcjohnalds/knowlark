@@ -42,6 +42,16 @@ test("no body hashes as an empty one", () => {
   );
 });
 
+test("a body too big to hash is refused, not mis-signed", () => {
+  const response = onRequest({
+    headers: {},
+    body: { encoding: "text", data: "x".repeat(10), inputTruncated: true },
+  });
+  assert.equal(response.status, "413");
+  assert.equal(response.headers["x-amz-content-sha256"], undefined);
+  assert.match(JSON.parse(response.body).error, /1 MB/);
+});
+
 test("the bearer token moves out of the way of the signature", () => {
   const request = onRequest({
     headers: {

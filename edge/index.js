@@ -3,6 +3,10 @@
 const crypto = require("crypto");
 
 function onRequest(request) {
+  if (request.body && request.body.inputTruncated) {
+    return newTooLargeResponse();
+  }
+
   const headers = request.headers;
   if (headers.authorization) {
     headers["x-forwarded-authorization"] = [
@@ -41,6 +45,17 @@ function onResponse(response) {
     delete headers["x-amzn-remapped-www-authenticate"];
   }
   return response;
+}
+
+function newTooLargeResponse() {
+  return {
+    status: "413",
+    statusDescription: "Payload Too Large",
+    headers: {
+      "content-type": [{ key: "Content-Type", value: "application/json" }],
+    },
+    body: JSON.stringify({ error: "The request body must be under 1 MB." }),
+  };
 }
 
 exports.handler = async (event) => {
