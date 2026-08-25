@@ -1184,7 +1184,7 @@ func selectLastAttempt(
 	ctx context.Context, tx pgx.Tx, conceptId uuid.UUID,
 ) (*selectLastAttemptResult, error) {
 	rows, err := queryStructs[selectLastAttemptResult](ctx, tx, `
-		SELECT answer, correct FROM attempts
+		SELECT coalesce(answer, '') AS answer, correct FROM attempts
 		WHERE concept_id = @concept_id
 		ORDER BY created_at DESC, id DESC
 		LIMIT 1
@@ -1214,7 +1214,10 @@ func listAttempts(
 			return nil, fmt.Errorf("check concept exists: %w", err)
 		}
 		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
-			SELECT id, created_at, question, answer, correct FROM attempts
+			SELECT
+				id, created_at, question, coalesce(answer, '') AS answer,
+				correct
+			FROM attempts
 			WHERE concept_id = @concept_id
 			ORDER BY created_at, id
 		`, pgx.NamedArgs{"concept_id": conceptId})

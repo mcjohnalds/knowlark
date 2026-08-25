@@ -43,6 +43,7 @@ func MigrateDSQL(
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
 		{version: 12, run: runDSQLMigration12},
+		{version: 13, run: runDSQLMigration13},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -143,7 +144,6 @@ func runDSQLMigration12(
 			concept_id uuid        NOT NULL,
 			created_at timestamptz NOT NULL,
 			question   text        NOT NULL,
-			answer     text        NOT NULL,
 			correct    boolean     NOT NULL,
 			PRIMARY KEY (id)
 		)
@@ -166,6 +166,19 @@ func runDSQLMigration12(
 	}
 	return createDSQLIndex(
 		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
+}
+
+func runDSQLMigration13(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts MigrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{
+		"ALTER TABLE attempts ADD COLUMN IF NOT EXISTS answer text",
+	})
+	if err != nil {
+		return fmt.Errorf("add the answer column: %w", err)
+	}
+	return nil
 }
 
 func createDSQLIndex(
