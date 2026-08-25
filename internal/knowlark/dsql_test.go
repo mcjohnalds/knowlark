@@ -194,7 +194,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	return rows
 }
 
-func checkUserRows(t *testing.T, rows testUserRows, want int) {
+func checkUserRows(t *testing.T, what string, rows testUserRows, want int) {
 	t.Helper()
 	userId := rows.userId.String()
 	counts := []struct {
@@ -225,7 +225,8 @@ func checkUserRows(t *testing.T, rows testUserRows, want int) {
 	}
 	for _, c := range counts {
 		if n := countRows(t, c.table, c.column, c.value); n != want {
-			t.Errorf("%s has %d rows, want %d", c.table, n, want)
+			t.Errorf("%s has %d %s rows, want %d",
+				what, n, c.table, want)
 		}
 	}
 }
@@ -263,13 +264,13 @@ func TestDeleteUser(t *testing.T) {
 	ctx := context.Background()
 	user := createTestUserRows(t, pool)
 	other := createTestUserRows(t, pool)
-	checkUserRows(t, user, 1)
+	checkUserRows(t, "the new user", user, 1)
 
 	if err := deleteUser(ctx, pool, user.userId); err != nil {
 		t.Fatal(err)
 	}
-	checkUserRows(t, user, 0)
-	checkUserRows(t, other, 1)
+	checkUserRows(t, "the deleted user", user, 0)
+	checkUserRows(t, "the other user", other, 1)
 
 	err := deleteUser(ctx, pool, user.userId)
 	if !errors.Is(err, pgx.ErrNoRows) {

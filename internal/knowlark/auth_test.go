@@ -862,39 +862,36 @@ func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	}
 }
 
-func TestCleanNextPathKeepsTheUserOnKnowlark(t *testing.T) {
+func TestCleanNextPath(t *testing.T) {
 	t.Parallel()
-	offsite := []string{
-		"", "//evil.example/", `/\evil.example/`, `/\/evil.example/`,
-		`\\evil.example\`, "https://evil.example/", "javascript:alert(1)",
-		"authorize", "../authorize",
+	cases := []struct {
+		next string
+		want string
+	}{
+		{next: "/", want: "/"},
+		{next: "/login", want: "/login"},
+		{
+			next: "/authorize?client_id=a&state=b",
+			want: "/authorize?client_id=a&state=b",
+		},
+		{next: "", want: "/"},
+		{next: "//evil.example/", want: "/"},
+		{next: `/\evil.example/`, want: "/"},
+		{next: `/\/evil.example/`, want: "/"},
+		{next: `\\evil.example\`, want: "/"},
+		{next: "https://evil.example/", want: "/"},
+		{next: "javascript:alert(1)", want: "/"},
+		{next: "authorize", want: "/"},
+		{next: "../authorize", want: "/"},
 	}
-	for _, next := range offsite {
-		if got := cleanNextPath(next); got != "/" {
-			t.Errorf("cleanNextPath(%q) = %q, want /", next, got)
-		}
-	}
-
-	onsite := []string{"/", "/authorize?client_id=a&state=b", "/login"}
-	for _, next := range onsite {
-		if got := cleanNextPath(next); got != next {
-			t.Errorf("cleanNextPath(%q) = %q, want it unchanged", next, got)
-		}
-	}
-}
-
-func wantAddressAccepted(t *testing.T, address string) {
-	t.Helper()
-	if err := checkEmailAddress(address); err != nil {
-		t.Errorf("checkEmailAddress(%q) = %v, want it accepted",
-			address, err)
-	}
-}
-
-func wantAddressRejected(t *testing.T, address string) {
-	t.Helper()
-	if err := checkEmailAddress(address); err == nil {
-		t.Errorf("checkEmailAddress(%q) = nil, want it rejected", address)
+	for _, c := range cases {
+		t.Run(c.next, func(t *testing.T) {
+			t.Parallel()
+			if got := cleanNextPath(c.next); got != c.want {
+				t.Errorf("cleanNextPath(%q) = %q, want %q",
+					c.next, got, c.want)
+			}
+		})
 	}
 }
 
@@ -902,32 +899,53 @@ func TestCheckEmailAddress(t *testing.T) {
 	t.Parallel()
 	const domain = "@example.com"
 	longest := strings.Repeat("a", 254-len(domain)) + domain
-
-	wantAddressAccepted(t, "someone@example.com")
-	wantAddressAccepted(t, "someone+tag@mail.example.com")
-	wantAddressAccepted(t, longest)
-
-	wantAddressRejected(t, "a"+longest)
-	wantAddressRejected(t, "")
-	wantAddressRejected(t, "nope")
-	wantAddressRejected(t, "a@b@c.example")
-	wantAddressRejected(t, "Someone <someone@example.com>")
-	wantAddressRejected(t, " someone@example.com")
+	cases := []struct {
+		address string
+		ok      bool
+	}{
+		{address: "someone@example.com", ok: true},
+		{address: "someone+tag@mail.example.com", ok: true},
+		{address: longest, ok: true},
+		{address: "a" + longest, ok: false},
+		{address: "", ok: false},
+		{address: "nope", ok: false},
+		{address: "a@b@c.example", ok: false},
+		{address: "Someone <someone@example.com>", ok: false},
+		{address: " someone@example.com", ok: false},
+	}
+	for _, c := range cases {
+		t.Run(c.address, func(t *testing.T) {
+			t.Parallel()
+			err := checkEmailAddress(c.address)
+			if (err == nil) != c.ok {
+				t.Errorf("checkEmailAddress(%q) = %v, want ok=%v",
+					c.address, err, c.ok)
+			}
+		})
+	}
 }
 
 func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	for _, address := range []string{"", "   ", "nope", "a@b@c.example",
+	addresses := []string{
+		"",
+		"   ",
+		"nope",
+		"a@b@c.example",
 		"Someone <someone@example.com>",
-		strings.Repeat("a", 250) + "@example.com"} {
-		page := wantStatus(t, s.postForm("/login", url.Values{
-			"email_address": {address},
-			"next":          {"/"},
-		}), http.StatusOK, "POST /login with "+address)
-		if !strings.Contains(page, `name="email_address"`) {
-			t.Errorf("%q did not get the email address form again", address)
-		}
+		strings.Repeat("a", 250) + "@example.com",
+	}
+	for _, address := range addresses {
+		t.Run(address, func(t *testing.T) {
+			page := wantStatus(t, s.postForm("/login", url.Values{
+				"email_address": {address},
+				"next":          {"/"},
+			}), http.StatusOK, "POST /login with "+address)
+			if !strings.Contains(page, `name="email_address"`) {
+				t.Error("the page is not the email address form")
+			}
+		})
 	}
 	if got := s.mail.countAddresses(); got != 0 {
 		t.Errorf("Knowlark sent %d emails, want none", got)
@@ -985,33 +1003,38 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 		},
 		clientError: "invalid_target",
 	}} {
-		v := url.Values{
-			"response_type":         {"code"},
-			"client_id":             {clientId},
-			"redirect_uri":          {redirectURI},
-			"code_challenge":        {challenge},
-			"code_challenge_method": {"S256"},
-			"state":                 {"client-state"},
-		}
-		tc.change(v)
-		res := s.get("/authorize?" + v.Encode())
-		back := s.clientRedirect
-		s.clientRedirect = nil
-
-		if tc.clientError == "" {
-			wantStatus(t, res, http.StatusBadRequest, tc.name)
-			if back != nil {
-				t.Errorf("%s reached the client at %s", tc.name, back)
+		t.Run(tc.name, func(t *testing.T) {
+			v := url.Values{
+				"response_type":         {"code"},
+				"client_id":             {clientId},
+				"redirect_uri":          {redirectURI},
+				"code_challenge":        {challenge},
+				"code_challenge_method": {"S256"},
+				"state":                 {"client-state"},
 			}
-			continue
-		}
-		readBody(t, res)
-		if back == nil || back.Query().Get("error") != tc.clientError {
-			t.Errorf("%s = %v, want the error %s",
-				tc.name, back, tc.clientError)
-		} else if got := back.Query().Get("state"); got != "client-state" {
-			t.Errorf("%s dropped the state, got %q", tc.name, got)
-		}
+			tc.change(v)
+			res := s.get("/authorize?" + v.Encode())
+			back := s.clientRedirect
+			s.clientRedirect = nil
+
+			if tc.clientError == "" {
+				wantStatus(t, res, http.StatusBadRequest, tc.name)
+				if back != nil {
+					t.Errorf("the request reached the client at %s", back)
+				}
+				return
+			}
+			readBody(t, res)
+			if back == nil || back.Query().Get("error") != tc.clientError {
+				t.Errorf("the client got %v, want the error %s",
+					back, tc.clientError)
+				return
+			}
+			if got := back.Query().Get("state"); got != "client-state" {
+				t.Errorf("the client got the state %q, want client-state",
+					got)
+			}
+		})
 	}
 }
 
@@ -1190,20 +1213,23 @@ func TestAnAuthorizationCodeIsBoundToItsRequest(t *testing.T) {
 			v.Set("redirect_uri", otherRedirectURI)
 		},
 	}} {
-		verifier, challenge := pkce()
-		code := s.authorize(clientId, challenge)
+		t.Run(tc.name, func(t *testing.T) {
+			verifier, challenge := pkce()
+			code := s.authorize(clientId, challenge)
 
-		v := url.Values{
-			"grant_type":    {"authorization_code"},
-			"code":          {code},
-			"client_id":     {clientId},
-			"redirect_uri":  {redirectURI},
-			"code_verifier": {verifier},
-		}
-		tc.change(v)
-		wantStatus(t, s.postForm("/token", v), http.StatusBadRequest, tc.name)
-		wantStatus(t, s.exchange(clientId, code, verifier),
-			http.StatusOK, "the honest exchange after "+tc.name)
+			v := url.Values{
+				"grant_type":    {"authorization_code"},
+				"code":          {code},
+				"client_id":     {clientId},
+				"redirect_uri":  {redirectURI},
+				"code_verifier": {verifier},
+			}
+			tc.change(v)
+			wantStatus(t, s.postForm("/token", v),
+				http.StatusBadRequest, tc.name)
+			wantStatus(t, s.exchange(clientId, code, verifier),
+				http.StatusOK, "the honest exchange after "+tc.name)
+		})
 	}
 }
 
@@ -1472,9 +1498,11 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 			"/moved.json", s.docs.client("Moved Client", redirectURI),
 		),
 	}} {
-		if got := s.authorizeStatus(tc.id); got != http.StatusBadRequest {
-			t.Errorf("%s = %d, want 400", tc.name, got)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if got := s.authorizeStatus(tc.id); got != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400", got)
+			}
+		})
 	}
 }
 
@@ -1494,9 +1522,13 @@ func TestCheckClientId(t *testing.T) {
 		{id: "not a url", ok: false},
 		{id: "", ok: false},
 	} {
-		if err := checkClientId(tc.id); (err == nil) != tc.ok {
-			t.Errorf("checkClientId(%q) = %v, want ok=%v", tc.id, err, tc.ok)
-		}
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			if err := checkClientId(tc.id); (err == nil) != tc.ok {
+				t.Errorf("checkClientId(%q) = %v, want ok=%v",
+					tc.id, err, tc.ok)
+			}
+		})
 	}
 }
 
@@ -1514,13 +1546,20 @@ func TestDisplayClientId(t *testing.T) {
 			id:   "https://app.example/client.json",
 			want: "https://app.example/client.json",
 		},
-		{id: "https://app.example/a/b.json?", want: "https://app.example/a/b.json"},
+		{
+			id:   "https://app.example/a/b.json?",
+			want: "https://app.example/a/b.json",
+		},
 		{id: "not a url", want: "not a url"},
 		{id: "", want: ""},
 	} {
-		if got := displayClientId(tc.id); got != tc.want {
-			t.Errorf("displayClientId(%q) = %q, want %q", tc.id, got, tc.want)
-		}
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			if got := displayClientId(tc.id); got != tc.want {
+				t.Errorf("displayClientId(%q) = %q, want %q",
+					tc.id, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -1542,11 +1581,14 @@ func TestBlockedAddresses(t *testing.T) {
 		{address: "[fd00::1]:443", ok: false},
 		{address: "224.0.0.1:443", ok: false},
 	} {
-		err := blockPrivateAddress("tcp", tc.address, nil)
-		if (err == nil) != tc.ok {
-			t.Errorf("blockPrivateAddress(%q) = %v, want ok=%v",
-				tc.address, err, tc.ok)
-		}
+		t.Run(tc.address, func(t *testing.T) {
+			t.Parallel()
+			err := blockPrivateAddress("tcp", tc.address, nil)
+			if (err == nil) != tc.ok {
+				t.Errorf("blockPrivateAddress(%q) = %v, want ok=%v",
+					tc.address, err, tc.ok)
+			}
+		})
 	}
 }
 
@@ -1590,10 +1632,13 @@ func TestMatchRedirectURI(t *testing.T) {
 		{want: "http://127.0.0.1:51234/other", ok: false},
 		{want: "https://127.0.0.1:51234/callback", ok: false},
 	} {
-		if got := matchRedirectURI(registered, tc.want); got != tc.ok {
-			t.Errorf("matchRedirectURI(%q) = %v, want %v",
-				tc.want, got, tc.ok)
-		}
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+			if got := matchRedirectURI(registered, tc.want); got != tc.ok {
+				t.Errorf("matchRedirectURI(%q) = %v, want %v",
+					tc.want, got, tc.ok)
+			}
+		})
 	}
 }
 
@@ -1613,13 +1658,17 @@ func TestMetadata(t *testing.T) {
 
 	got = decodeJSON(
 		t, readBody(t, s.get("/.well-known/oauth-authorization-server")))
-	for k, want := range map[string]string{
-		"issuer":                 s.url,
-		"authorization_endpoint": s.url + "/authorize",
-		"token_endpoint":         s.url + "/token",
-	} {
-		if got[k] != want {
-			t.Errorf("%s = %v, want %v", k, got[k], want)
+	endpoints := []struct {
+		field string
+		want  string
+	}{
+		{field: "issuer", want: s.url},
+		{field: "authorization_endpoint", want: s.url + "/authorize"},
+		{field: "token_endpoint", want: s.url + "/token"},
+	}
+	for _, e := range endpoints {
+		if got[e.field] != e.want {
+			t.Errorf("%s = %v, want %v", e.field, got[e.field], e.want)
 		}
 	}
 	if got["client_id_metadata_document_supported"] != true {

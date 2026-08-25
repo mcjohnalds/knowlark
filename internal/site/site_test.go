@@ -10,144 +10,181 @@ import (
 const testBaseURL = "https://knowlark.example"
 
 func TestStories(t *testing.T) {
+	t.Parallel()
 	for _, story := range Stories {
-		page, err := story.Render(Route{})
-		if err != nil {
-			t.Fatalf("%s: %v", story.Name, err)
-		}
-		if !bytes.Contains(page, []byte("</html>")) {
-			t.Fatalf("%s did not render a whole page", story.Name)
-		}
+		t.Run(story.Name, func(t *testing.T) {
+			t.Parallel()
+			page, err := story.Render(Route{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(page, []byte("</html>")) {
+				t.Error("the story did not render a whole page")
+			}
+		})
 	}
 }
 
 func TestPublicPageHead(t *testing.T) {
-	pages := map[string]func(Route) ([]byte, error){
-		"/":        RenderIndex,
-		"/terms":   RenderTerms,
-		"/privacy": RenderPrivacy,
+	t.Parallel()
+	cases := []struct {
+		path   string
+		render func(Route) ([]byte, error)
+	}{
+		{path: "/", render: RenderIndex},
+		{path: "/terms", render: RenderTerms},
+		{path: "/privacy", render: RenderPrivacy},
 	}
-	for path, render := range pages {
-		route := Route{
-			BaseURL: testBaseURL,
-			Path:    path,
-			Robots:  "index",
-		}
-		page, err := render(route)
-		if err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		want := []string{
-			`<link rel="canonical" href="` + testBaseURL + path + `" />`,
-			`<meta name="robots" content="index" />`,
-		}
-		for _, s := range want {
-			if !bytes.Contains(page, []byte(s)) {
-				t.Errorf("%s does not contain %s", path, s)
+	for _, c := range cases {
+		t.Run(c.path, func(t *testing.T) {
+			t.Parallel()
+			page, err := c.render(Route{
+				BaseURL: testBaseURL,
+				Path:    c.path,
+				Robots:  "index",
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			canonical := `<link rel="canonical" href="` +
+				testBaseURL + c.path + `" />`
+			if !bytes.Contains(page, []byte(canonical)) {
+				t.Errorf("the page does not contain %s", canonical)
+			}
+			robots := `<meta name="robots" content="index" />`
+			if !bytes.Contains(page, []byte(robots)) {
+				t.Errorf("the page does not contain %s", robots)
+			}
+		})
 	}
 }
 
 func TestPrivatePageHead(t *testing.T) {
+	t.Parallel()
 	for _, story := range Stories {
-		route := Route{
-			BaseURL: testBaseURL,
-			Path:    "/stories/" + story.Name,
-			Robots:  "noindex",
-		}
-		page, err := story.Render(route)
-		if err != nil {
-			t.Fatalf("%s: %v", story.Name, err)
-		}
-		noIndex := `<meta name="robots" content="noindex" />`
-		if !bytes.Contains(page, []byte(noIndex)) {
-			t.Errorf("%s does not contain %s", story.Name, noIndex)
-		}
+		t.Run(story.Name, func(t *testing.T) {
+			t.Parallel()
+			page, err := story.Render(Route{
+				BaseURL: testBaseURL,
+				Path:    "/stories/" + story.Name,
+				Robots:  "noindex",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			noIndex := `<meta name="robots" content="noindex" />`
+			if !bytes.Contains(page, []byte(noIndex)) {
+				t.Errorf("the page does not contain %s", noIndex)
+			}
+		})
 	}
 }
 
 func TestEveryPageHasOpenGraphTags(t *testing.T) {
+	t.Parallel()
 	for _, story := range Stories {
-		route := Route{
-			BaseURL: testBaseURL,
-			Path:    "/stories/" + story.Name,
-			Robots:  "noindex",
-		}
-		page, err := story.Render(route)
-		if err != nil {
-			t.Fatalf("%s: %v", story.Name, err)
-		}
-		want := []string{
-			`<meta property="og:url" content="` + testBaseURL +
-				`/stories/` + story.Name + `" />`,
-			`<meta property="og:image" content="` + testBaseURL +
-				`/og-image.png" />`,
-			`<meta name="twitter:card" content="summary_large_image" />`,
-		}
-		for _, s := range want {
-			if !bytes.Contains(page, []byte(s)) {
-				t.Errorf("%s does not contain %s", story.Name, s)
+		t.Run(story.Name, func(t *testing.T) {
+			t.Parallel()
+			page, err := story.Render(Route{
+				BaseURL: testBaseURL,
+				Path:    "/stories/" + story.Name,
+				Robots:  "noindex",
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			url := `<meta property="og:url" content="` + testBaseURL +
+				`/stories/` + story.Name + `" />`
+			if !bytes.Contains(page, []byte(url)) {
+				t.Errorf("the page does not contain %s", url)
+			}
+			image := `<meta property="og:image" content="` + testBaseURL +
+				`/og-image.png" />`
+			if !bytes.Contains(page, []byte(image)) {
+				t.Errorf("the page does not contain %s", image)
+			}
+			card := `<meta name="twitter:card" ` +
+				`content="summary_large_image" />`
+			if !bytes.Contains(page, []byte(card)) {
+				t.Errorf("the page does not contain %s", card)
+			}
+		})
 	}
 }
 
-func TestEveryPageHasTitleAndDescription(t *testing.T) {
-	pages := map[string][]byte{}
-	for _, story := range Stories {
-		page, err := story.Render(Route{})
-		if err != nil {
-			t.Fatalf("%s: %v", story.Name, err)
-		}
-		pages[story.Name] = page
+func checkTitleAndDescription(t *testing.T, page []byte) {
+	t.Helper()
+	if bytes.Contains(page, []byte(`<title></title>`)) {
+		t.Error("the page has an empty title")
 	}
-	index, err := RenderIndex(Route{
+	empty := `<meta name="description" content="" />`
+	if bytes.Contains(page, []byte(empty)) {
+		t.Error("the page has an empty description")
+	}
+	if !bytes.Contains(page, []byte(`<meta name="description"`)) {
+		t.Error("the page has no description")
+	}
+}
+
+func TestEveryStoryHasTitleAndDescription(t *testing.T) {
+	t.Parallel()
+	for _, story := range Stories {
+		t.Run(story.Name, func(t *testing.T) {
+			t.Parallel()
+			page, err := story.Render(Route{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkTitleAndDescription(t, page)
+		})
+	}
+}
+
+func TestTheIndexHasTitleAndDescription(t *testing.T) {
+	t.Parallel()
+	page, err := RenderIndex(Route{
 		BaseURL: testBaseURL,
 		Path:    "/",
 		Robots:  "index",
 	})
 	if err != nil {
-		t.Fatalf("index: %v", err)
+		t.Fatal(err)
 	}
-	pages["public index"] = index
-	for name, page := range pages {
-		if bytes.Contains(page, []byte(`<title></title>`)) {
-			t.Errorf("%s has an empty title", name)
-		}
-		empty := `<meta name="description" content="" />`
-		if bytes.Contains(page, []byte(empty)) {
-			t.Errorf("%s has an empty description", name)
-		}
-		if !bytes.Contains(page, []byte(`<meta name="description"`)) {
-			t.Errorf("%s has no description", name)
-		}
-	}
+	checkTitleAndDescription(t, page)
 }
 
 func TestIconCarriesItsOwnColors(t *testing.T) {
+	t.Parallel()
 	if !bytes.Contains(Icon, []byte("xmlns=")) {
 		t.Error("the icon has no XML namespace")
 	}
-	for _, s := range []string{"currentColor", "var(--"} {
-		if bytes.Contains(Icon, []byte(s)) {
-			t.Errorf("the icon still depends on %s", s)
-		}
+	if bytes.Contains(Icon, []byte("currentColor")) {
+		t.Error("the icon still depends on currentColor")
+	}
+	if bytes.Contains(Icon, []byte("var(--")) {
+		t.Error("the icon still depends on a CSS variable")
 	}
 }
 
 func TestServeStory(t *testing.T) {
-	handler := NewStoriesHandler(testBaseURL)
-	want := map[string]int{
-		"/":              http.StatusOK,
-		"/index":         http.StatusOK,
-		"/no-such-story": http.StatusNotFound,
+	t.Parallel()
+	cases := []struct {
+		path string
+		want int
+	}{
+		{path: "/", want: http.StatusOK},
+		{path: "/index", want: http.StatusOK},
+		{path: "/no-such-story", want: http.StatusNotFound},
 	}
-	for path, status := range want {
-		res := httptest.NewRecorder()
-		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
-		if res.Code != status {
-			t.Errorf("%s: want %d, got %d", path, status, res.Code)
-		}
+	for _, c := range cases {
+		t.Run(c.path, func(t *testing.T) {
+			t.Parallel()
+			res := httptest.NewRecorder()
+			NewStoriesHandler(testBaseURL).ServeHTTP(
+				res, httptest.NewRequest(http.MethodGet, c.path, nil))
+			if res.Code != c.want {
+				t.Errorf("status = %d, want %d", res.Code, c.want)
+			}
+		})
 	}
 }

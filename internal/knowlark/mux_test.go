@@ -44,21 +44,23 @@ func checkCorsHeaders(t *testing.T, res *http.Response, what string) {
 	checkHeader(t, res, what, "Access-Control-Max-Age", "86400")
 }
 
-func checkPreflight(t *testing.T, s *testSite, path string) {
-	t.Helper()
-	what := "OPTIONS " + path
-	res := s.options(path)
-	wantStatus(t, res, http.StatusNoContent, what)
-	checkCorsHeaders(t, res, what)
-}
-
 func TestPreflightNeedsNoToken(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 
-	checkPreflight(t, s, "/mcp")
-	checkPreflight(t, s, "/token")
-	checkPreflight(t, s, "/.well-known/oauth-authorization-server")
+	paths := []string{
+		"/mcp",
+		"/token",
+		"/.well-known/oauth-authorization-server",
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			what := "OPTIONS " + path
+			res := s.options(path)
+			wantStatus(t, res, http.StatusNoContent, what)
+			checkCorsHeaders(t, res, what)
+		})
+	}
 }
 
 func TestTheMCPResponseCarriesCorsHeaders(t *testing.T) {
@@ -90,20 +92,31 @@ func TestTheEdgeForwardsTheAuthorizationHeader(t *testing.T) {
 }
 
 func TestSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	h := withSecurityHeadersMiddleware(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {},
 	))
 	res := httptest.NewRecorder()
 	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/", nil))
-	want := map[string]string{
-		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-		"X-Content-Type-Options":    "nosniff",
-		"Referrer-Policy":           "strict-origin-when-cross-origin",
-		"Content-Security-Policy":   contentSecurityPolicy,
+
+	cases := []struct {
+		header string
+		want   string
+	}{
+		{
+			header: "Strict-Transport-Security",
+			want:   "max-age=31536000; includeSubDomains",
+		},
+		{header: "X-Content-Type-Options", want: "nosniff"},
+		{
+			header: "Referrer-Policy",
+			want:   "strict-origin-when-cross-origin",
+		},
+		{header: "Content-Security-Policy", want: contentSecurityPolicy},
 	}
-	for name, value := range want {
-		if got := res.Header().Get(name); got != value {
-			t.Errorf("%s: want %q, got %q", name, value, got)
+	for _, c := range cases {
+		if got := res.Header().Get(c.header); got != c.want {
+			t.Errorf("%s = %q, want %q", c.header, got, c.want)
 		}
 	}
 }

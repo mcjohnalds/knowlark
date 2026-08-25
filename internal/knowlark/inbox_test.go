@@ -3,7 +3,6 @@ package knowlark
 import (
 	"context"
 	"io"
-	"slices"
 	"testing"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -34,11 +33,12 @@ func TestTheInboxLogsEveryEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := summarizeLogs(sink.lines(t))
-	want := []string{first, second}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+	lines := sink.lines(t)
+	if len(lines) != 2 {
+		t.Fatalf("want one line per email, got %v", lines)
 	}
+	checkLogField(t, lines[0], "msg", first)
+	checkLogField(t, lines[1], "msg", second)
 }
 
 func TestTheInboxRejectsAMessageThatIsNotJSON(t *testing.T) {

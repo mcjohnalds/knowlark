@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,13 +46,13 @@ func (s *logSink) lines(t *testing.T) []map[string]any {
 	return out
 }
 
-func (s *logSink) last(t *testing.T, keys ...string) string {
+func (s *logSink) lastLine(t *testing.T) map[string]any {
 	t.Helper()
-	all := s.lines(t)
-	if len(all) == 0 {
+	lines := s.lines(t)
+	if len(lines) == 0 {
 		t.Fatal("no log lines")
 	}
-	return summarizeLogs(all[len(all)-1:], keys...)[0]
+	return lines[len(lines)-1]
 }
 
 func logField(l map[string]any, key string) string {
@@ -67,18 +66,13 @@ func logField(l map[string]any, key string) string {
 	}
 }
 
-func summarizeLogs(lines []map[string]any, keys ...string) []string {
-	var out []string
-	for _, l := range lines {
-		parts := []string{logField(l, "msg")}
-		for _, k := range keys {
-			if _, ok := l[k]; ok {
-				parts = append(parts, k+"="+logField(l, k))
-			}
-		}
-		out = append(out, strings.Join(parts, " "))
+func checkLogField(
+	t *testing.T, l map[string]any, key, want string,
+) {
+	t.Helper()
+	if got := logField(l, key); got != want {
+		t.Errorf("%s = %q, want %q", key, got, want)
 	}
-	return out
 }
 
 func TestRequestLogs(t *testing.T) {
@@ -88,17 +82,24 @@ func TestRequestLogs(t *testing.T) {
 	readBody(t, s.get("/login/nope"))
 
 	lines := s.logs.lines(t)
-	got := summarizeLogs(
-		lines, "request_method", "request_path", "error", "request_status",
-	)
-	want := []string{
-		"request request_method=GET request_path=/login request_status=200",
-		"request request_method=GET request_path=/login/nope " +
-			"error=page not found request_status=404",
+	if len(lines) != 2 {
+		t.Fatalf("want one wide line per request, got %v", lines)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+
+	checkLogField(t, lines[0], "msg", "request")
+	checkLogField(t, lines[0], "request_method", "GET")
+	checkLogField(t, lines[0], "request_path", "/login")
+	checkLogField(t, lines[0], "request_status", "200")
+	if _, ok := lines[0]["error"]; ok {
+		t.Errorf("the page that worked logged an error: %v", lines[0])
 	}
+
+	checkLogField(t, lines[1], "msg", "request")
+	checkLogField(t, lines[1], "request_method", "GET")
+	checkLogField(t, lines[1], "request_path", "/login/nope")
+	checkLogField(t, lines[1], "request_status", "404")
+	checkLogField(t, lines[1], "error", "page not found")
+
 	for _, l := range lines {
 		if _, ok := l[slog.TimeKey]; ok {
 			t.Errorf("a log line carries a time field: %v", l)
@@ -131,9 +132,7 @@ func TestRequestIdIsTheWholeLambdaRequestId(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("want one wide line, got %v", lines)
 	}
-	if got := logField(lines[0], "request_id"); got != id {
-		t.Errorf("request_id = %q, want %q", got, id)
-	}
+	checkLogField(t, lines[0], "request_id", id)
 }
 
 func TestRequestLogsTheUserAgent(t *testing.T) {
@@ -148,11 +147,8 @@ func TestRequestLogsTheUserAgent(t *testing.T) {
 	r.Header.Set("User-Agent", "claude-code/1.2.3")
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	got := sink.last(t, "request_user_agent")
-	want := "request request_user_agent=claude-code/1.2.3"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
+	checkLogField(
+		t, sink.lastLine(t), "request_user_agent", "claude-code/1.2.3")
 }
 
 func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
@@ -167,9 +163,9 @@ func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
 	r.Header.Del("User-Agent")
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	lines := sink.lines(t)
-	if _, ok := lines[0]["request_user_agent"]; ok {
-		t.Errorf("want no user agent field, got %v", lines[0])
+	line := sink.lastLine(t)
+	if _, ok := line["request_user_agent"]; ok {
+		t.Errorf("want no user agent field, got %v", line)
 	}
 }
 
@@ -185,11 +181,7 @@ func TestRequestLogsTheViewerAddressFromTheEdge(t *testing.T) {
 	r.Header.Set("X-Client-Ip", "203.0.113.7")
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	got := sink.last(t, "request_ip")
-	want := "request request_ip=203.0.113.7"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
+	checkLogField(t, sink.lastLine(t), "request_ip", "203.0.113.7")
 }
 
 func TestToolErrorLogs(t *testing.T) {
@@ -207,12 +199,13 @@ func TestToolErrorLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := s.logs.last(t, "request_path", "request_user_id", "mcp_tool",
-		"topic_id", "error", "request_status")
-	want := "request request_path=/mcp request_user_id=" + s.userId() +
-		" mcp_tool=topic_get topic_id=missing" +
-		" error=parse topic id: invalid UUID length: 7 request_status=200"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "msg", "request")
+	checkLogField(t, line, "request_path", "/mcp")
+	checkLogField(t, line, "request_user_id", s.userId())
+	checkLogField(t, line, "mcp_tool", "topic_get")
+	checkLogField(t, line, "topic_id", "missing")
+	checkLogField(t, line, "error",
+		"parse topic id: invalid UUID length: 7")
+	checkLogField(t, line, "request_status", "200")
 }
