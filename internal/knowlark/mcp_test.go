@@ -613,6 +613,83 @@ func TestDuplicateNames(t *testing.T) {
 	createTestConcept(t, other, otherId, "Who pays the fee")
 }
 
+func TestTopicUpdateRejectsADuplicateName(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	createTestTopic(t, cs, "Interchange fees", "c")
+	secondId, secondAt := createTestTopic(t, cs, "Chargebacks", "c")
+
+	expectToolError(t, cs, toolCase{
+		tool: "topic_update",
+		args: map[string]any{
+			"topic_id":  secondId,
+			"name":      "Interchange fees",
+			"content":   "c",
+			"exhausted": false,
+		},
+		want: "update topic",
+	})
+
+	want := marshalJSON(topicGetOut{
+		TopicId:   secondId,
+		CreatedAt: secondAt,
+		Name:      "Chargebacks",
+		Content:   "c",
+		Exhausted: false,
+	})
+	if got := getTestTopic(t, cs, secondId); got != want {
+		t.Fatalf("topic get = %s, want %s", got, want)
+	}
+
+	other, _ := connectTestMCP(t)
+	otherId, _ := createTestTopic(t, other, "Chargebacks", "c")
+	callTool(t, other, "topic_update", map[string]any{
+		"topic_id":  otherId,
+		"name":      "Interchange fees",
+		"content":   "c",
+		"exhausted": false,
+	})
+}
+
+func TestConceptCreateOnlyLogsIntegratedConceptIds(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+	firstId, _ := createTestConcept(t, cs, topicId, "first")
+
+	res := callTool(t, cs, "concept_create", map[string]any{
+		"topic_id":               topicId,
+		"name":                   "second",
+		"integrated_concept_ids": []string{firstId, uuid.NewString()},
+	})
+	if res.IsError {
+		t.Fatalf("concept create = %q", resultText(t, res))
+	}
+	if id := resultId(t, res, "concept_id"); id == "" {
+		t.Error("concept create returned no concept id")
+	}
+	if n := countRows(t, "concepts", "topic_id", topicId); n != 2 {
+		t.Errorf("the topic has %d concepts, want 2", n)
+	}
+}
+
+func TestFirstTextResult(t *testing.T) {
+	t.Parallel()
+	empty := &mcp.CallToolResult{}
+	if got := getFirstTextResult(empty); got != "empty error" {
+		t.Errorf("an empty result = %q, want %q", got, "empty error")
+	}
+
+	res := &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.ImageContent{MIMEType: "image/png"},
+		&mcp.TextContent{Text: "first"},
+		&mcp.TextContent{Text: "second"},
+	}}
+	if got := getFirstTextResult(res); got != "first" {
+		t.Errorf("first text result = %q, want %q", got, "first")
+	}
+}
+
 func TestConceptListReportsPassing(t *testing.T) {
 	t.Parallel()
 	cs, clock := connectTestMCP(t)

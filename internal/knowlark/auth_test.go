@@ -86,18 +86,24 @@ type docHost struct {
 	url   string
 	fetch *http.Client
 
-	mu   sync.Mutex
-	docs map[string]string
+	mu    sync.Mutex
+	docs  map[string]string
+	moved map[string]string
 }
 
 func newDocHost(t *testing.T) *docHost {
 	t.Helper()
-	h := &docHost{docs: map[string]string{}}
+	h := &docHost{docs: map[string]string{}, moved: map[string]string{}}
 	server := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
+			to, moved := h.moved[r.URL.Path]
 			doc, ok := h.docs[r.URL.Path]
 			h.mu.Unlock()
+			if moved {
+				http.Redirect(w, r, to, http.StatusFound)
+				return
+			}
 			if !ok {
 				http.NotFound(w, r)
 				return
@@ -120,6 +126,13 @@ func newDocHost(t *testing.T) *docHost {
 func (h *docHost) putRaw(path, doc string) string {
 	h.mu.Lock()
 	h.docs[path] = doc
+	h.mu.Unlock()
+	return h.url + path
+}
+
+func (h *docHost) move(path, to string) string {
+	h.mu.Lock()
+	h.moved[path] = to
 	h.mu.Unlock()
 	return h.url + path
 }
@@ -444,12 +457,21 @@ func (s *testSite) refresh(refreshToken, clientId string) *http.Response {
 
 func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
 	s.t.Helper()
+	return s.connectMCPWithHeader(http.Header{
+		"Authorization": {"Bearer " + accessToken},
+	})
+}
+
+func (s *testSite) connectMCPWithHeader(
+	header http.Header,
+) *mcp.ClientSession {
+	s.t.Helper()
 	c := *s.browser
 	c.Jar = nil
 	c.CheckRedirect = nil
-	c.Transport = bearerTransport{
-		token: accessToken,
-		next:  s.browser.Transport,
+	c.Transport = headerTransport{
+		header: header,
+		next:   s.browser.Transport,
 	}
 	impl := &mcp.Implementation{Name: "test", Version: "v0.0.1"}
 	cs, err := mcp.NewClient(impl, nil).
@@ -467,12 +489,19 @@ func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
 
 func (s *testSite) postMCP(accessToken string) *http.Response {
 	s.t.Helper()
-	c := *s.browser
+	header := http.Header{}
 	if accessToken != "" {
-		c.Transport = bearerTransport{
-			token: accessToken,
-			next:  s.browser.Transport,
-		}
+		header.Set("Authorization", "Bearer "+accessToken)
+	}
+	return s.postMCPWithHeader(header)
+}
+
+func (s *testSite) postMCPWithHeader(header http.Header) *http.Response {
+	s.t.Helper()
+	c := *s.browser
+	c.Transport = headerTransport{
+		header: header,
+		next:   s.browser.Transport,
 	}
 	res, err := c.Post(
 		s.url+"/mcp", "application/json", strings.NewReader(`{}`),
@@ -483,15 +512,17 @@ func (s *testSite) postMCP(accessToken string) *http.Response {
 	return res
 }
 
-type bearerTransport struct {
-	token string
-	next  http.RoundTripper
+type headerTransport struct {
+	header http.Header
+	next   http.RoundTripper
 }
 
-func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	return b.next.RoundTrip(r)
+	for name, values := range h.header {
+		r.Header[name] = values
+	}
+	return h.next.RoundTrip(r)
 }
 
 type signInResult struct {
@@ -686,6 +717,24 @@ func TestGuessingStopsAfterFiveTries(t *testing.T) {
 	s.verifyFails(request, password, "the right password after five guesses")
 }
 
+func TestTheLastGuessStillSignsTheUserIn(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	request := s.askForOneTimePassword("/")
+	password := s.mail.readOneTimePassword(s.emailAddress)
+
+	wrong := differentPassword(password)
+	s.verifyFails(request, wrong, "the first guess")
+	s.verifyFails(request, wrong, "the second guess")
+	s.verifyFails(request, wrong, "the third guess")
+	s.verifyFails(request, wrong, "the fourth guess")
+
+	page := readBody(t, s.verify(request, password))
+	if !s.hasSession() {
+		t.Fatalf("the fifth guess did not sign the user in: %s", page)
+	}
+}
+
 func TestAFailedSendStopsTheSignIn(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
@@ -834,6 +883,38 @@ func TestCleanNextPathKeepsTheUserOnKnowlark(t *testing.T) {
 	}
 }
 
+func wantAddressAccepted(t *testing.T, address string) {
+	t.Helper()
+	if err := checkEmailAddress(address); err != nil {
+		t.Errorf("checkEmailAddress(%q) = %v, want it accepted",
+			address, err)
+	}
+}
+
+func wantAddressRejected(t *testing.T, address string) {
+	t.Helper()
+	if err := checkEmailAddress(address); err == nil {
+		t.Errorf("checkEmailAddress(%q) = nil, want it rejected", address)
+	}
+}
+
+func TestCheckEmailAddress(t *testing.T) {
+	t.Parallel()
+	const domain = "@example.com"
+	longest := strings.Repeat("a", 254-len(domain)) + domain
+
+	wantAddressAccepted(t, "someone@example.com")
+	wantAddressAccepted(t, "someone+tag@mail.example.com")
+	wantAddressAccepted(t, longest)
+
+	wantAddressRejected(t, "a"+longest)
+	wantAddressRejected(t, "")
+	wantAddressRejected(t, "nope")
+	wantAddressRejected(t, "a@b@c.example")
+	wantAddressRejected(t, "Someone <someone@example.com>")
+	wantAddressRejected(t, " someone@example.com")
+}
+
 func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
@@ -934,6 +1015,33 @@ func TestAuthorizeRejectsBadRequests(t *testing.T) {
 	}
 }
 
+func (s *testSite) authorizeForResource(clientId, resource string) string {
+	s.t.Helper()
+	_, challenge := pkce()
+	path := s.authorizeURL(clientId, challenge) +
+		"&resource=" + url.QueryEscape(resource)
+	readBody(s.t, s.get(path))
+	back := s.clientRedirect
+	s.clientRedirect = nil
+	if back == nil {
+		return ""
+	}
+	return back.Query().Get("code")
+}
+
+func TestAuthorizeAcceptsThisServerAsTheResource(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	clientId := s.signIn().clientId
+
+	if code := s.authorizeForResource(clientId, s.url+"/mcp"); code == "" {
+		t.Error("the resource got no authorization code")
+	}
+	if code := s.authorizeForResource(clientId, s.url+"/mcp/"); code == "" {
+		t.Error("the resource with a trailing slash got no code")
+	}
+}
+
 func TestConsentIsPerClient(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
@@ -999,6 +1107,34 @@ func TestConsentBelongsToTheSignedInUser(t *testing.T) {
 	}), http.StatusBadRequest, "a consent form issued to another user")
 	if s.clientRedirect != nil {
 		t.Error("the forged consent form reached the client")
+	}
+}
+
+func TestAnExpiredConsentFormIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signInBrowser()
+	clientId := s.docs.client("Test Client", redirectURI)
+
+	_, challenge := pkce()
+	page := wantStatus(t, s.get(s.authorizeURL(clientId, challenge)),
+		http.StatusOK, "GET /authorize")
+	m := requestField.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("want the consent page, got %s", page)
+	}
+
+	s.clock.advance(consentFormLifetime + time.Second)
+	wantStatus(t, s.postForm("/consent", url.Values{
+		"request": {m[1]},
+		"action":  {"approve"},
+	}), http.StatusBadRequest, "an expired consent form")
+	if s.clientRedirect != nil {
+		s.clientRedirect = nil
+		t.Error("the expired consent form reached the client")
+	}
+	if n := countRows(t, "authorized_clients", "client_id", clientId); n != 0 {
+		t.Errorf("the expired consent form authorized %d clients", n)
 	}
 }
 
@@ -1118,6 +1254,24 @@ func TestARefreshTokenIsBoundToItsClient(t *testing.T) {
 		http.StatusBadRequest, "the refresh token after a theft")
 }
 
+func TestARefreshTokenWorksForItsOwnClient(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	signedIn := s.signIn()
+
+	page := wantStatus(t, s.refresh(signedIn.refreshToken, signedIn.clientId),
+		http.StatusOK, "a refresh from the client that owns the grant")
+	next, _ := decodeJSON(t, page)["refresh_token"].(string)
+	if next == "" || next == signedIn.refreshToken {
+		t.Fatalf("the refresh token was not rotated: %s", page)
+	}
+
+	wantStatus(t, s.refresh(next, signedIn.clientId),
+		http.StatusOK, "a second refresh from the same client")
+	wantStatus(t, s.refresh(signedIn.refreshToken, signedIn.clientId),
+		http.StatusBadRequest, "a reused refresh token")
+}
+
 func TestTokensAreNotInterchangeable(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
@@ -1169,6 +1323,85 @@ func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	s.clock.advance(accessTokenLifetime + time.Second)
 	wantStatus(t, s.postMCP(access),
 		http.StatusUnauthorized, "an expired access token")
+}
+
+func TestAnExpiredSessionCookieIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signInBrowser()
+	clientId := s.docs.client("Test Client", redirectURI)
+
+	_, challenge := pkce()
+	page := wantStatus(t, s.get(s.authorizeURL(clientId, challenge)),
+		http.StatusOK, "GET /authorize with a live session")
+	if !strings.Contains(page, "Approve") {
+		t.Fatalf("want the consent page, got %s", page)
+	}
+
+	s.clock.advance(sessionLifetime + time.Second)
+	res := s.get(s.authorizeURL(clientId, challenge))
+	readBody(t, res)
+	if s.clientRedirect != nil {
+		s.clientRedirect = nil
+		t.Fatal("an expired session still authorized a client")
+	}
+	if got := res.Request.URL.Path; got != "/login" {
+		t.Errorf("an expired session landed on %q, want /login", got)
+	}
+}
+
+func TestABadBearerTokenHidesTheSession(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signInBrowser()
+	clientId := s.docs.client("Test Client", redirectURI)
+
+	_, challenge := pkce()
+	req, err := http.NewRequest(
+		http.MethodGet, s.url+s.authorizeURL(clientId, challenge), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer not-a-token")
+	res, err := s.browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readBody(t, res)
+	if got := res.Request.URL.Path; got != "/login" {
+		t.Errorf("a bad bearer token landed on %q, want /login", got)
+	}
+}
+
+func TestADeletedUserLosesAccess(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	signedIn := s.signIn()
+	callTool(t, s.connectMCP(signedIn.accessToken), "topic_list", nil)
+
+	userId, err := uuid.Parse(s.userId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteUser(context.Background(), s.pool, userId); err != nil {
+		t.Fatal(err)
+	}
+
+	wantStatus(t, s.postMCP(signedIn.accessToken),
+		http.StatusUnauthorized, "an access token for a deleted user")
+	wantStatus(t, s.refresh(signedIn.refreshToken, ""),
+		http.StatusBadRequest, "a refresh token for a deleted user")
+
+	_, challenge := pkce()
+	res := s.get(s.authorizeURL(signedIn.clientId, challenge))
+	readBody(t, res)
+	if s.clientRedirect != nil {
+		s.clientRedirect = nil
+		t.Fatal("a deleted user still authorized a client")
+	}
+	if got := res.Request.URL.Path; got != "/login" {
+		t.Errorf("a deleted user landed on %q, want /login", got)
+	}
 }
 
 func TestGrantsSurviveARestart(t *testing.T) {
@@ -1233,6 +1466,11 @@ func TestBadClientDocumentsAreRejected(t *testing.T) {
 	}, {
 		name: "no document at that URL",
 		id:   s.docs.url + "/missing.json",
+	}, {
+		name: "a document that redirects",
+		id: s.docs.move(
+			"/moved.json", s.docs.client("Moved Client", redirectURI),
+		),
 	}} {
 		if got := s.authorizeStatus(tc.id); got != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", tc.name, got)
@@ -1309,6 +1547,29 @@ func TestBlockedAddresses(t *testing.T) {
 			t.Errorf("blockPrivateAddress(%q) = %v, want ok=%v",
 				tc.address, err, tc.ok)
 		}
+	}
+}
+
+func TestTheClientDocumentFetcherStaysOnThePublicInternet(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "{}")
+		},
+	))
+	t.Cleanup(server.Close)
+
+	fetch := newSafeHTTPClient()
+	res, err := fetch.Get(server.URL)
+	if err == nil {
+		res.Body.Close()
+		t.Errorf("the fetcher reached the loopback address %s", server.URL)
+	}
+	if fetch.CheckRedirect == nil {
+		t.Fatal("the fetcher follows redirects")
+	}
+	if fetch.CheckRedirect(nil, nil) == nil {
+		t.Error("the fetcher allows a redirect")
 	}
 }
 
