@@ -45,12 +45,16 @@ AWS_PROFILE=sandbox ./dev.sh 8080
 This starts the main server locally. It connects to the sandbox DSQL cluster.
 Instead of sending emails via SES, it just logs.
 
+## Migrate the database
+
+The deploy migrates the database before it deploys the new code. To migrate by
+hand, set `DSQL_HOST` to the main cluster endpoint and run `./cmd/migrate`.
+
 ## Ops
 
 The ops Lambda runs admin commands:
 
 ```
-AWS_PROFILE=sandbox ./invoke-ops.sh migrate
 AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
 ```
 

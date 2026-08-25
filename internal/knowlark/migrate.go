@@ -14,13 +14,13 @@ import (
 
 const dsqlMigrateTimeout = 5 * time.Minute
 
-type migrateDSQLOptions struct {
+type MigrateDSQLOptions struct {
 	SkipIndexes bool
 }
 
-func migrateDSQL(
+func MigrateDSQL(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts migrateDSQLOptions,
+	opts MigrateDSQLOptions,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, dsqlMigrateTimeout)
 	defer cancel()
@@ -61,13 +61,13 @@ func migrateDSQL(
 type dsqlMigration struct {
 	version int
 	run     func(
-		context.Context, *pgxpool.Pool, *slog.Logger, migrateDSQLOptions,
+		context.Context, *pgxpool.Pool, *slog.Logger, MigrateDSQLOptions,
 	) error
 }
 
 func runDSQLMigration12(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts migrateDSQLOptions,
+	opts MigrateDSQLOptions,
 ) error {
 	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (

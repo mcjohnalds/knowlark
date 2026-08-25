@@ -106,6 +106,14 @@ test_server() {
   ) run_go test -parallel 16 ./...
 }
 
+# Migrate before we deploy the new code. If we deployed first, the new code
+# would serve traffic against the old schema until the migration finished.
+migrate_database() {
+  DSQL_HOST=$(
+    terraform -chdir=terraform/app output -raw main_cluster_endpoint
+  ) run_go run ./cmd/migrate
+}
+
 upload_inspector_doc() {
   jq --arg id "$2" '{client_id: $id} + .' mcp-inspector.json \
     >build/client-doc.json || die "cannot build the inspector document"
@@ -177,8 +185,8 @@ wait "$app_pid" || {
 cat build/terraform-app.log
 
 if [ "$branch" = main ]; then
-  apply_terraform app -target=aws_dsql_cluster.test ||
-    die "cannot create the test cluster"
+  apply_terraform app -target=aws_dsql_cluster.test \
+    -target=aws_dsql_cluster.main || die "cannot create the clusters"
 fi
 
 test_server || die "the server tests failed"
@@ -188,9 +196,9 @@ if [ "$branch" != main ]; then
   exit 0
 fi
 
-apply_terraform app || die "cannot apply terraform/app"
-
 echo "Migrating the database."
-./invoke-ops.sh migrate || die "cannot migrate the database"
+migrate_database || die "cannot migrate the database"
+
+apply_terraform app || die "cannot apply terraform/app"
 
 report_deployment

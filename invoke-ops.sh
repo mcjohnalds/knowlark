@@ -1,7 +1,6 @@
 #!/bin/bash
 # Run an ops command on the Knowlark ops Lambda.
 #
-#   AWS_PROFILE=sandbox ./invoke-ops.sh migrate
 #   AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
 
 set -o pipefail
@@ -9,16 +8,12 @@ set -o pipefail
 . "$(dirname "$0")/lib.sh" || exit 1
 
 case "$1" in
-  migrate)
-    [ $# -eq 1 ] || die "usage: invoke-ops.sh migrate"
-    payload=$(jq -nc '{command: "migrate"}')
-    ;;
   delete-user)
     [ $# -eq 2 ] || die "usage: invoke-ops.sh delete-user <user-id>"
     payload=$(jq -nc --arg id "$2" '{command: "delete-user", user_id: $id}')
     ;;
   *)
-    die "usage: invoke-ops.sh [migrate|delete-user <user-id>]"
+    die "usage: invoke-ops.sh delete-user <user-id>"
     ;;
 esac
 

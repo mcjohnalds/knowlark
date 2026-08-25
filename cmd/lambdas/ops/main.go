@@ -29,6 +29,6 @@ func main() {
 	lambda.Start(func(
 		ctx context.Context, payload json.RawMessage,
 	) (string, error) {
-		return knowlark.HandleOpsPayload(ctx, pool, log, payload)
+		return knowlark.HandleOpsPayload(ctx, pool, payload)
 	})
 }

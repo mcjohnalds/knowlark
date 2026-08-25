@@ -3,7 +3,6 @@ package knowlark
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"testing"
 
@@ -16,19 +15,8 @@ func callOps(
 	t *testing.T, pool *pgxpool.Pool, payload string,
 ) (string, error) {
 	t.Helper()
-	return HandleOpsPayload(context.Background(), pool, NewLogger(io.Discard),
-		json.RawMessage(payload))
-}
-
-func TestOpsRoutesMigrate(t *testing.T) {
-	t.Parallel()
-	out, err := callOps(t, testDSQL(t), `{"command": "migrate"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out != "migrated" {
-		t.Errorf("want migrated, got %q", out)
-	}
+	return HandleOpsPayload(
+		context.Background(), pool, json.RawMessage(payload))
 }
 
 func TestOpsDeleteUser(t *testing.T) {
