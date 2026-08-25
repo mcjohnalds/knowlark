@@ -137,7 +137,11 @@ func (a *authServer) withAuthenticateMiddleware(
 			return
 		}
 		if err != nil {
-			renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+			renderErrorPage(w, r, renderErrorPageOptions{
+				baseURL: a.cfg.baseURL,
+				status:  http.StatusServiceUnavailable,
+				message: err.Error(),
+			})
 			return
 		}
 		addLog(r.Context(), "request_user_id", c.userId.String())
@@ -223,7 +227,11 @@ func (a *authServer) withRequireMethodMiddleware(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != method {
-			renderErrorPage(w, r, http.StatusMethodNotAllowed, "method not allowed")
+			renderErrorPage(w, r, renderErrorPageOptions{
+				baseURL: a.cfg.baseURL,
+				status:  http.StatusMethodNotAllowed,
+				message: "method not allowed",
+			})
 			return
 		}
 		next(w, r)
@@ -253,14 +261,22 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	clientId := q.Get("client_id")
 	client, err := a.fetchClientDoc(r.Context(), clientId)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: err.Error(),
+		})
 		return
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirectURI(client.RedirectURIs, redirect) {
-		renderErrorPage(w, r, http.StatusBadRequest, fmt.Sprintf(
-			"redirect_uri %q is not listed for %s", redirect, clientId,
-		))
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: fmt.Sprintf(
+				"redirect_uri %q is not listed for %s", redirect, clientId,
+			),
+		})
 		return
 	}
 
@@ -305,7 +321,11 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	user := session.userId
 	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	if !allowed {
@@ -330,7 +350,11 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	to, _ := url.Parse(redirect)
@@ -347,13 +371,21 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	session, ok := getCredential(r.Context())
 	if !ok || session.kind != "session" {
-		renderErrorPage(w, r, http.StatusUnauthorized, "not signed in")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusUnauthorized,
+			message: "not signed in",
+		})
 		return
 	}
 	user := session.userId
 	req, err := a.parseClaims(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
-		renderErrorPage(w, r, http.StatusBadRequest, "bad consent request")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: "bad consent request",
+		})
 		return
 	}
 	if r.FormValue("action") != "approve" {
@@ -362,7 +394,11 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	err = authorizeClient(r.Context(), a.pool, user, req.Client)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	http.Redirect(w, r, req.Next, http.StatusFound)
@@ -516,12 +552,20 @@ func (a *authServer) handleSendOneTimePassword(
 			ExpiresAt:    a.cfg.clock.Now().Add(oneTimePasswordLifetime),
 		})
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	a.renderOneTimePasswordPage(w, r, renderOneTimePasswordPageOptions{
@@ -535,11 +579,19 @@ func (a *authServer) handleVerifyOneTimePassword(
 ) {
 	req, err := a.parseClaims(r.FormValue("request"), "login")
 	if err != nil {
-		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: err.Error(),
+		})
 		return
 	}
 	if !sameNonce(r, req.Nonce) {
-		renderErrorPage(w, r, http.StatusBadRequest, "wrong browser")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: "wrong browser",
+		})
 		return
 	}
 
@@ -552,11 +604,19 @@ func (a *authServer) handleVerifyOneTimePassword(
 			Now:          a.cfg.clock.Now(),
 		})
 	if errors.Is(err, errInvalidOneTimePassword) {
-		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: err.Error(),
+		})
 		return
 	}
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	a.startSession(w, r, req.EmailAddress, req.Next)
@@ -575,7 +635,11 @@ func (a *authServer) startSession(
 ) {
 	user, err := ensureUser(r.Context(), a.pool, emailAddress)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusServiceUnavailable, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
 		return
 	}
 	addLog(r.Context(), "user_id", user.String())
@@ -603,9 +667,20 @@ func (a *authServer) startSession(
 func (a *authServer) renderEmailAddressPage(
 	w http.ResponseWriter, r *http.Request, next string,
 ) {
-	page, err := site.RenderEmailAddress(site.EmailAddressPage{Next: next})
+	page, err := site.RenderEmailAddress(
+		site.Route{
+			BaseURL: a.cfg.baseURL,
+			Path:    "/login",
+			Robots:  "noindex",
+		},
+		site.EmailAddressPage{Next: next},
+	)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
 		return
 	}
 	writePage(w, writePageOptions{
@@ -637,13 +712,24 @@ func (a *authServer) renderOneTimePasswordPage(
 		EmailAddress: opts.emailAddress,
 	})
 
-	page, err := site.RenderOneTimePassword(site.OneTimePasswordPage{
-		EmailAddress: opts.emailAddress,
-		Next:         opts.next,
-		Request:      request,
-	})
+	page, err := site.RenderOneTimePassword(
+		site.Route{
+			BaseURL: a.cfg.baseURL,
+			Path:    "/login",
+			Robots:  "noindex",
+		},
+		site.OneTimePasswordPage{
+			EmailAddress: opts.emailAddress,
+			Next:         opts.next,
+			Request:      request,
+		},
+	)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
 		return
 	}
 	writePage(w, writePageOptions{
@@ -671,14 +757,25 @@ func (a *authServer) renderConsentPage(
 		Client: opts.client,
 		Next:   opts.next,
 	})
-	page, err := site.RenderConsent(site.ConsentPage{
-		Client:   opts.name,
-		ClientId: displayClientId(opts.client),
-		Redirect: opts.redirect,
-		Request:  req,
-	})
+	page, err := site.RenderConsent(
+		site.Route{
+			BaseURL: a.cfg.baseURL,
+			Path:    "/authorize",
+			Robots:  "noindex",
+		},
+		site.ConsentPage{
+			Client:   opts.name,
+			ClientId: displayClientId(opts.client),
+			Redirect: opts.redirect,
+			Request:  req,
+		},
+	)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
 		return
 	}
 	writePage(w, writePageOptions{
@@ -721,7 +818,11 @@ func (a *authServer) failRedirect(
 	addLog(r.Context(), "error", opts.errorCode+": "+opts.desc)
 	to, err := url.Parse(opts.redirect)
 	if err != nil {
-		renderErrorPage(w, r, http.StatusBadRequest, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: err.Error(),
+		})
 		return
 	}
 	v := to.Query()

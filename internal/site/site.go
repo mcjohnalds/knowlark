@@ -3,7 +3,9 @@ package site
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"html/template"
+	"strings"
 )
 
 //go:embed templates/*.html
@@ -26,6 +28,31 @@ var Favicon []byte
 
 //go:embed apple-touch-icon.png
 var AppleTouchIcon []byte
+
+//go:embed og-image.png
+var OpenGraphImage []byte
+
+const (
+	iconBackground = "#1d6b4f"
+	iconForeground = "#fbfaf6"
+)
+
+var Icon = newIcon()
+
+func newIcon() []byte {
+	lark := strings.NewReplacer(
+		"currentColor", iconForeground,
+		"var(--accent-foreground)", iconBackground,
+	).Replace(larkImage)
+	return fmt.Appendf(nil, `
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <rect width="120" height="120" rx="30" fill="%s" />
+  <g transform="translate(9 11) scale(0.86)">
+%s
+  </g>
+</svg>
+`, iconBackground, lark)
+}
 
 func AuthorPhoto() []byte {
 	return authorPhoto
@@ -58,32 +85,87 @@ var (
 	faviconTemplate         = parsePage("favicon")
 )
 
-func renderPage(t *template.Template, data any) ([]byte, error) {
+type head struct {
+	Title       string
+	Description string
+	URL         string
+	Image       string
+	Robots      string
+}
+
+type pageData struct {
+	Head head
+	Data any
+}
+
+type Route struct {
+	BaseURL string
+	Path    string
+	Robots  string
+}
+
+type newHeadOptions struct {
+	route       Route
+	title       string
+	description string
+}
+
+func newHead(in newHeadOptions) head {
+	return head{
+		Title:       in.title,
+		Description: in.description,
+		URL:         in.route.BaseURL + in.route.Path,
+		Image:       in.route.BaseURL + "/og-image.png",
+		Robots:      in.route.Robots,
+	}
+}
+
+func renderPage(t *template.Template, h head, data any) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, "page", data); err != nil {
+	page := pageData{Head: h, Data: data}
+	if err := t.ExecuteTemplate(&buf, "page", page); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
-func RenderIndex() ([]byte, error) {
-	return renderPage(indexTemplate, nil)
+func RenderIndex(route Route) ([]byte, error) {
+	return renderPage(indexTemplate, newHead(newHeadOptions{
+		route: route,
+		title: "Knowlark: spaced repetition study through your AI",
+		description: "Knowlark is an MCP server that lets your AI quiz " +
+			"you. It resurfaces what you learned just before you forget it.",
+	}), nil)
 }
 
-func RenderTerms() ([]byte, error) {
-	return renderPage(termsTemplate, nil)
+func RenderTerms(route Route) ([]byte, error) {
+	return renderPage(termsTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Terms — Knowlark",
+		description: "The terms of service for Knowlark.",
+	}), nil)
 }
 
-func RenderPrivacy() ([]byte, error) {
-	return renderPage(privacyTemplate, nil)
+func RenderPrivacy(route Route) ([]byte, error) {
+	return renderPage(privacyTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Privacy — Knowlark",
+		description: "How Knowlark collects, stores, and deletes your data.",
+	}), nil)
 }
 
 type EmailAddressPage struct {
 	Next string
 }
 
-func RenderEmailAddress(in EmailAddressPage) ([]byte, error) {
-	return renderPage(emailAddressTemplate, in)
+func RenderEmailAddress(
+	route Route, in EmailAddressPage,
+) ([]byte, error) {
+	return renderPage(emailAddressTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Sign in — Knowlark",
+		description: "Sign in to Knowlark.",
+	}), in)
 }
 
 type OneTimePasswordPage struct {
@@ -92,8 +174,14 @@ type OneTimePasswordPage struct {
 	Request      string
 }
 
-func RenderOneTimePassword(in OneTimePasswordPage) ([]byte, error) {
-	return renderPage(oneTimePasswordTemplate, in)
+func RenderOneTimePassword(
+	route Route, in OneTimePasswordPage,
+) ([]byte, error) {
+	return renderPage(oneTimePasswordTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "One-time password — Knowlark",
+		description: "Enter the one-time password we emailed to you.",
+	}), in)
 }
 
 type ConsentPage struct {
@@ -103,22 +191,38 @@ type ConsentPage struct {
 	Request  string
 }
 
-func RenderConsent(in ConsentPage) ([]byte, error) {
-	return renderPage(consentTemplate, in)
+func RenderConsent(route Route, in ConsentPage) ([]byte, error) {
+	return renderPage(consentTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Authorize " + in.Client + " — Knowlark",
+		description: "Let an AI client use your Knowlark account.",
+	}), in)
 }
 
 type ErrorPage struct {
 	Message string
 }
 
-func RenderError(in ErrorPage) ([]byte, error) {
-	return renderPage(errorTemplate, in)
+func RenderError(route Route, in ErrorPage) ([]byte, error) {
+	return renderPage(errorTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Error — Knowlark",
+		description: "Knowlark could not serve this page.",
+	}), in)
 }
 
-func RenderMascot() ([]byte, error) {
-	return renderPage(mascotTemplate, nil)
+func RenderMascot(route Route) ([]byte, error) {
+	return renderPage(mascotTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Mascot — Knowlark",
+		description: "The lark that Knowlark uses as a mascot.",
+	}), nil)
 }
 
-func RenderFavicon() ([]byte, error) {
-	return renderPage(faviconTemplate, nil)
+func RenderFavicon(route Route) ([]byte, error) {
+	return renderPage(faviconTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Favicon — Knowlark",
+		description: "The icons a browser tab and a phone home screen show.",
+	}), nil)
 }

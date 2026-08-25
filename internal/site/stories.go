@@ -7,26 +7,28 @@ import (
 
 type Story struct {
 	Name   string
-	Render func() ([]byte, error)
+	Render func(Route) ([]byte, error)
 }
 
 var Stories = []Story{
 	{
-		Name:   "index",
-		Render: RenderIndex,
+		Name: "index",
+		Render: func(route Route) ([]byte, error) {
+			return RenderIndex(route)
+		},
 	},
 	{
 		Name: "email-address",
-		Render: func() ([]byte, error) {
-			return RenderEmailAddress(EmailAddressPage{
+		Render: func(route Route) ([]byte, error) {
+			return RenderEmailAddress(route, EmailAddressPage{
 				Next: "/",
 			})
 		},
 	},
 	{
 		Name: "one-time-password",
-		Render: func() ([]byte, error) {
-			return RenderOneTimePassword(OneTimePasswordPage{
+		Render: func(route Route) ([]byte, error) {
+			return RenderOneTimePassword(route, OneTimePasswordPage{
 				EmailAddress: "ada@example.com",
 				Next:         "/",
 				Request:      "sample-request-token",
@@ -35,8 +37,8 @@ var Stories = []Story{
 	},
 	{
 		Name: "consent",
-		Render: func() ([]byte, error) {
-			return RenderConsent(ConsentPage{
+		Render: func(route Route) ([]byte, error) {
+			return RenderConsent(route, ConsentPage{
 				Client:   "Claude",
 				ClientId: "https://claude.ai",
 				Redirect: "https://claude.ai/api/mcp/auth_callback",
@@ -45,35 +47,54 @@ var Stories = []Story{
 		},
 	},
 	{
-		Name:   "terms",
-		Render: RenderTerms,
+		Name: "terms",
+		Render: func(route Route) ([]byte, error) {
+			return RenderTerms(route)
+		},
 	},
 	{
-		Name:   "privacy",
-		Render: RenderPrivacy,
+		Name: "privacy",
+		Render: func(route Route) ([]byte, error) {
+			return RenderPrivacy(route)
+		},
 	},
 	{
-		Name:   "mascot",
-		Render: RenderMascot,
+		Name: "mascot",
+		Render: func(route Route) ([]byte, error) {
+			return RenderMascot(route)
+		},
 	},
 	{
-		Name:   "favicon",
-		Render: RenderFavicon,
+		Name: "favicon",
+		Render: func(route Route) ([]byte, error) {
+			return RenderFavicon(route)
+		},
 	},
 	{
 		Name: "error",
-		Render: func() ([]byte, error) {
-			return RenderError(ErrorPage{Message: "page not found"})
+		Render: func(route Route) ([]byte, error) {
+			return RenderError(route, ErrorPage{Message: "page not found"})
 		},
 	},
 }
 
-func NewStoriesHandler() http.Handler {
-	return http.HandlerFunc(serveStory)
+type storiesServer struct {
+	baseURL string
 }
 
-func serveStory(w http.ResponseWriter, r *http.Request) {
-	page, status, err := renderStory(strings.TrimPrefix(r.URL.Path, "/"))
+func NewStoriesHandler(baseURL string) http.Handler {
+	s := &storiesServer{baseURL: baseURL}
+	return http.HandlerFunc(s.serveStory)
+}
+
+func (s *storiesServer) serveStory(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	route := Route{
+		BaseURL: s.baseURL,
+		Path:    "/stories" + r.URL.Path,
+		Robots:  "noindex",
+	}
+	page, status, err := renderStory(route, name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -84,18 +105,18 @@ func serveStory(w http.ResponseWriter, r *http.Request) {
 	w.Write(page)
 }
 
-func renderStory(name string) ([]byte, int, error) {
+func renderStory(route Route, name string) ([]byte, int, error) {
 	if name == "" {
-		page, err := renderStoryIndex()
+		page, err := renderStoryIndex(route)
 		return page, http.StatusOK, err
 	}
 	for _, story := range Stories {
 		if story.Name == name {
-			page, err := story.Render()
+			page, err := story.Render(route)
 			return page, http.StatusOK, err
 		}
 	}
-	page, err := RenderError(ErrorPage{Message: "story not found"})
+	page, err := RenderError(route, ErrorPage{Message: "story not found"})
 	return page, http.StatusNotFound, err
 }
 
@@ -103,10 +124,14 @@ type storiesPage struct {
 	Names []string
 }
 
-func renderStoryIndex() ([]byte, error) {
+func renderStoryIndex(route Route) ([]byte, error) {
 	names := make([]string, len(Stories))
 	for i, story := range Stories {
 		names[i] = story.Name
 	}
-	return renderPage(storiesTemplate, storiesPage{Names: names})
+	return renderPage(storiesTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Stories — Knowlark",
+		description: "Every page of the Knowlark site, in one list.",
+	}), storiesPage{Names: names})
 }

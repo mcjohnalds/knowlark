@@ -24,16 +24,19 @@ func NewMux(
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/", handleSite)
+	s := &siteServer{baseURL: cfg.baseURL}
+	mux.HandleFunc("/", s.handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.HandleFunc("/inter.woff2", handleFont)
 	mux.HandleFunc("/favicon.ico", handleFavicon)
+	mux.HandleFunc("/icon.svg", handleIcon)
+	mux.HandleFunc("/og-image.png", handleOpenGraphImage)
 	mux.HandleFunc("/apple-touch-icon.png", handleAppleTouchIcon)
-	mux.HandleFunc("GET /terms", handleTerms)
-	mux.HandleFunc("GET /privacy", handlePrivacy)
+	mux.HandleFunc("GET /terms", s.handleTerms)
+	mux.HandleFunc("GET /privacy", s.handlePrivacy)
 	mux.Handle(
 		"/stories/",
-		http.StripPrefix("/stories", site.NewStoriesHandler()),
+		http.StripPrefix("/stories", site.NewStoriesHandler(cfg.baseURL)),
 	)
 
 	a := newAuthServer(cfg, pool, mail)

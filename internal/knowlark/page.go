@@ -25,18 +25,31 @@ func writePage(w http.ResponseWriter, opts writePageOptions) {
 	w.Write(opts.page)
 }
 
+type renderErrorPageOptions struct {
+	baseURL string
+	status  int
+	message string
+}
+
 func renderErrorPage(
-	w http.ResponseWriter, r *http.Request, status int, msg string,
+	w http.ResponseWriter, r *http.Request, opts renderErrorPageOptions,
 ) {
-	addLog(r.Context(), "error", msg)
-	page, err := site.RenderError(site.ErrorPage{Message: msg})
+	addLog(r.Context(), "error", opts.message)
+	page, err := site.RenderError(
+		site.Route{
+			BaseURL: opts.baseURL,
+			Path:    r.URL.Path,
+			Robots:  "noindex",
+		},
+		site.ErrorPage{Message: opts.message},
+	)
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 		http.Error(w, "error", http.StatusInternalServerError)
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       status,
+		status:       opts.status,
 		cacheControl: privateCacheControl,
 		page:         page,
 	})
@@ -66,28 +79,84 @@ func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
 	w.Write(site.AppleTouchIcon)
 }
 
-func handleSite(w http.ResponseWriter, r *http.Request) {
+func handleIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.Icon)
+}
+
+func handleOpenGraphImage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.OpenGraphImage)
+}
+
+type siteServer struct {
+	baseURL string
+}
+
+func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		renderErrorPage(w, r, http.StatusNotFound, "page not found")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusNotFound,
+			message: "page not found",
+		})
 		return
 	}
-	renderPublicPage(w, r, site.RenderIndex)
-}
-
-func handleTerms(w http.ResponseWriter, r *http.Request) {
-	renderPublicPage(w, r, site.RenderTerms)
-}
-
-func handlePrivacy(w http.ResponseWriter, r *http.Request) {
-	renderPublicPage(w, r, site.RenderPrivacy)
-}
-
-func renderPublicPage(
-	w http.ResponseWriter, r *http.Request, render func() ([]byte, error),
-) {
-	page, err := render()
+	page, err := site.RenderIndex(site.Route{
+		BaseURL: s.baseURL,
+		Path:    "/",
+		Robots:  "index",
+	})
 	if err != nil {
-		renderErrorPage(w, r, http.StatusInternalServerError, err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: publicCacheControl,
+		page:         page,
+	})
+}
+
+func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
+	page, err := site.RenderTerms(site.Route{
+		BaseURL: s.baseURL,
+		Path:    "/terms",
+		Robots:  "index",
+	})
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: publicCacheControl,
+		page:         page,
+	})
+}
+
+func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
+	page, err := site.RenderPrivacy(site.Route{
+		BaseURL: s.baseURL,
+		Path:    "/privacy",
+		Robots:  "index",
+	})
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
 		return
 	}
 	writePage(w, writePageOptions{

@@ -23,6 +23,19 @@ $(cat "$tmp/lark.svg")
 </svg>
 EOF
 
+cat >"$tmp/og-image.svg" <<EOF || die "cannot write the open graph image"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#1d6b4f" />
+  <svg x="411" y="126" width="378" height="378">
+$(cat "$tmp/lark.svg")
+  </svg>
+</svg>
+EOF
+
+inkscape "$tmp/og-image.svg" -w 1200 -h 630 \
+  -o internal/site/og-image.png >/dev/null ||
+  die "cannot draw the open graph image"
+
 inkscape "$tmp/icon.svg" -w 32 -h 32 -o "$tmp/icon-32.png" >/dev/null ||
   die "cannot draw the 32 pixel icon"
 
