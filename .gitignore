@@ -1,3 +1,4 @@
 /knowlark
 /build
+/.mcp-state
 /terraform/*/.terraform

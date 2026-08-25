@@ -64,7 +64,7 @@ bug.
     - Answer a quiz question.
 
 19. Read the `sub` claim from the access token in
-    `~/.mcp-inspector/storage/oauth.json`.
+    `.mcp-state/.mcp-inspector/storage/oauth.json`.
 
 20. Run `AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <sub>`.
 
