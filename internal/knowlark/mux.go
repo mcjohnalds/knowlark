@@ -48,7 +48,29 @@ func NewMux(
 		)),
 	)
 
-	return withLogRequestMiddleware(log, a.withAuthenticateMiddleware(mux))
+	return withLogRequestMiddleware(log, withSecurityHeadersMiddleware(
+		a.withAuthenticateMiddleware(mux),
+	))
+}
+
+const contentSecurityPolicy = "script-src 'self'; " +
+	"object-src 'none'; " +
+	"base-uri 'none'; " +
+	"form-action 'self'; " +
+	"frame-ancestors 'none'"
+
+func withSecurityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set(
+			"Strict-Transport-Security",
+			"max-age=31536000; includeSubDomains",
+		)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func withForwardAuthorizationMiddleware(next http.Handler) http.Handler {
