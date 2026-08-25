@@ -456,6 +456,13 @@ footer a:hover {
   height: auto;
 }
 
+.icon-sizes {
+  display: flex;
+  align-items: flex-end;
+  gap: 3rem;
+  margin-bottom: 4rem;
+}
+
 .mascot-large {
   width: 14rem;
 }

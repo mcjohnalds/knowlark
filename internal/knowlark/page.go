@@ -54,6 +54,18 @@ func handleFont(w http.ResponseWriter, r *http.Request) {
 	w.Write(site.Font())
 }
 
+func handleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.Favicon)
+}
+
+func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(site.AppleTouchIcon)
+}
+
 func handleSite(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		renderErrorPage(w, r, http.StatusNotFound, "page not found")

@@ -12,11 +12,20 @@ var templateFiles embed.FS
 //go:embed site.css
 var styleSheet string
 
+//go:embed lark.svg
+var larkImage string
+
 //go:embed author-photo.webp
 var authorPhoto []byte
 
 //go:embed inter.woff2
 var font []byte
+
+//go:embed favicon.ico
+var Favicon []byte
+
+//go:embed apple-touch-icon.png
+var AppleTouchIcon []byte
 
 func AuthorPhoto() []byte {
 	return authorPhoto
@@ -30,9 +39,10 @@ func parsePage(name string) *template.Template {
 	page := template.Must(template.ParseFS(
 		templateFiles, "templates/layout.html", "templates/"+name+".html",
 	))
-	return template.Must(
+	page = template.Must(
 		page.New("style").Parse("<style>" + styleSheet + "</style>"),
 	)
+	return template.Must(page.New("lark").Parse(larkImage))
 }
 
 var (
@@ -45,6 +55,7 @@ var (
 	mascotTemplate          = parsePage("mascot")
 	termsTemplate           = parsePage("terms")
 	privacyTemplate         = parsePage("privacy")
+	faviconTemplate         = parsePage("favicon")
 )
 
 func renderPage(t *template.Template, data any) ([]byte, error) {
@@ -106,4 +117,8 @@ func RenderError(in ErrorPage) ([]byte, error) {
 
 func RenderMascot() ([]byte, error) {
 	return renderPage(mascotTemplate, nil)
+}
+
+func RenderFavicon() ([]byte, error) {
+	return renderPage(faviconTemplate, nil)
 }

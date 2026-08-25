@@ -13,6 +13,7 @@ learning to study efficiently.
 - jq.
 - AWS CLI.
 - agent-browser.
+- Inkscape 1.4 or later.
 - curl.
 - nc.
 - AWS account with admin permission.
@@ -51,6 +52,14 @@ The ops Lambda runs admin commands:
 
 ```
 AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
+```
+
+## Icons
+
+If you edit `internal/site/lark.svg`, regenerate the icons:
+
+```
+./icons.sh
 ```
 
 ## Lint

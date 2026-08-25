@@ -27,6 +27,8 @@ func NewMux(
 	mux.HandleFunc("/", handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.HandleFunc("/inter.woff2", handleFont)
+	mux.HandleFunc("/favicon.ico", handleFavicon)
+	mux.HandleFunc("/apple-touch-icon.png", handleAppleTouchIcon)
 	mux.HandleFunc("GET /terms", handleTerms)
 	mux.HandleFunc("GET /privacy", handlePrivacy)
 	mux.Handle(
