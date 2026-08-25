@@ -9,10 +9,16 @@ import (
 //go:embed templates/*.html
 var templateFiles embed.FS
 
+//go:embed site.css
+var styleSheet string
+
 func parsePage(name string) *template.Template {
-	return template.Must(template.ParseFS(
+	page := template.Must(template.ParseFS(
 		templateFiles, "templates/layout.html", "templates/"+name+".html",
 	))
+	return template.Must(
+		page.New("style").Parse("<style>" + styleSheet + "</style>"),
+	)
 }
 
 var (

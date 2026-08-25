@@ -18,8 +18,8 @@
   <p>Approve this only if you just asked {{.Client}} to connect to Knowlark.</p>
   <form method="post" action="/consent">
     <input type="hidden" name="request" value="{{.Request}}" />
-    <button class="btn" name="action" value="approve">Approve</button>
-    <button class="btn plain" name="action" value="deny">Deny</button>
+    <button class="button" name="action" value="approve">Approve</button>
+    <button class="button plain" name="action" value="deny">Deny</button>
   </form>
 </div>
 {{end}}

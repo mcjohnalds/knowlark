@@ -16,5 +16,8 @@ prettier --check edge/*.js *.json >/dev/null ||
 prettier --check internal/site/templates/*.html >/dev/null ||
   die "prettier failed on html"
 
+prettier --check internal/site/*.css >/dev/null ||
+  die "prettier failed on css"
+
 terraform -chdir=terraform fmt -check -recursive >/dev/null ||
   die "terraform fmt failed"

@@ -1,201 +1,4 @@
-{{define "title"}}Knowlark{{end}} {{define "styles"}}
-<style>
-  .chat {
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    margin: 0 0 3rem;
-    padding: 0.75rem;
-    font-size: 0.875rem;
-  }
-  .wrap > .chat {
-    max-width: 40rem;
-    margin: 0 0 4rem;
-  }
-  .chat p {
-    margin-bottom: 0.75rem;
-  }
-  .chat p:last-child {
-    margin-bottom: 0;
-  }
-  .chat h2 {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-family: inherit;
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin: -0.75rem -0.75rem 0.85rem;
-    padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid var(--line);
-  }
-  .chat span {
-    display: inline-block;
-    max-width: 62%;
-    text-align: left;
-    padding: 0.5rem 0.8rem;
-    border-radius: 10px;
-    background: var(--bubble);
-  }
-  .you {
-    text-align: right;
-  }
-  .you span {
-    background: var(--accent);
-    color: var(--accent-fg);
-  }
-  .ai {
-    text-align: left;
-  }
-  .chat .file {
-    margin-bottom: 0.5rem;
-  }
-  .chat .file span {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.3rem;
-    width: 4rem;
-    height: 4rem;
-    background: var(--bubble);
-    color: var(--muted);
-    font-size: 0.625rem;
-    padding: 0;
-    border-radius: 10px;
-  }
-  section {
-    border-top: 1px solid var(--line);
-    padding: 4rem 0;
-  }
-  h2 {
-    font-weight: 600;
-    font-size: 1.5rem;
-    line-height: 1.3;
-    margin: 0 0 2rem;
-  }
-  h3 {
-    font-size: 1rem;
-    letter-spacing: -0.01em;
-    margin: 0 0 0.5rem;
-  }
-  .prose p {
-    margin-bottom: 1rem;
-  }
-  .prose h3 {
-    margin-top: 2.5rem;
-  }
-  .prose h3:first-of-type {
-    margin-top: 0;
-  }
-  .who {
-    display: flex;
-    gap: 2rem;
-    align-items: start;
-  }
-  .face {
-    flex: none;
-    width: 8rem;
-    height: 8rem;
-    border-radius: 50%;
-    background: var(--bubble);
-  }
-  .note p {
-    max-width: 34rem;
-    margin-bottom: 1rem;
-  }
-  .note .fine {
-    font-size: 0.875rem;
-    margin: 1.5rem 0 0;
-  }
-  .item {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 3rem;
-    align-items: center;
-    margin-bottom: 3.5rem;
-  }
-  .item:last-child {
-    margin-bottom: 0;
-  }
-  .items > .item:nth-child(even) .fig {
-    order: -1;
-  }
-  .fig {
-    width: 100%;
-    height: auto;
-    color: var(--accent);
-  }
-  ol {
-    list-style: none;
-    counter-reset: step;
-    margin: 0;
-    padding: 0;
-  }
-  ol > li {
-    counter-increment: step;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 3rem;
-    align-items: center;
-    margin-bottom: 3rem;
-  }
-  ol > li:last-child {
-    margin-bottom: 0;
-  }
-  ol > li > p {
-    display: flex;
-    gap: 0.5rem;
-    margin: 0;
-  }
-  ol > li > p::before {
-    content: counter(step) ".";
-    color: var(--muted);
-  }
-  ol > li .chat {
-    margin: 0;
-  }
-  .uses {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-    gap: 1.5rem;
-  }
-  .uses .chat {
-    margin: 0;
-  }
-  .uses .chat span {
-    max-width: 100%;
-  }
-  @media (max-width: 44rem) {
-    ol > li,
-    .item {
-      grid-template-columns: 1fr;
-      gap: 1.25rem;
-    }
-    .items > .item:nth-child(even) .fig {
-      order: 0;
-    }
-    .uses {
-      grid-template-columns: 1fr;
-    }
-    .who {
-      gap: 1.5rem;
-    }
-    .face {
-      width: 5rem;
-      height: 5rem;
-    }
-    section {
-      padding: 3rem 0 3.5rem;
-    }
-  }
-</style>
-{{end}} {{define "body"}}
+{{define "title"}}Knowlark{{end}} {{define "body"}}
 <div class="wrap">
   <h1>Walk into the exam knowing you'll pass.</h1>
   <p class="lead">
@@ -203,11 +6,11 @@
     before you forget. Study less. Remember more.
   </p>
 
-  <a class="btn" href="/login">Get started</a>
+  <a class="button" href="/login">Get started</a>
   <p class="fine">100 questions free. Then $7 a month.</p>
 
-  <div class="chat">
-    <h2>
+  <div class="chat hero-chat">
+    <h2 class="chat-title">
       <svg
         width="16"
         height="16"
@@ -220,7 +23,7 @@
       </svg>
       AI
     </h2>
-    <p class="you file">
+    <p class="chat-you chat-file">
       <span>
         <svg
           width="18"
@@ -239,18 +42,18 @@
         chapter.pdf
       </span>
     </p>
-    <p class="you">
+    <p class="chat-you">
       <span>Add this chapter on photosynthesis to Knowlark.</span>
     </p>
-    <p class="ai"><span>Added a topic to Knowlark.</span></p>
-    <p class="you"><span>Quiz me.</span></p>
-    <p class="ai">
+    <p class="chat-ai"><span>Added a topic to Knowlark.</span></p>
+    <p class="chat-you"><span>Quiz me.</span></p>
+    <p class="chat-ai">
       <span>Plants release oxygen. Where does the oxygen come from?</span>
     </p>
-    <p class="you">
+    <p class="chat-you">
       <span>From water. The plant splits water molecules.</span>
     </p>
-    <p class="ai">
+    <p class="chat-ai">
       <span>Correct. Another?</span>
     </p>
   </div>
@@ -259,12 +62,12 @@
 <section>
   <div class="wrap">
     <h2>How Knowlark works</h2>
-    <ol>
+    <ol class="steps">
       <li>
         <p>Connect Claude, ChatGPT, Cursor, or any AI to Knowlark MCP.</p>
         <div class="chat">
-          <p class="you"><span>Add the Knowlark MCP server.</span></p>
-          <p class="ai"><span>Connected to Knowlark.</span></p>
+          <p class="chat-you"><span>Add the Knowlark MCP server.</span></p>
+          <p class="chat-ai"><span>Connected to Knowlark.</span></p>
         </div>
       </li>
       <li>
@@ -273,7 +76,7 @@
           your AI to save the material to Knowlark.
         </p>
         <div class="chat">
-          <p class="you file">
+          <p class="chat-you chat-file">
             <span>
               <svg
                 width="18"
@@ -292,10 +95,10 @@
               chapter.pdf
             </span>
           </p>
-          <p class="you">
+          <p class="chat-you">
             <span>Add this chapter on photosynthesis to Knowlark.</span>
           </p>
-          <p class="ai"><span>Added a topic to Knowlark.</span></p>
+          <p class="chat-ai"><span>Added a topic to Knowlark.</span></p>
         </div>
       </li>
       <li>
@@ -304,14 +107,14 @@
           you know.
         </p>
         <div class="chat">
-          <p class="you"><span>Quiz me.</span></p>
-          <p class="ai">
+          <p class="chat-you"><span>Quiz me.</span></p>
+          <p class="chat-ai">
             <span>Plants release oxygen. Where does the oxygen come from?</span>
           </p>
-          <p class="you">
+          <p class="chat-you">
             <span>From water. The plant splits water molecules.</span>
           </p>
-          <p class="ai"><span>Correct. Another?</span></p>
+          <p class="chat-ai"><span>Correct. Another?</span></p>
         </div>
       </li>
     </ol>
@@ -319,10 +122,10 @@
 </section>
 
 <section>
-  <div class="wrap prose">
+  <div class="wrap">
     <h2>Why Knowlark?</h2>
-    <div class="items">
-      <div class="item">
+    <div class="reasons">
+      <div class="reason">
         <div>
           <h3>The science</h3>
           <p>
@@ -337,7 +140,7 @@
           </p>
         </div>
         <svg
-          class="fig"
+          class="reason-figure"
           viewBox="0 0 320 150"
           fill="none"
           stroke="currentColor"
@@ -359,7 +162,7 @@
           <circle cx="236" cy="25" r="3.5" fill="currentColor" />
         </svg>
       </div>
-      <div class="item">
+      <div class="reason">
         <div>
           <h3>Enter, Knowlark</h3>
           <p>
@@ -372,7 +175,7 @@
           </p>
         </div>
         <svg
-          class="fig"
+          class="reason-figure"
           viewBox="0 0 320 150"
           fill="none"
           stroke="currentColor"
@@ -391,7 +194,7 @@
           <circle cx="295" cy="105" r="5" fill="currentColor" />
         </svg>
       </div>
-      <div class="item">
+      <div class="reason">
         <div>
           <h3>Funner than flashcards</h3>
           <p>
@@ -399,7 +202,7 @@
             generates novel questions on the fly.
           </p>
         </div>
-        <svg class="fig" viewBox="0 0 320 160">
+        <svg class="reason-figure" viewBox="0 0 320 160">
           <rect
             x="20"
             y="10"
@@ -419,7 +222,7 @@
           <path
             d="M162 62l5 6 11-12"
             fill="none"
-            stroke="var(--accent-fg)"
+            stroke="var(--accent-foreground)"
             stroke-width="2.4"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -443,7 +246,7 @@
           <path
             d="M192 138l5 6 11-12"
             fill="none"
-            stroke="var(--accent-fg)"
+            stroke="var(--accent-foreground)"
             stroke-width="2.4"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -457,44 +260,44 @@
 <section>
   <div class="wrap">
     <h2>Use cases</h2>
-    <ul class="uses">
+    <ul class="use-cases">
       <li class="chat">
-        <h2>Cloud certification</h2>
-        <p class="ai">
+        <h2 class="chat-title">Cloud certification</h2>
+        <p class="chat-ai">
           <span>
             Which S3 storage class is cheapest for data you read once a year?
           </span>
         </p>
       </li>
       <li class="chat">
-        <h2>Medical school</h2>
-        <p class="ai">
+        <h2 class="chat-title">Medical school</h2>
+        <p class="chat-ai">
           <span>
             Which nerve carries taste from the back third of the tongue?
           </span>
         </p>
       </li>
       <li class="chat">
-        <h2>JavaScript</h2>
-        <p class="ai">
+        <h2 class="chat-title">JavaScript</h2>
+        <p class="chat-ai">
           <span>What does Promise.all do when one promise rejects?</span>
         </p>
       </li>
       <li class="chat">
-        <h2>Bar exam</h2>
-        <p class="ai">
+        <h2 class="chat-title">Bar exam</h2>
+        <p class="chat-ai">
           <span>What makes an offer irrevocable under the UCC?</span>
         </p>
       </li>
       <li class="chat">
-        <h2>Spanish</h2>
-        <p class="ai">
+        <h2 class="chat-title">Spanish</h2>
+        <p class="chat-ai">
           <span>When do you use ser instead of estar?</span>
         </p>
       </li>
       <li class="chat">
-        <h2>Codebase</h2>
-        <p class="ai">
+        <h2 class="chat-title">Codebase</h2>
+        <p class="chat-ai">
           <span
             >Which service retries a failed payout, and how many times?</span
           >
@@ -505,10 +308,10 @@
 </section>
 
 <section>
-  <div class="wrap note">
+  <div class="wrap">
     <h2>Why I built Knowlark</h2>
-    <div class="who">
-      <div class="face"></div>
+    <div class="author">
+      <div class="author-photo"></div>
       <div>
         <p>
           I was trying to learn the payments code at work. I read it, and a week
@@ -527,7 +330,7 @@
 <section>
   <div class="wrap">
     <h2>Start today</h2>
-    <a class="btn" href="/login">Get started</a>
+    <a class="button" href="/login">Get started</a>
     <p class="fine">100 questions free. Then $7 a month.</p>
   </div>
 </section>
