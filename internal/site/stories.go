@@ -47,6 +47,14 @@ var Stories = []Story{
 		},
 	},
 	{
+		Name: "account",
+		Render: func(route Route) ([]byte, error) {
+			return RenderAccount(route, AccountPage{
+				EmailAddress: "ada@example.com",
+			})
+		},
+	},
+	{
 		Name: "terms",
 		Render: func(route Route) ([]byte, error) {
 			return RenderTerms(route)

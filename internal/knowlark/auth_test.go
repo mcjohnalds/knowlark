@@ -857,8 +857,60 @@ func TestSignInIgnoresAnOffsiteNext(t *testing.T) {
 	if got := res.Request.URL.Host; got != s.origin.Host {
 		t.Errorf("sign in landed on host %q, want %q", got, s.origin.Host)
 	}
-	if got := res.Request.URL.Path; got != "/" {
-		t.Errorf("sign in landed on %q, want /", got)
+	if got := res.Request.URL.Path; got != accountPath {
+		t.Errorf("sign in landed on %q, want %q", got, accountPath)
+	}
+}
+
+func TestSignInLandsOnTheAccountPage(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	request := s.askForOneTimePassword("")
+
+	res := s.verify(request, s.mail.readOneTimePassword(s.emailAddress))
+	page := wantStatus(t, res, http.StatusOK, "POST /login/verify")
+	if got := res.Request.URL.Path; got != accountPath {
+		t.Errorf("sign in landed on %q, want %q", got, accountPath)
+	}
+	if !strings.Contains(page, s.emailAddress) {
+		t.Errorf("the account page does not name %s: %s",
+			s.emailAddress, page)
+	}
+	if !strings.Contains(page, `href="/logout"`) {
+		t.Errorf("the account page has no sign out link: %s", page)
+	}
+	if strings.Contains(page, `href="/login"`) {
+		t.Errorf("the account page still offers a sign in link: %s", page)
+	}
+}
+
+func TestSignedInUserSkipsTheSignInPage(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signInBrowser()
+
+	res := s.get("/login")
+	page := wantStatus(t, res, http.StatusOK, "GET /login signed in")
+	if got := res.Request.URL.Path; got != accountPath {
+		t.Errorf("a signed in visitor landed on %q, want %q",
+			got, accountPath)
+	}
+	if !strings.Contains(page, s.emailAddress) {
+		t.Errorf("want the account page, got %s", page)
+	}
+}
+
+func TestTheAccountPageNeedsASession(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	res := s.get(accountPath)
+	page := wantStatus(t, res, http.StatusOK, "GET /account signed out")
+	if got := res.Request.URL.Path; got != "/login" {
+		t.Errorf("a signed out visitor landed on %q, want /login", got)
+	}
+	if !strings.Contains(page, `name="email_address"`) {
+		t.Errorf("want the sign in form, got %s", page)
 	}
 }
 
@@ -874,15 +926,15 @@ func TestCleanNextPath(t *testing.T) {
 			next: "/authorize?client_id=a&state=b",
 			want: "/authorize?client_id=a&state=b",
 		},
-		{next: "", want: "/"},
-		{next: "//evil.example/", want: "/"},
-		{next: `/\evil.example/`, want: "/"},
-		{next: `/\/evil.example/`, want: "/"},
-		{next: `\\evil.example\`, want: "/"},
-		{next: "https://evil.example/", want: "/"},
-		{next: "javascript:alert(1)", want: "/"},
-		{next: "authorize", want: "/"},
-		{next: "../authorize", want: "/"},
+		{next: "", want: ""},
+		{next: "//evil.example/", want: ""},
+		{next: `/\evil.example/`, want: ""},
+		{next: `/\/evil.example/`, want: ""},
+		{next: `\\evil.example\`, want: ""},
+		{next: "https://evil.example/", want: ""},
+		{next: "javascript:alert(1)", want: ""},
+		{next: "authorize", want: ""},
+		{next: "../authorize", want: ""},
 	}
 	for _, c := range cases {
 		t.Run(c.next, func(t *testing.T) {

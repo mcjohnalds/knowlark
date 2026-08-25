@@ -39,6 +39,8 @@ const (
 	sessionLifetime           = 30 * 24 * time.Hour
 	consentFormLifetime       = 10 * time.Minute
 
+	accountPath = "/account"
+
 	sessionCookieName = "__Host-knowlark-session"
 	nonceCookieName   = "__Host-knowlark-nonce"
 
@@ -94,6 +96,7 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /login", a.handleSendOneTimePassword)
 	mux.HandleFunc("POST /login/verify", a.handleVerifyOneTimePassword)
 	mux.HandleFunc("GET /logout", a.handleLogout)
+	mux.HandleFunc("GET /account", a.handleAccount)
 }
 
 func (a *authServer) withRequireTokenMiddleware(
@@ -530,7 +533,13 @@ func (a *authServer) issueTokens(
 }
 
 func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	a.renderEmailAddressPage(w, r, cleanNextPath(r.URL.Query().Get("next")))
+	next := cleanNextPath(r.URL.Query().Get("next"))
+	if session, ok := getCredential(r.Context()); ok &&
+		session.kind == "session" {
+		redirectAfterSignIn(w, r, next)
+		return
+	}
+	a.renderEmailAddressPage(w, r, next)
 }
 
 func (a *authServer) handleSendOneTimePassword(
@@ -630,6 +639,26 @@ func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+func (a *authServer) handleAccount(w http.ResponseWriter, r *http.Request) {
+	session, ok := getCredential(r.Context())
+	if !ok || session.kind != "session" {
+		http.Redirect(w, r, "/login?"+url.Values{
+			"next": {accountPath},
+		}.Encode(), http.StatusFound)
+		return
+	}
+	emailAddress, err := readEmailAddress(r.Context(), a.pool, session.userId)
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
+		return
+	}
+	a.renderAccountPage(w, r, emailAddress)
+}
+
 func (a *authServer) startSession(
 	w http.ResponseWriter, r *http.Request, emailAddress, next string,
 ) {
@@ -658,8 +687,12 @@ func (a *authServer) startSession(
 		Path: "/", MaxAge: int(sessionLifetime.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
+	redirectAfterSignIn(w, r, next)
+}
+
+func redirectAfterSignIn(w http.ResponseWriter, r *http.Request, next string) {
 	if next == "" {
-		next = "/"
+		next = accountPath
 	}
 	http.Redirect(w, r, next, http.StatusFound)
 }
@@ -723,6 +756,32 @@ func (a *authServer) renderOneTimePasswordPage(
 			Next:         opts.next,
 			Request:      request,
 		},
+	)
+	if err != nil {
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	writePage(w, writePageOptions{
+		status:       http.StatusOK,
+		cacheControl: privateCacheControl,
+		page:         page,
+	})
+}
+
+func (a *authServer) renderAccountPage(
+	w http.ResponseWriter, r *http.Request, emailAddress string,
+) {
+	page, err := site.RenderAccount(
+		site.Route{
+			BaseURL: a.cfg.baseURL,
+			Path:    accountPath,
+			Robots:  "noindex",
+		},
+		site.AccountPage{EmailAddress: emailAddress},
 	)
 	if err != nil {
 		renderErrorPage(w, r, renderErrorPageOptions{
@@ -1125,12 +1184,12 @@ func sameNonce(r *http.Request, want string) bool {
 
 func cleanNextPath(next string) string {
 	if strings.Contains(next, `\`) {
-		return "/"
+		return ""
 	}
 	u, err := url.Parse(next)
 	if err != nil || u.Scheme != "" || u.Host != "" ||
 		!strings.HasPrefix(u.Path, "/") {
-		return "/"
+		return ""
 	}
 	return u.String()
 }
@@ -1222,6 +1281,18 @@ func ensureUser(
 			return uuid.Nil, fmt.Errorf("insert user: %w", err)
 		}
 		return userId, nil
+	})
+}
+
+func readEmailAddress(
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+) (string, error) {
+	return withDSQLTransactionResult(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (string, error) {
+		return queryExactlyOneRow[string](ctx, tx,
+			"SELECT email_address FROM users WHERE id = @user_id",
+			pgx.NamedArgs{"user_id": userId})
 	})
 }
 

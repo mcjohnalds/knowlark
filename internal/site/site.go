@@ -77,6 +77,7 @@ var (
 	emailAddressTemplate    = parsePage("email-address")
 	oneTimePasswordTemplate = parsePage("one-time-password")
 	consentTemplate         = parsePage("consent")
+	accountTemplate         = parsePage("account")
 	errorTemplate           = parsePage("error")
 	storiesTemplate         = parsePage("stories")
 	mascotTemplate          = parsePage("mascot")
@@ -94,8 +95,9 @@ type head struct {
 }
 
 type pageData struct {
-	Head head
-	Data any
+	Head     head
+	Data     any
+	SignedIn bool
 }
 
 type Route struct {
@@ -121,8 +123,17 @@ func newHead(in newHeadOptions) head {
 }
 
 func renderPage(t *template.Template, h head, data any) ([]byte, error) {
+	return executePage(t, pageData{Head: h, Data: data})
+}
+
+func renderSignedInPage(
+	t *template.Template, h head, data any,
+) ([]byte, error) {
+	return executePage(t, pageData{Head: h, Data: data, SignedIn: true})
+}
+
+func executePage(t *template.Template, page pageData) ([]byte, error) {
 	var buf bytes.Buffer
-	page := pageData{Head: h, Data: data}
 	if err := t.ExecuteTemplate(&buf, "page", page); err != nil {
 		return nil, err
 	}
@@ -196,6 +207,18 @@ func RenderConsent(route Route, in ConsentPage) ([]byte, error) {
 		route:       route,
 		title:       "Authorize " + in.Client + " — Knowlark",
 		description: "Let an AI client use your Knowlark account.",
+	}), in)
+}
+
+type AccountPage struct {
+	EmailAddress string
+}
+
+func RenderAccount(route Route, in AccountPage) ([]byte, error) {
+	return renderSignedInPage(accountTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Your account — Knowlark",
+		description: "The email address your Knowlark account uses.",
 	}), in)
 }
 
