@@ -3,61 +3,72 @@
 Use the deployed Knowlark as a new user. Report any bugs. Broken UX counts as a
 bug.
 
-Drive the site with `agent-browser --headless`.
+1. Pick a browser session name that no other agent uses. Start every
+   `agent-browser` command with `AGENT_BROWSER_SESSION=<name>`.
 
-## 1. Visit the site
+2. Run
+   `AWS_REGION=us-west-2 AWS_PROFILE=sandbox terraform -chdir=terraform/app output -json`.
+   Read `site_url` and `test_email_address`.
 
-Read the site URL from the `terraform/app` outputs.
+3. Run `agent-browser open --headless <site_url>`.
 
-Open the landing page. Follow every link and button. Visit every page.
+4. Follow every link and button. Visit every page.
 
-## 2. Sign in
+5. Open `<site_url>/login`.
 
-Read the test email address from the `terraform/app` outputs.
+6. Enter a bad email address.
 
-Enter a bad email address.
+7. Enter `<test_email_address>`. Knowlark emails a one-time password to that
+   address.
 
-Enter the test email address. Knowlark emails a one-time password to that
-address. The `knowlark-inbox` Lambda writes the email to CloudWatch Logs. Read
-the password there. The email takes about 15 seconds to arrive.
+8. Wait 15 seconds.
 
-Enter a wrong one-time password.
+9. Run
+   `AWS_REGION=us-west-2 AWS_PROFILE=sandbox aws logs tail /aws/lambda/knowlark-inbox --since 5m`.
+   Read the one-time password from the email body.
 
-Then enter a fresh password and sign in.
+10. Enter a wrong one-time password.
 
-## 3. Connect an agent
+11. Ask for a fresh one-time password.
 
-Run `./inspector-doc.sh`. It prints the MCP Inspector client id.
+12. Repeat steps 8 and 9.
 
-Run `@modelcontextprotocol/inspector` with the `--cli` flag. Without the flag it
-opens a web browser.
+13. Enter the fresh one-time password. Sign in.
 
-Connect the inspector to the MCP endpoint through the OAuth flow. Approve the
-consent page. Confirm that the client reaches the tools.
+14. Run `AWS_PROFILE=sandbox ./mcp.sh --method tools/list` in the background.
+    The script runs the MCP Inspector CLI against the deployed MCP endpoint. The
+    script prints `Please navigate to: <url>`, then waits for you to authorize
+    it.
 
-## 4. Study
+15. Open `<url>` in your browser session.
 
-Simulate a conversation between a user and yourself and the MCP.
+16. Read the consent page. Approve it.
 
-- Start a session.
-- Add learning material.
-- Answer quiz questions.
-- Get some answers right and some wrong.
-- Dispute a mark.
-- Start a second session.
-- Add learning material.
-- Start a third session.
-- Answer a quiz question.
+17. Read the output of the command from step 14. Confirm that the client reaches
+    the tools.
 
-## 5. Clean up
+18. Simulate a conversation between a user and yourself and the MCP. Call each
+    tool with
+    `AWS_PROFILE=sandbox ./mcp.sh --method tools/call --tool-name <name> --tool-arg <key>=<value>`.
+    These runs reuse the stored access token, so they do not need the browser.
+    In that conversation:
 
-Read the `sub` claim from the access token. Delete that user with
-`./invoke-ops.sh delete-user <user-id>`.
+    - Start a session.
+    - Add learning material.
+    - Answer quiz questions.
+    - Get some answers right and some wrong.
+    - Dispute a mark.
+    - Start a second session.
+    - Add learning material.
+    - Start a third session.
+    - Answer a quiz question.
 
-Close the browser.
+19. Read the `sub` claim from the access token in
+    `~/.mcp-inspector/storage/oauth.json`.
 
-## 6. Report
+20. Run `AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <sub>`.
 
-Report if you noticed any issues.
+21. Run `agent-browser close`.
 
-Do not report anything else about the E2E test.
+22. Report the issues that you found. Do not report anything else about the end
+    to end test.
