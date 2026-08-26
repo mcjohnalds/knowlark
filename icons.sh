@@ -2,7 +2,8 @@
 
 set -o pipefail
 
-. "$(dirname "$0")/lib.sh" || exit 1
+cd "$(dirname "$0")" || exit 1
+. ./lib.sh || exit 1
 
 command -v inkscape >/dev/null || die "inkscape is not installed"
 command -v sips >/dev/null || die "sips is not installed"

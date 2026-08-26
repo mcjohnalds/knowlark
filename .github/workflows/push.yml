@@ -1,9 +1,9 @@
-name: ci
+name: push
 
 on: push
 
 concurrency:
-  group: ci
+  group: push-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 jobs:
-  ci:
+  push:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,4 +38,4 @@ jobs:
           role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
           aws-region: us-west-2
 
-      - run: ./deploy-app.sh
+      - run: ./.github/workflows/push.sh

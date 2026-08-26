@@ -23,7 +23,7 @@ output "test_email_address" {
 }
 
 output "test_inbox_rule_set" {
-  value = aws_ses_receipt_rule_set.test_inbox.rule_set_name
+  value = one(aws_ses_receipt_rule_set.test_inbox[*].rule_set_name)
 }
 
 output "main_cluster_endpoint" {

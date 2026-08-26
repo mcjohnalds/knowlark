@@ -1,7 +1,10 @@
 #!/bin/bash
 set -o pipefail
 
-. "$(dirname "$0")/lib.sh" || exit 1
+cd "$(dirname "$0")" || exit 1
+. ./lib.sh || exit 1
+
+export TF_WORKSPACE=main
 
 expires_in=43200
 state=$PWD/.mcp-state

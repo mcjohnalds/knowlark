@@ -1,28 +1,48 @@
 provider "aws" {
-  region = var.region
+  default_tags {
+    tags = {
+      project   = "knowlark"
+      workspace = terraform.workspace
+    }
+  }
 }
 
 data "aws_caller_identity" "current" {}
 
 data "aws_partition" "current" {}
 
+data "aws_region" "current" {}
+
 data "aws_route53_zone" "main" {
-  name = var.zone_name
+  name = local.zone_name
 }
 
 locals {
   account   = data.aws_caller_identity.current.account_id
   partition = data.aws_partition.current.partition
+  region    = data.aws_region.current.region
   zone_id   = data.aws_route53_zone.main.zone_id
 
-  base_url     = "https://${var.domain_name}"
-  from_address = "no-reply@${var.domain_name}"
-  test_address = "test@${var.domain_name}"
+  is_main = terraform.workspace == "main"
+
+  zone_name = "sandbox.adowen.com"
+
+  prefix = "knowlark-${terraform.workspace}"
+  domain = "${terraform.workspace}.knowlark.${local.zone_name}"
+
+  receive_email        = local.is_main
+  force_destroy        = !local.is_main
+  secret_recovery_days = local.is_main ? 30 : 0
+  enable_indexing      = false
+
+  base_url     = "https://${local.domain}"
+  from_address = "no-reply@${local.domain}"
+  test_address = "test@${local.domain}"
 
   build_dir = "${path.module}/../../build"
 
-  main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${var.region}.on.aws"
-  test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${var.region}.on.aws"
+  main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${local.region}.on.aws"
+  test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${local.region}.on.aws"
 
   signing_key = ephemeral.aws_secretsmanager_random_password.key.random_password
 
@@ -31,7 +51,7 @@ locals {
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
 
-  edge_log_group = "/aws/lambda/us-east-1.knowlark-edge"
+  edge_log_group = "/aws/lambda/us-east-1.${local.prefix}-edge"
 
   edge_log_regions = [
     "ap-northeast-1",
@@ -84,8 +104,9 @@ ephemeral "aws_secretsmanager_random_password" "key" {
 }
 
 resource "aws_secretsmanager_secret" "signing_key" {
-  name_prefix = "knowlark-signing-key-"
-  description = "The HMAC key for tokens and sessions."
+  name_prefix             = "${local.prefix}-signing-key-"
+  description             = "The HMAC key for tokens and sessions."
+  recovery_window_in_days = local.secret_recovery_days
 }
 
 resource "aws_secretsmanager_secret_version" "signing_key" {
@@ -95,7 +116,7 @@ resource "aws_secretsmanager_secret_version" "signing_key" {
 }
 
 resource "aws_iam_role" "lambda" {
-  name_prefix        = "knowlark-lambda-"
+  name_prefix        = "${local.prefix}-lambda-"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
 }
 
@@ -135,7 +156,7 @@ data "aws_iam_policy_document" "send_sign_in_code" {
     actions = ["ses:SendEmail"]
 
     resources = [
-      "arn:${local.partition}:ses:${var.region}:${local.account}:identity/*",
+      "arn:${local.partition}:ses:${local.region}:${local.account}:identity/*",
     ]
 
     condition {
@@ -160,7 +181,7 @@ locals {
       environment = {
         BASE_URL              = local.base_url
         FROM_EMAIL_ADDRESS    = local.from_address
-        ENABLE_INDEXING       = tostring(var.enable_indexing)
+        ENABLE_INDEXING       = tostring(local.enable_indexing)
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
       }
@@ -180,12 +201,13 @@ locals {
 
 resource "aws_cloudwatch_log_group" "lambda" {
   for_each          = local.lambdas
-  name              = "/aws/lambda/knowlark-${each.key}"
+  name              = "/aws/lambda/${local.prefix}-${each.key}"
   retention_in_days = 90
 }
 
 resource "aws_s3_bucket" "build" {
-  bucket = "knowlark-build-${local.account}-${var.region}"
+  bucket        = "${local.prefix}-build-${local.account}-${local.region}"
+  force_destroy = local.force_destroy
 }
 
 resource "aws_s3_bucket_ownership_controls" "build" {
@@ -233,7 +255,7 @@ resource "aws_s3_object" "lambda" {
 
 resource "aws_lambda_function" "lambda" {
   for_each         = local.lambdas
-  function_name    = "knowlark-${each.key}"
+  function_name    = "${local.prefix}-${each.key}"
   runtime          = "provided.al2023"
   handler          = "bootstrap"
   architectures    = ["arm64"]
@@ -276,7 +298,7 @@ data "aws_iam_policy_document" "edge_assume_role" {
 }
 
 resource "aws_iam_role" "edge" {
-  name_prefix        = "knowlark-edge-"
+  name_prefix        = "${local.prefix}-edge-"
   assume_role_policy = data.aws_iam_policy_document.edge_assume_role.json
 }
 
@@ -293,7 +315,7 @@ data "archive_file" "edge" {
 
 resource "aws_lambda_function" "edge" {
   region           = "us-east-1"
-  function_name    = "knowlark-edge"
+  function_name    = "${local.prefix}-edge"
   runtime          = "nodejs22.x"
   handler          = "index.handler"
   role             = aws_iam_role.edge.arn
@@ -314,7 +336,7 @@ resource "aws_cloudwatch_log_group" "edge" {
 
 resource "aws_acm_certificate" "main" {
   region            = "us-east-1"
-  domain_name       = var.domain_name
+  domain_name       = local.domain
   validation_method = "DNS"
 
   lifecycle {
@@ -351,7 +373,7 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_cache_policy" "main" {
-  name        = "knowlark-main"
+  name        = "${local.prefix}-main"
   min_ttl     = 0
   default_ttl = 0
   max_ttl     = 31536000
@@ -379,7 +401,7 @@ resource "aws_cloudfront_cache_policy" "main" {
 }
 
 resource "aws_cloudfront_origin_access_control" "api" {
-  name                              = "knowlark-api"
+  name                              = "${local.prefix}-api"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -390,7 +412,7 @@ resource "aws_cloudfront_distribution" "main" {
   comment         = "Knowlark."
   http_version    = "http2and3"
   is_ipv6_enabled = true
-  aliases         = [var.domain_name]
+  aliases         = [local.domain]
 
   origin {
     origin_id                = "function"
@@ -399,7 +421,7 @@ resource "aws_cloudfront_distribution" "main" {
     domain_name = format(
       "%s.lambda-url.%s.on.aws",
       aws_lambda_function_url.api.url_id,
-      var.region,
+      local.region,
     )
 
     custom_origin_config {
@@ -500,7 +522,7 @@ resource "aws_lambda_permission" "api_invoke" {
 
 resource "aws_route53_record" "ipv4" {
   zone_id = local.zone_id
-  name    = var.domain_name
+  name    = local.domain
   type    = "A"
 
   alias {
@@ -512,7 +534,7 @@ resource "aws_route53_record" "ipv4" {
 
 resource "aws_route53_record" "ipv6" {
   zone_id = local.zone_id
-  name    = var.domain_name
+  name    = local.domain
   type    = "AAAA"
 
   alias {
@@ -523,29 +545,32 @@ resource "aws_route53_record" "ipv6" {
 }
 
 resource "aws_sesv2_email_identity" "main" {
-  email_identity = var.domain_name
+  email_identity = local.domain
 }
 
 resource "aws_route53_record" "dkim" {
   count = 3
 
   zone_id = local.zone_id
-  name    = "${local.dkim_tokens[count.index]}._domainkey.${var.domain_name}"
+  name    = "${local.dkim_tokens[count.index]}._domainkey.${local.domain}"
   type    = "CNAME"
   ttl     = 300
   records = ["${local.dkim_tokens[count.index]}.dkim.amazonses.com"]
 }
 
 resource "aws_route53_record" "mail" {
+  count = local.receive_email ? 1 : 0
+
   zone_id = local.zone_id
-  name    = var.domain_name
+  name    = local.domain
   type    = "MX"
   ttl     = 300
-  records = ["10 inbound-smtp.${var.region}.amazonaws.com"]
+  records = ["10 inbound-smtp.${local.region}.amazonaws.com"]
 }
 
 resource "aws_s3_bucket" "test" {
-  bucket = "knowlark-test-${local.account}-${var.region}"
+  bucket        = "${local.prefix}-test-${local.account}-${local.region}"
+  force_destroy = local.force_destroy
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -584,10 +609,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "test" {
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  name = "knowlark-test-inbox"
+  count = local.receive_email ? 1 : 0
+
+  name = "${local.prefix}-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
+  count = local.receive_email ? 1 : 0
+
   statement {
     principals {
       type        = "Service"
@@ -595,7 +624,7 @@ data "aws_iam_policy_document" "test_inbox" {
     }
 
     actions   = ["sns:Publish"]
-    resources = [aws_sns_topic.test_inbox.arn]
+    resources = [aws_sns_topic.test_inbox[0].arn]
 
     condition {
       test     = "StringEquals"
@@ -606,23 +635,29 @@ data "aws_iam_policy_document" "test_inbox" {
 }
 
 resource "aws_sns_topic_policy" "test_inbox" {
-  arn    = aws_sns_topic.test_inbox.arn
-  policy = data.aws_iam_policy_document.test_inbox.json
+  count = local.receive_email ? 1 : 0
+
+  arn    = aws_sns_topic.test_inbox[0].arn
+  policy = data.aws_iam_policy_document.test_inbox[0].json
 }
 
 resource "aws_ses_receipt_rule_set" "test_inbox" {
-  rule_set_name = "knowlark-test-inbox"
+  count = local.receive_email ? 1 : 0
+
+  rule_set_name = "${local.prefix}-test-inbox"
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  name          = "knowlark-test-inbox"
-  rule_set_name = aws_ses_receipt_rule_set.test_inbox.rule_set_name
+  count = local.receive_email ? 1 : 0
+
+  name          = "${local.prefix}-test-inbox"
+  rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
   enabled       = true
   scan_enabled  = false
   recipients    = [local.test_address]
 
   sns_action {
-    topic_arn = aws_sns_topic.test_inbox.arn
+    topic_arn = aws_sns_topic.test_inbox[0].arn
     position  = 1
   }
 
@@ -630,21 +665,27 @@ resource "aws_ses_receipt_rule" "test_inbox" {
 }
 
 resource "aws_ses_active_receipt_rule_set" "test_inbox" {
-  rule_set_name = aws_ses_receipt_rule_set.test_inbox.rule_set_name
+  count = local.receive_email ? 1 : 0
+
+  rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
 
   depends_on = [aws_ses_receipt_rule.test_inbox]
 }
 
 resource "aws_sns_topic_subscription" "test_inbox" {
-  topic_arn = aws_sns_topic.test_inbox.arn
+  count = local.receive_email ? 1 : 0
+
+  topic_arn = aws_sns_topic.test_inbox[0].arn
   protocol  = "lambda"
   endpoint  = aws_lambda_function.lambda["inbox"].arn
 }
 
 resource "aws_lambda_permission" "test_inbox" {
+  count = local.receive_email ? 1 : 0
+
   statement_id  = "AllowSnsInvoke"
   function_name = aws_lambda_function.lambda["inbox"].function_name
   action        = "lambda:InvokeFunction"
   principal     = "sns.amazonaws.com"
-  source_arn    = aws_sns_topic.test_inbox.arn
+  source_arn    = aws_sns_topic.test_inbox[0].arn
 }

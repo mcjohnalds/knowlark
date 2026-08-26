@@ -1,7 +1,8 @@
 #!/bin/bash
 set -o pipefail
 
-. "$(dirname "$0")/lib.sh" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
+. ./lib.sh || exit 1
 
 # Run `go` with flags so that:
 #
@@ -63,25 +64,11 @@ JSON
     --lifecycle-configuration "$lifecycle" || return 1
 }
 
-init_terraform() {
-  terraform -chdir="terraform/$1" init -input=false \
-    -backend-config="bucket=$state_bucket" \
-    -backend-config="region=$AWS_REGION"
-}
-
 apply_terraform() {
   root=$1
   shift
   echo "Applying terraform/$root."
-  terraform -chdir="terraform/$root" apply -input=false -auto-approve \
-    -var "region=$AWS_REGION" "$@"
-}
-
-plan_terraform() {
-  root=$1
-  echo "Planning terraform/$root."
-  terraform -chdir="terraform/$root" plan -input=false \
-    -var "region=$AWS_REGION"
+  terraform -chdir="terraform/$root" apply -input=false -auto-approve "$@"
 }
 
 build_lambdas() {
@@ -141,18 +128,21 @@ report_deployment() {
 branch=$GITHUB_REF_NAME
 [ -n "$branch" ] || die "cannot read the branch"
 
-account=$(aws sts get-caller-identity --query Account --output text) ||
+check_branch_name "$branch"
+
+state_bucket=$(terraform_state_bucket) ||
   die "cannot read the AWS account id"
-state_bucket=knowlark-tfstate-$account-$AWS_REGION
 
 create_state_bucket "$state_bucket" || die "cannot create the state bucket"
 
 mkdir -p build || die "cannot create the build directory"
 
-echo "Initializing terraform."
+echo "Deploying the $branch workspace."
 
 # Terraform init is slow so we run in parallel.
-init_terraform app >build/terraform-app.log 2>&1 &
+terraform -chdir=terraform/app init -input=false \
+  -backend-config="bucket=$state_bucket" \
+  -backend-config="region=$AWS_REGION" >build/terraform-app.log 2>&1 &
 app_pid=$!
 
 ./lint.sh || exit 1
@@ -178,17 +168,16 @@ wait "$app_pid" || {
 
 cat build/terraform-app.log
 
-if [ "$branch" = main ]; then
-  apply_terraform app -target=aws_dsql_cluster.test \
-    -target=aws_dsql_cluster.main || die "cannot create the clusters"
-fi
+terraform -chdir=terraform/app workspace select -or-create "$branch" ||
+  die "cannot select the $branch workspace"
+
+# A targeted apply only writes the outputs that it can evaluate. The cluster
+# endpoint outputs also read the region, so target the region as well.
+apply_terraform app -target=aws_dsql_cluster.test \
+  -target=aws_dsql_cluster.main -target=data.aws_region.current ||
+  die "cannot create the clusters"
 
 test_server || die "the server tests failed"
-
-if [ "$branch" != main ]; then
-  plan_terraform app || die "cannot plan terraform/app"
-  exit 0
-fi
 
 echo "Migrating the database."
 migrate_database || die "cannot migrate the database"

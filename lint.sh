@@ -1,11 +1,13 @@
 #!/bin/bash
 set -o pipefail
 
-. "$(dirname "$0")/lib.sh" || exit 1
+cd "$(dirname "$0")" || exit 1
+. ./lib.sh || exit 1
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
 
-shfmt -i 2 -ci -d *.sh >/dev/null || die "shfmt failed"
+shfmt -i 2 -ci -d *.sh .github/workflows/*.sh >/dev/null ||
+  die "shfmt failed"
 
 prettier --check --prose-wrap always *.md >/dev/null ||
   die "prettier failed on markdown"

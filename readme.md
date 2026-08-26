@@ -29,13 +29,17 @@ Create the role that GitHub Actions assumes:
 AWS_PROFILE=sandbox ./create-ci-role.sh
 ```
 
+## Workspaces
+
+CI deploys a Terraform workspace for every branch.
+
 ## Run tests
 
-Push to a feature branch to let CI run tests.
+Push to a branch to let CI run tests.
 
 ## Deploy the app
 
-Push to `main` to let CI deploy the app.
+Push to the `main` branch to let CI deploy the app.
 
 ## Run locally
 
@@ -85,5 +89,5 @@ Follow steps in `./agent-e2e-test.md`.
 - Do not copy implementation code from Foo into TestFoo.
 - Name every field in a struct literal.
 - Do not run tests locally.
-- Never run `cmd/migrate`, `terraform apply`, or `deploy-app.sh`.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.
+- Do not manually deploy or run migrations. Only CI can do that.

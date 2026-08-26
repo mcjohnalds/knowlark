@@ -2,7 +2,8 @@
 
 set -o pipefail
 
-. "$(dirname "$0")/lib.sh" || exit 1
+cd "$(dirname "$0")" || exit 1
+. ./lib.sh || exit 1
 
 [ $# -eq 1 ] || die "usage: dev.sh <port>"
 
