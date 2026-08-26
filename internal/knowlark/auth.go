@@ -155,10 +155,10 @@ func (a *authServer) routes(mux *http.ServeMux) {
 	)))
 	mux.HandleFunc("GET /authorize", a.handleAuthorize)
 	mux.HandleFunc("POST /consent", a.handleConsent)
-	mux.HandleFunc("GET /login", a.handleLogin)
-	mux.HandleFunc("POST /login", a.handleSendOneTimePassword)
-	mux.HandleFunc("POST /login/verify", a.handleVerifyOneTimePassword)
-	mux.HandleFunc("GET /logout", a.handleLogout)
+	mux.HandleFunc("GET /sign-in", a.handleSignIn)
+	mux.HandleFunc("POST /sign-in", a.handleSendOneTimePassword)
+	mux.HandleFunc("POST /sign-in/verify", a.handleVerifyOneTimePassword)
+	mux.HandleFunc("GET /sign-out", a.handleSignOut)
 	mux.HandleFunc("GET /account", a.handleAccount)
 }
 
@@ -381,7 +381,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	session, ok := getCredential(r.Context())
 	if !ok || session.kind != "session" {
-		http.Redirect(w, r, "/login?"+url.Values{
+		http.Redirect(w, r, "/sign-in?"+url.Values{
 			"next": {"/authorize?" + r.URL.RawQuery},
 		}.Encode(), http.StatusFound)
 		return
@@ -602,7 +602,7 @@ func (a *authServer) issueTokens(
 	})
 }
 
-func (a *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	next := cleanNextPath(r.URL.Query().Get("next"))
 	if session, ok := getCredential(r.Context()); ok &&
 		session.kind == "session" {
@@ -724,7 +724,7 @@ func (a *authServer) handleSendOneTimePassword(
 		next:         next,
 		status:       http.StatusOK,
 		request: a.signClaims(&claims{
-			Typ:          "login",
+			Typ:          "sign-in",
 			Exp:          a.cfg.clock.Now().Add(oneTimePasswordLifetime).Unix(),
 			Nonce:        nonce,
 			Next:         next,
@@ -736,7 +736,7 @@ func (a *authServer) handleSendOneTimePassword(
 func (a *authServer) handleVerifyOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
-	req, err := a.parseClaims(r.FormValue("request"), "login")
+	req, err := a.parseClaims(r.FormValue("request"), "sign-in")
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
@@ -787,7 +787,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 	a.startSession(w, r, req.EmailAddress, req.Next)
 }
 
-func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
+func (a *authServer) handleSignOut(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
@@ -798,7 +798,7 @@ func (a *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) handleAccount(w http.ResponseWriter, r *http.Request) {
 	session, ok := getCredential(r.Context())
 	if !ok || session.kind != "session" {
-		http.Redirect(w, r, "/login?"+url.Values{
+		http.Redirect(w, r, "/sign-in?"+url.Values{
 			"next": {accountPath},
 		}.Encode(), http.StatusFound)
 		return
@@ -861,7 +861,7 @@ func (a *authServer) renderEmailAddressPage(
 	page, err := site.RenderEmailAddress(
 		site.Route{
 			BaseURL: a.cfg.baseURL,
-			Path:    "/login",
+			Path:    "/sign-in",
 			Robots:  "noindex",
 		},
 		site.EmailAddressPage{
@@ -899,7 +899,7 @@ func (a *authServer) renderOneTimePasswordPage(
 	page, err := site.RenderOneTimePassword(
 		site.Route{
 			BaseURL: a.cfg.baseURL,
-			Path:    "/login",
+			Path:    "/sign-in",
 			Robots:  "noindex",
 		},
 		site.OneTimePasswordPage{

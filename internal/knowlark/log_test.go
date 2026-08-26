@@ -78,8 +78,8 @@ func checkLogField(
 func TestRequestLogs(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	readBody(t, s.get("/login"))
-	readBody(t, s.get("/login/nope"))
+	readBody(t, s.get("/sign-in"))
+	readBody(t, s.get("/sign-in/nope"))
 
 	lines := s.logs.lines(t)
 	if len(lines) != 2 {
@@ -88,7 +88,7 @@ func TestRequestLogs(t *testing.T) {
 
 	checkLogField(t, lines[0], "msg", "request")
 	checkLogField(t, lines[0], "request_method", "GET")
-	checkLogField(t, lines[0], "request_path", "/login")
+	checkLogField(t, lines[0], "request_path", "/sign-in")
 	checkLogField(t, lines[0], "request_status", "200")
 	if _, ok := lines[0]["error"]; ok {
 		t.Errorf("the page that worked logged an error: %v", lines[0])
@@ -96,7 +96,7 @@ func TestRequestLogs(t *testing.T) {
 
 	checkLogField(t, lines[1], "msg", "request")
 	checkLogField(t, lines[1], "request_method", "GET")
-	checkLogField(t, lines[1], "request_path", "/login/nope")
+	checkLogField(t, lines[1], "request_path", "/sign-in/nope")
 	checkLogField(t, lines[1], "request_status", "404")
 	checkLogField(t, lines[1], "error", "page not found")
 

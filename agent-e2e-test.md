@@ -14,7 +14,7 @@ bug.
 
 4. Follow every link and button. Visit every page.
 
-5. Open `<site_url>/login`.
+5. Open `<site_url>/sign-in`.
 
 6. Enter a bad email address.
 

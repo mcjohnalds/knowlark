@@ -45,7 +45,7 @@ func TestRobotsBlocksEveryOtherPath(t *testing.T) {
 		t.Fatal("robots.txt has no Disallow: /")
 	}
 	for _, path := range []string{
-		"/authorize", "/consent", "/login", "/logout", "/mcp", "/stories",
+		"/authorize", "/consent", "/sign-in", "/sign-out", "/mcp", "/stories",
 		"/token",
 	} {
 		if strings.Contains(robots, "Allow: "+path) {
@@ -106,7 +106,7 @@ func TestSitemapLeavesOutPrivatePages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/login", "/mcp", "/stories"} {
+	for _, path := range []string{"/sign-in", "/mcp", "/stories"} {
 		if strings.Contains(string(sitemap), testBaseURL+path) {
 			t.Errorf("the sitemap lists %s", path)
 		}

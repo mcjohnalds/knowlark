@@ -11,7 +11,7 @@ output "mcp_url" {
 }
 
 output "sign_in_url" {
-  value = "${local.base_url}/login"
+  value = "${local.base_url}/sign-in"
 }
 
 output "from_email_address" {

@@ -379,8 +379,8 @@ func (s *testSite) signInForm(next string) url.Values {
 
 func (s *testSite) askForOneTimePassword(next string) string {
 	s.t.Helper()
-	page := wantStatus(s.t, s.postForm("/login", s.signInForm(next)),
-		http.StatusOK, "POST /login")
+	page := wantStatus(s.t, s.postForm("/sign-in", s.signInForm(next)),
+		http.StatusOK, "POST /sign-in")
 	m := requestField.FindStringSubmatch(page)
 	if m == nil {
 		s.t.Fatalf("the page has no sign in form: %s", page)
@@ -390,7 +390,7 @@ func (s *testSite) askForOneTimePassword(next string) string {
 
 func (s *testSite) verify(request, password string) *http.Response {
 	s.t.Helper()
-	return s.postForm("/login/verify", url.Values{
+	return s.postForm("/sign-in/verify", url.Values{
 		"request":           {request},
 		"one_time_password": {password},
 	})
@@ -411,7 +411,7 @@ func (s *testSite) signInBrowser() {
 	request := s.askForOneTimePassword("/")
 	page := wantStatus(s.t,
 		s.verify(request, s.mail.readOneTimePassword(s.emailAddress)),
-		http.StatusOK, "POST /login/verify")
+		http.StatusOK, "POST /sign-in/verify")
 	if !s.hasSession() {
 		s.t.Fatalf("sign in set no session cookie: %s", page)
 	}
@@ -655,7 +655,7 @@ func TestANewUserSignsIn(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 
-	page := readBody(t, s.get("/login"))
+	page := readBody(t, s.get("/sign-in"))
 	if !strings.Contains(page, `name="email_address"`) {
 		t.Fatalf("want an email address form, got %s", page)
 	}
@@ -726,9 +726,9 @@ func TestAReturningUserSignsInWithASecondPassword(t *testing.T) {
 	first := s.mail.readOneTimePassword(s.emailAddress)
 	userId := s.userId()
 
-	readBody(t, s.get("/logout"))
+	readBody(t, s.get("/sign-out"))
 	if s.hasSession() {
-		t.Fatal("logout kept the session cookie")
+		t.Fatal("sign out kept the session cookie")
 	}
 
 	request := s.askForOneTimePassword("/")
@@ -805,7 +805,7 @@ func TestAFailedSendStopsTheSignIn(t *testing.T) {
 	s := newTestSite(t)
 	s.mail.failEverySend(errors.New("SES is down"))
 
-	page := wantStatus(t, s.postForm("/login", s.signInForm("/")),
+	page := wantStatus(t, s.postForm("/sign-in", s.signInForm("/")),
 		http.StatusServiceUnavailable, "a failed send")
 	if strings.Contains(page, `name="one_time_password"`) {
 		t.Error("the sign in page came up without a message")
@@ -905,7 +905,7 @@ func TestTooManySendsToOneAddressAreStopped(t *testing.T) {
 	}
 	password := s.mail.readOneTimePassword(s.emailAddress)
 
-	page := wantStatus(t, s.postForm("/login", s.signInForm("/")),
+	page := wantStatus(t, s.postForm("/sign-in", s.signInForm("/")),
 		http.StatusTooManyRequests, "a send over the limit")
 	if strings.Contains(page, `name="one_time_password"`) {
 		t.Errorf("a blocked send still asked for a password: %s", page)
@@ -932,7 +932,7 @@ func TestTheSendLimitCountsOneAddressAtATime(t *testing.T) {
 	other := uuid.NewString() + "@example.com"
 	form := s.signInForm("/")
 	form.Set("email_address", other)
-	wantStatus(t, s.postForm("/login", form),
+	wantStatus(t, s.postForm("/sign-in", form),
 		http.StatusOK, "a send to another address")
 	if got := s.mail.countSends(other); got != 1 {
 		t.Errorf("Knowlark sent %d emails to the other address, want 1", got)
@@ -945,7 +945,7 @@ func TestTheSendLimitLiftsAfterTheWindow(t *testing.T) {
 	for range maxOneTimePasswordSends {
 		s.askForOneTimePassword("/")
 	}
-	wantStatus(t, s.postForm("/login", s.signInForm("/")),
+	wantStatus(t, s.postForm("/sign-in", s.signInForm("/")),
 		http.StatusTooManyRequests, "a send over the limit")
 
 	s.clock.advance(oneTimePasswordSendWindow)
@@ -960,7 +960,7 @@ func (s *testSite) askFromAnotherAddress(want int, what string) string {
 	s.t.Helper()
 	form := s.signInForm("/")
 	form.Set("email_address", uuid.NewString()+"@example.com")
-	return wantStatus(s.t, s.postForm("/login", form), want, what)
+	return wantStatus(s.t, s.postForm("/sign-in", form), want, what)
 }
 
 func TestTooManySendsOverallAreStopped(t *testing.T) {
@@ -1031,7 +1031,7 @@ func TestSignInLandsOnTheAccountPage(t *testing.T) {
 	request := s.askForOneTimePassword("")
 
 	res := s.verify(request, s.mail.readOneTimePassword(s.emailAddress))
-	page := wantStatus(t, res, http.StatusOK, "POST /login/verify")
+	page := wantStatus(t, res, http.StatusOK, "POST /sign-in/verify")
 	if got := res.Request.URL.Path; got != accountPath {
 		t.Errorf("sign in landed on %q, want %q", got, accountPath)
 	}
@@ -1039,10 +1039,10 @@ func TestSignInLandsOnTheAccountPage(t *testing.T) {
 		t.Errorf("the account page does not name %s: %s",
 			s.emailAddress, page)
 	}
-	if !strings.Contains(page, `href="/logout"`) {
+	if !strings.Contains(page, `href="/sign-out"`) {
 		t.Errorf("the account page has no sign out link: %s", page)
 	}
-	if strings.Contains(page, `href="/login"`) {
+	if strings.Contains(page, `href="/sign-in"`) {
 		t.Errorf("the account page still offers a sign in link: %s", page)
 	}
 }
@@ -1052,8 +1052,8 @@ func TestSignedInUserSkipsTheSignInPage(t *testing.T) {
 	s := newTestSite(t)
 	s.signInBrowser()
 
-	res := s.get("/login")
-	page := wantStatus(t, res, http.StatusOK, "GET /login signed in")
+	res := s.get("/sign-in")
+	page := wantStatus(t, res, http.StatusOK, "GET /sign-in signed in")
 	if got := res.Request.URL.Path; got != accountPath {
 		t.Errorf("a signed in visitor landed on %q, want %q",
 			got, accountPath)
@@ -1069,8 +1069,8 @@ func TestTheAccountPageNeedsASession(t *testing.T) {
 
 	res := s.get(accountPath)
 	page := wantStatus(t, res, http.StatusOK, "GET /account signed out")
-	if got := res.Request.URL.Path; got != "/login" {
-		t.Errorf("a signed out visitor landed on %q, want /login", got)
+	if got := res.Request.URL.Path; got != "/sign-in" {
+		t.Errorf("a signed out visitor landed on %q, want /sign-in", got)
 	}
 	if !strings.Contains(page, `name="email_address"`) {
 		t.Errorf("want the sign in form, got %s", page)
@@ -1084,7 +1084,7 @@ func TestCleanNextPath(t *testing.T) {
 		want string
 	}{
 		{next: "/", want: "/"},
-		{next: "/login", want: "/login"},
+		{next: "/sign-in", want: "/sign-in"},
 		{
 			next: "/authorize?client_id=a&state=b",
 			want: "/authorize?client_id=a&state=b",
@@ -1155,8 +1155,8 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 		t.Run(address, func(t *testing.T) {
 			form := s.signInForm("/")
 			form.Set("email_address", address)
-			page := wantStatus(t, s.postForm("/login", form),
-				http.StatusOK, "POST /login with "+address)
+			page := wantStatus(t, s.postForm("/sign-in", form),
+				http.StatusOK, "POST /sign-in with "+address)
 			if !strings.Contains(page, `name="email_address"`) {
 				t.Error("the page is not the email address form")
 			}
@@ -1169,7 +1169,7 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 
 func (s *testSite) wantSignInStopped(form url.Values, what string) {
 	s.t.Helper()
-	page := wantStatus(s.t, s.postForm("/login", form),
+	page := wantStatus(s.t, s.postForm("/sign-in", form),
 		http.StatusBadRequest, what)
 	leaks := []string{"honeypot", "proof of work", `name="` + honeypotField + `"`}
 	for _, leak := range leaks {
@@ -1232,13 +1232,13 @@ func TestAProofOfWorkWorksOnlyOnce(t *testing.T) {
 	s := newTestSite(t)
 	form := s.signInForm("/")
 
-	page := wantStatus(t, s.postForm("/login", form),
+	page := wantStatus(t, s.postForm("/sign-in", form),
 		http.StatusOK, "the first sign in")
 	if !strings.Contains(page, `name="one_time_password"`) {
 		t.Fatalf("the first sign in did not ask for a password: %s", page)
 	}
 
-	wantStatus(t, s.postForm("/login", form),
+	wantStatus(t, s.postForm("/sign-in", form),
 		http.StatusBadRequest, "a replayed proof of work")
 	if got := s.mail.countSends(s.emailAddress); got != 1 {
 		t.Errorf("a replayed proof of work sent %d emails, want 1", got)
@@ -1461,13 +1461,13 @@ func TestSignedInPagesOfferNoSignInLink(t *testing.T) {
 	_, challenge := pkce()
 	consent := wantStatus(t, s.get(s.authorizeURL(clientId, challenge)),
 		http.StatusOK, "GET /authorize")
-	if strings.Contains(consent, `href="/login"`) {
+	if strings.Contains(consent, `href="/sign-in"`) {
 		t.Errorf("the consent page offers a sign in link, got %s", consent)
 	}
 
 	account := wantStatus(t, s.get(accountPath),
 		http.StatusOK, "GET /account")
-	if strings.Contains(account, `href="/login"`) {
+	if strings.Contains(account, `href="/sign-in"`) {
 		t.Errorf("the account page offers a sign in link, got %s", account)
 	}
 }
@@ -1731,8 +1731,8 @@ func TestAnExpiredSessionCookieIsRejected(t *testing.T) {
 		s.clientRedirect = nil
 		t.Fatal("an expired session still authorized a client")
 	}
-	if got := res.Request.URL.Path; got != "/login" {
-		t.Errorf("an expired session landed on %q, want /login", got)
+	if got := res.Request.URL.Path; got != "/sign-in" {
+		t.Errorf("an expired session landed on %q, want /sign-in", got)
 	}
 }
 
@@ -1754,8 +1754,8 @@ func TestABadBearerTokenHidesTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	readBody(t, res)
-	if got := res.Request.URL.Path; got != "/login" {
-		t.Errorf("a bad bearer token landed on %q, want /login", got)
+	if got := res.Request.URL.Path; got != "/sign-in" {
+		t.Errorf("a bad bearer token landed on %q, want /sign-in", got)
 	}
 }
 
@@ -1785,8 +1785,8 @@ func TestADeletedUserLosesAccess(t *testing.T) {
 		s.clientRedirect = nil
 		t.Fatal("a deleted user still authorized a client")
 	}
-	if got := res.Request.URL.Path; got != "/login" {
-		t.Errorf("a deleted user landed on %q, want /login", got)
+	if got := res.Request.URL.Path; got != "/sign-in" {
+		t.Errorf("a deleted user landed on %q, want /sign-in", got)
 	}
 }
 
