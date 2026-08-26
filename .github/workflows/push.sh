@@ -100,8 +100,12 @@ migrate_database() {
 }
 
 clear_cache() {
-  id=$(terraform -chdir=terraform/app output -raw distribution_id) ||
-    return 1
+  id=$(terraform -chdir=terraform/app output -json |
+    jq -r '.distribution_id.value // empty') || return 1
+  if [ -z "$id" ]; then
+    echo "No CloudFront distribution to clear."
+    return 0
+  fi
   invalidation=$(
     aws cloudfront create-invalidation --distribution-id "$id" \
       --paths "/*" --query Invalidation.Id --output text

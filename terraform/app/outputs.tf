@@ -1,17 +1,17 @@
 output "site_url" {
-  value = local.base_url
+  value = local.site_url
 }
 
 output "distribution_id" {
-  value = aws_cloudfront_distribution.main.id
+  value = one(aws_cloudfront_distribution.main[*].id)
 }
 
 output "mcp_url" {
-  value = "${local.base_url}/mcp"
+  value = "${local.site_url}/mcp"
 }
 
 output "sign_in_url" {
-  value = "${local.base_url}/sign-in"
+  value = "${local.site_url}/sign-in"
 }
 
 output "from_email_address" {

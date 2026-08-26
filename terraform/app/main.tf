@@ -30,14 +30,19 @@ locals {
   prefix = "knowlark-${terraform.workspace}"
   domain = "${terraform.workspace}.knowlark.${local.zone_name}"
 
-  receive_email        = local.is_main
-  force_destroy        = !local.is_main
-  secret_recovery_days = local.is_main ? 30 : 0
-  enable_indexing      = false
+  enable_receive_email       = local.is_main
+  enable_cloudfront          = local.is_main
+  enable_public_function_url = !local.is_main
+  enable_force_destroy       = !local.is_main
+  secret_recovery_days       = local.is_main ? 30 : 0
+  enable_indexing            = false
 
   base_url     = "https://${local.domain}"
   from_address = "no-reply@${local.domain}"
   test_address = "test@${local.domain}"
+
+  function_url = trimsuffix(aws_lambda_function_url.api.function_url, "/")
+  site_url     = local.enable_cloudfront ? local.base_url : local.function_url
 
   build_dir = "${path.module}/../../build"
 
@@ -46,7 +51,8 @@ locals {
 
   signing_key = ephemeral.aws_secretsmanager_random_password.key.random_password
 
-  validation  = tolist(aws_acm_certificate.main.domain_validation_options)
+  validation = flatten(aws_acm_certificate.main[*].domain_validation_options)
+
   dkim_tokens = aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
@@ -207,7 +213,7 @@ resource "aws_cloudwatch_log_group" "lambda" {
 
 resource "aws_s3_bucket" "build" {
   bucket        = "${local.prefix}-build-${local.account}-${local.region}"
-  force_destroy = local.force_destroy
+  force_destroy = local.enable_force_destroy
 }
 
 resource "aws_s3_bucket_ownership_controls" "build" {
@@ -278,8 +284,18 @@ resource "aws_lambda_function" "lambda" {
 
 resource "aws_lambda_function_url" "api" {
   function_name      = aws_lambda_function.lambda["api"].function_name
-  authorization_type = "AWS_IAM"
+  authorization_type = local.enable_public_function_url ? "NONE" : "AWS_IAM"
   invoke_mode        = "BUFFERED"
+}
+
+resource "aws_lambda_permission" "api_public" {
+  count = local.enable_public_function_url ? 1 : 0
+
+  statement_id           = "AllowPublicUrl"
+  function_name          = aws_lambda_function.lambda["api"].function_name
+  action                 = "lambda:InvokeFunctionUrl"
+  principal              = "*"
+  function_url_auth_type = "NONE"
 }
 
 data "aws_iam_policy_document" "edge_assume_role" {
@@ -298,12 +314,16 @@ data "aws_iam_policy_document" "edge_assume_role" {
 }
 
 resource "aws_iam_role" "edge" {
+  count = local.enable_cloudfront ? 1 : 0
+
   name_prefix        = "${local.prefix}-edge-"
   assume_role_policy = data.aws_iam_policy_document.edge_assume_role.json
 }
 
 resource "aws_iam_role_policy_attachment" "edge_basic" {
-  role       = aws_iam_role.edge.name
+  count = local.enable_cloudfront ? 1 : 0
+
+  role       = aws_iam_role.edge[0].name
   policy_arn = data.aws_iam_policy.basic_execution.arn
 }
 
@@ -314,11 +334,13 @@ data "archive_file" "edge" {
 }
 
 resource "aws_lambda_function" "edge" {
+  count = local.enable_cloudfront ? 1 : 0
+
   region           = "us-east-1"
   function_name    = "${local.prefix}-edge"
   runtime          = "nodejs22.x"
   handler          = "index.handler"
-  role             = aws_iam_role.edge.arn
+  role             = aws_iam_role.edge[0].arn
   timeout          = 5
   memory_size      = 128
   filename         = data.archive_file.edge.output_path
@@ -327,7 +349,7 @@ resource "aws_lambda_function" "edge" {
 }
 
 resource "aws_cloudwatch_log_group" "edge" {
-  for_each = toset(local.edge_log_regions)
+  for_each = local.enable_cloudfront ? toset(local.edge_log_regions) : toset([])
 
   region            = each.value
   name              = local.edge_log_group
@@ -335,6 +357,8 @@ resource "aws_cloudwatch_log_group" "edge" {
 }
 
 resource "aws_acm_certificate" "main" {
+  count = local.enable_cloudfront ? 1 : 0
+
   region            = "us-east-1"
   domain_name       = local.domain
   validation_method = "DNS"
@@ -345,7 +369,7 @@ resource "aws_acm_certificate" "main" {
 }
 
 resource "aws_route53_record" "certificate" {
-  count = 1
+  count = local.enable_cloudfront ? 1 : 0
 
   zone_id         = local.zone_id
   name            = local.validation[0].resource_record_name
@@ -356,8 +380,10 @@ resource "aws_route53_record" "certificate" {
 }
 
 resource "aws_acm_certificate_validation" "main" {
+  count = local.enable_cloudfront ? 1 : 0
+
   region          = "us-east-1"
-  certificate_arn = aws_acm_certificate.main.arn
+  certificate_arn = aws_acm_certificate.main[0].arn
 
   validation_record_fqdns = [
     for record in aws_route53_record.certificate : record.fqdn
@@ -373,6 +399,8 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_cache_policy" "main" {
+  count = local.enable_cloudfront ? 1 : 0
+
   name        = "${local.prefix}-main"
   min_ttl     = 0
   default_ttl = 0
@@ -401,6 +429,8 @@ resource "aws_cloudfront_cache_policy" "main" {
 }
 
 resource "aws_cloudfront_origin_access_control" "api" {
+  count = local.enable_cloudfront ? 1 : 0
+
   name                              = "${local.prefix}-api"
   origin_access_control_origin_type = "lambda"
   signing_behavior                  = "always"
@@ -408,6 +438,8 @@ resource "aws_cloudfront_origin_access_control" "api" {
 }
 
 resource "aws_cloudfront_distribution" "main" {
+  count = local.enable_cloudfront ? 1 : 0
+
   enabled         = true
   comment         = "Knowlark."
   http_version    = "http2and3"
@@ -416,7 +448,7 @@ resource "aws_cloudfront_distribution" "main" {
 
   origin {
     origin_id                = "function"
-    origin_access_control_id = aws_cloudfront_origin_access_control.api.id
+    origin_access_control_id = aws_cloudfront_origin_access_control.api[0].id
 
     domain_name = format(
       "%s.lambda-url.%s.on.aws",
@@ -451,12 +483,12 @@ resource "aws_cloudfront_distribution" "main" {
     lambda_function_association {
       event_type   = "origin-request"
       include_body = true
-      lambda_arn   = aws_lambda_function.edge.qualified_arn
+      lambda_arn   = aws_lambda_function.edge[0].qualified_arn
     }
 
     lambda_function_association {
       event_type = "origin-response"
-      lambda_arn = aws_lambda_function.edge.qualified_arn
+      lambda_arn = aws_lambda_function.edge[0].qualified_arn
     }
   }
 
@@ -464,7 +496,7 @@ resource "aws_cloudfront_distribution" "main" {
     target_origin_id       = "function"
     viewer_protocol_policy = "redirect-to-https"
     cached_methods         = ["GET", "HEAD"]
-    cache_policy_id        = aws_cloudfront_cache_policy.main.id
+    cache_policy_id        = aws_cloudfront_cache_policy.main[0].id
     compress               = true
 
     allowed_methods = [
@@ -478,12 +510,12 @@ resource "aws_cloudfront_distribution" "main" {
     lambda_function_association {
       event_type   = "origin-request"
       include_body = true
-      lambda_arn   = aws_lambda_function.edge.qualified_arn
+      lambda_arn   = aws_lambda_function.edge[0].qualified_arn
     }
 
     lambda_function_association {
       event_type = "origin-response"
-      lambda_arn = aws_lambda_function.edge.qualified_arn
+      lambda_arn = aws_lambda_function.edge[0].qualified_arn
     }
   }
 
@@ -494,7 +526,7 @@ resource "aws_cloudfront_distribution" "main" {
   }
 
   viewer_certificate {
-    acm_certificate_arn      = aws_acm_certificate.main.arn
+    acm_certificate_arn      = aws_acm_certificate.main[0].arn
     ssl_support_method       = "sni-only"
     minimum_protocol_version = "TLSv1.2_2021"
   }
@@ -503,42 +535,50 @@ resource "aws_cloudfront_distribution" "main" {
 }
 
 resource "aws_lambda_permission" "api_url" {
+  count = local.enable_cloudfront ? 1 : 0
+
   statement_id           = "AllowCloudFrontUrl"
   function_name          = aws_lambda_function.lambda["api"].function_name
   action                 = "lambda:InvokeFunctionUrl"
   principal              = "cloudfront.amazonaws.com"
   function_url_auth_type = "AWS_IAM"
-  source_arn             = aws_cloudfront_distribution.main.arn
+  source_arn             = aws_cloudfront_distribution.main[0].arn
 }
 
 resource "aws_lambda_permission" "api_invoke" {
+  count = local.enable_cloudfront ? 1 : 0
+
   statement_id             = "AllowCloudFrontInvoke"
   function_name            = aws_lambda_function.lambda["api"].function_name
   action                   = "lambda:InvokeFunction"
   principal                = "cloudfront.amazonaws.com"
   invoked_via_function_url = true
-  source_arn               = aws_cloudfront_distribution.main.arn
+  source_arn               = aws_cloudfront_distribution.main[0].arn
 }
 
 resource "aws_route53_record" "ipv4" {
+  count = local.enable_cloudfront ? 1 : 0
+
   zone_id = local.zone_id
   name    = local.domain
   type    = "A"
 
   alias {
-    name                   = aws_cloudfront_distribution.main.domain_name
+    name                   = aws_cloudfront_distribution.main[0].domain_name
     zone_id                = local.cloudfront_zone_id
     evaluate_target_health = false
   }
 }
 
 resource "aws_route53_record" "ipv6" {
+  count = local.enable_cloudfront ? 1 : 0
+
   zone_id = local.zone_id
   name    = local.domain
   type    = "AAAA"
 
   alias {
-    name                   = aws_cloudfront_distribution.main.domain_name
+    name                   = aws_cloudfront_distribution.main[0].domain_name
     zone_id                = local.cloudfront_zone_id
     evaluate_target_health = false
   }
@@ -559,7 +599,7 @@ resource "aws_route53_record" "dkim" {
 }
 
 resource "aws_route53_record" "mail" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   zone_id = local.zone_id
   name    = local.domain
@@ -570,7 +610,7 @@ resource "aws_route53_record" "mail" {
 
 resource "aws_s3_bucket" "test" {
   bucket        = "${local.prefix}-test-${local.account}-${local.region}"
-  force_destroy = local.force_destroy
+  force_destroy = local.enable_force_destroy
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -609,13 +649,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "test" {
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   name = "${local.prefix}-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   statement {
     principals {
@@ -635,20 +675,20 @@ data "aws_iam_policy_document" "test_inbox" {
 }
 
 resource "aws_sns_topic_policy" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   arn    = aws_sns_topic.test_inbox[0].arn
   policy = data.aws_iam_policy_document.test_inbox[0].json
 }
 
 resource "aws_ses_receipt_rule_set" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   rule_set_name = "${local.prefix}-test-inbox"
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   name          = "${local.prefix}-test-inbox"
   rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
@@ -665,7 +705,7 @@ resource "aws_ses_receipt_rule" "test_inbox" {
 }
 
 resource "aws_ses_active_receipt_rule_set" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
 
@@ -673,7 +713,7 @@ resource "aws_ses_active_receipt_rule_set" "test_inbox" {
 }
 
 resource "aws_sns_topic_subscription" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   topic_arn = aws_sns_topic.test_inbox[0].arn
   protocol  = "lambda"
@@ -681,7 +721,7 @@ resource "aws_sns_topic_subscription" "test_inbox" {
 }
 
 resource "aws_lambda_permission" "test_inbox" {
-  count = local.receive_email ? 1 : 0
+  count = local.enable_receive_email ? 1 : 0
 
   statement_id  = "AllowSnsInvoke"
   function_name = aws_lambda_function.lambda["inbox"].function_name
