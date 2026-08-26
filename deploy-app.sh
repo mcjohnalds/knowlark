@@ -164,9 +164,9 @@ run_go vet ./... >build/vet.log 2>&1 || {
   die "go vet failed"
 }
 
-node --test edge/ >build/edge-test.log 2>&1 || {
+node --test edge/*.test.js internal/site/*.test.js >build/edge-test.log 2>&1 || {
   cat build/edge-test.log >&2
-  die "the edge tests failed"
+  die "the javascript tests failed"
 }
 
 build_lambdas || die "cannot build the lambdas"

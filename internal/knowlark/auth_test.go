@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -351,12 +352,33 @@ func (s *testSite) authorizeURL(clientId, challenge string) string {
 
 var requestField = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
-func (s *testSite) askForOneTimePassword(next string) string {
+var challengeField = regexp.MustCompile(`name="challenge" value="([^"]+)"`)
+
+func solveProofOfWork(nonce string, want int) string {
+	for i := range 1 << 24 {
+		solution := strconv.Itoa(i)
+		if hashHasLeadingZeroBits(nonce, solution, want) {
+			return solution
+		}
+	}
+	return ""
+}
+
+func (s *testSite) signInForm(next string) url.Values {
 	s.t.Helper()
-	page := wantStatus(s.t, s.postForm("/login", url.Values{
+	work := s.auth.newProofOfWork()
+	return url.Values{
 		"email_address": {s.emailAddress},
 		"next":          {next},
-	}), http.StatusOK, "POST /login")
+		"challenge":     {work.Challenge},
+		"solution":      {solveProofOfWork(work.Nonce, work.Bits)},
+	}
+}
+
+func (s *testSite) askForOneTimePassword(next string) string {
+	s.t.Helper()
+	page := wantStatus(s.t, s.postForm("/login", s.signInForm(next)),
+		http.StatusOK, "POST /login")
 	m := requestField.FindStringSubmatch(page)
 	if m == nil {
 		s.t.Fatalf("the page has no sign in form: %s", page)
@@ -635,6 +657,16 @@ func TestANewUserSignsIn(t *testing.T) {
 	if !strings.Contains(page, `name="email_address"`) {
 		t.Fatalf("want an email address form, got %s", page)
 	}
+	if !challengeField.MatchString(page) {
+		t.Errorf("the sign in page carries no proof of work challenge: %s",
+			page)
+	}
+	if !strings.Contains(page, `name="`+honeypotField+`"`) {
+		t.Errorf("the sign in page carries no honeypot field: %s", page)
+	}
+	if !strings.Contains(page, `src="/proof-of-work.js"`) {
+		t.Errorf("the sign in page loads no proof of work script: %s", page)
+	}
 
 	request := s.askForOneTimePassword("/")
 	password := s.mail.readOneTimePassword(s.emailAddress)
@@ -771,10 +803,8 @@ func TestAFailedSendStopsTheSignIn(t *testing.T) {
 	s := newTestSite(t)
 	s.mail.failEverySend(errors.New("SES is down"))
 
-	page := wantStatus(t, s.postForm("/login", url.Values{
-		"email_address": {s.emailAddress},
-		"next":          {"/"},
-	}), http.StatusServiceUnavailable, "a failed send")
+	page := wantStatus(t, s.postForm("/login", s.signInForm("/")),
+		http.StatusServiceUnavailable, "a failed send")
 	if strings.Contains(page, `name="one_time_password"`) {
 		t.Error("the sign in page came up without a message")
 	}
@@ -1021,10 +1051,10 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	}
 	for _, address := range addresses {
 		t.Run(address, func(t *testing.T) {
-			page := wantStatus(t, s.postForm("/login", url.Values{
-				"email_address": {address},
-				"next":          {"/"},
-			}), http.StatusOK, "POST /login with "+address)
+			form := s.signInForm("/")
+			form.Set("email_address", address)
+			page := wantStatus(t, s.postForm("/login", form),
+				http.StatusOK, "POST /login with "+address)
 			if !strings.Contains(page, `name="email_address"`) {
 				t.Error("the page is not the email address form")
 			}
@@ -1032,6 +1062,145 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	}
 	if got := s.mail.countAddresses(); got != 0 {
 		t.Errorf("Knowlark sent %d emails, want none", got)
+	}
+}
+
+func (s *testSite) wantSignInStopped(form url.Values, what string) {
+	s.t.Helper()
+	page := wantStatus(s.t, s.postForm("/login", form),
+		http.StatusBadRequest, what)
+	leaks := []string{"honeypot", "proof of work", `name="` + honeypotField + `"`}
+	for _, leak := range leaks {
+		if strings.Contains(strings.ToLower(page), leak) {
+			s.t.Errorf("%s told the client about %q: %s", what, leak, page)
+		}
+	}
+	switch s.lastLogError() {
+	case "":
+		s.t.Errorf("%s logged no error", what)
+	case signInRejectedMessage:
+		s.t.Errorf("%s logged the client message, not the reason", what)
+	}
+	if got := s.mail.countSends(s.emailAddress); got != 0 {
+		s.t.Errorf("%s sent %d emails, want none", what, got)
+	}
+}
+
+func (s *testSite) lastLogError() string {
+	s.t.Helper()
+	lines := s.logs.lines(s.t)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if got, ok := lines[i]["error"].(string); ok {
+			return got
+		}
+	}
+	return ""
+}
+
+func TestAFilledHoneypotStopsTheSignIn(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	form := s.signInForm("/")
+	form.Set(honeypotField, "https://spam.example")
+
+	s.wantSignInStopped(form, "a filled honeypot")
+}
+
+func TestASignInWithoutAProofOfWorkIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	s.wantSignInStopped(url.Values{
+		"email_address": {s.emailAddress},
+		"next":          {"/"},
+	}, "a sign in with no proof of work")
+}
+
+func TestAWrongProofOfWorkIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	form := s.signInForm("/")
+	form.Set("solution", "not-a-solution")
+
+	s.wantSignInStopped(form, "a wrong proof of work")
+}
+
+func TestAProofOfWorkWorksOnlyOnce(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	form := s.signInForm("/")
+
+	page := wantStatus(t, s.postForm("/login", form),
+		http.StatusOK, "the first sign in")
+	if !strings.Contains(page, `name="one_time_password"`) {
+		t.Fatalf("the first sign in did not ask for a password: %s", page)
+	}
+
+	wantStatus(t, s.postForm("/login", form),
+		http.StatusBadRequest, "a replayed proof of work")
+	if got := s.mail.countSends(s.emailAddress); got != 1 {
+		t.Errorf("a replayed proof of work sent %d emails, want 1", got)
+	}
+}
+
+func TestAnExpiredProofOfWorkIsRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	form := s.signInForm("/")
+
+	s.clock.advance(proofOfWorkLifetime + time.Second)
+	s.wantSignInStopped(form, "an expired proof of work")
+}
+
+func TestTheProofOfWorkScriptIsServed(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	res := s.get("/proof-of-work.js")
+	body := wantStatus(t, res, http.StatusOK, "GET /proof-of-work.js")
+	want := "text/javascript; charset=utf-8"
+	if got := res.Header.Get("Content-Type"); got != want {
+		t.Errorf("content type = %q, want %q", got, want)
+	}
+	if !strings.Contains(body, "sha256.array(") {
+		t.Errorf("the script hashes nothing: %s", body)
+	}
+}
+
+func TestTheSHA256ScriptIsServed(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	res := s.get("/sha256.js")
+	body := wantStatus(t, res, http.StatusOK, "GET /sha256.js")
+	want := "text/javascript; charset=utf-8"
+	if got := res.Header.Get("Content-Type"); got != want {
+		t.Errorf("content type = %q, want %q", got, want)
+	}
+	if !strings.Contains(body, "js-sha256") {
+		t.Errorf("the script is not the library: %s", body)
+	}
+}
+
+func TestCountLeadingZeroBits(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		sum  []byte
+		want int
+	}{
+		{sum: []byte{0xff}, want: 0},
+		{sum: []byte{0x80}, want: 0},
+		{sum: []byte{0x7f}, want: 1},
+		{sum: []byte{0x01}, want: 7},
+		{sum: []byte{0x00, 0xff}, want: 8},
+		{sum: []byte{0x00, 0x00, 0x10}, want: 19},
+		{sum: []byte{0x00, 0x00}, want: 16},
+	}
+	for _, c := range cases {
+		if got := countLeadingZeroBits(c.sum); got != c.want {
+			t.Errorf("countLeadingZeroBits(%x) = %d, want %d",
+				c.sum, got, c.want)
+		}
 	}
 }
 

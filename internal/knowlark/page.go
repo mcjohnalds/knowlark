@@ -35,7 +35,6 @@ type renderErrorPageOptions struct {
 func renderErrorPage(
 	w http.ResponseWriter, r *http.Request, opts renderErrorPageOptions,
 ) {
-	addLog(r.Context(), "error", opts.message)
 	page, err := site.RenderError(
 		site.Route{
 			BaseURL: opts.baseURL,
@@ -66,6 +65,20 @@ func handleFont(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "font/woff2")
 	w.Header().Set("Cache-Control", fontCacheControl)
 	w.Write(site.Font())
+}
+
+func handleProofOfWorkScript(w http.ResponseWriter, r *http.Request) {
+	writeScript(w, site.ProofOfWorkScript)
+}
+
+func handleSHA256Script(w http.ResponseWriter, r *http.Request) {
+	writeScript(w, site.SHA256Script)
+}
+
+func writeScript(w http.ResponseWriter, script []byte) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", publicCacheControl)
+	w.Write(script)
 }
 
 func handleFavicon(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +112,7 @@ type siteServer struct {
 
 func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
+		addLog(r.Context(), "error", "page not found")
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusNotFound,
@@ -112,6 +126,7 @@ func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
 		Robots:  "index",
 	})
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusInternalServerError,
@@ -133,6 +148,7 @@ func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
 		Robots:  "index",
 	})
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusInternalServerError,
@@ -154,6 +170,7 @@ func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 		Robots:  "index",
 	})
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusInternalServerError,
@@ -177,6 +194,7 @@ func (s *siteServer) handleRobots(w http.ResponseWriter, r *http.Request) {
 func (s *siteServer) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	sitemap, err := site.RenderSitemap(s.baseURL)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusInternalServerError,
@@ -194,6 +212,7 @@ func (s *siteServer) handleLargeLanguageModelGuide(
 ) {
 	guide, err := site.RenderLargeLanguageModelGuide(s.baseURL)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: s.baseURL,
 			status:  http.StatusInternalServerError,

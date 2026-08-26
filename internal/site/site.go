@@ -14,6 +14,12 @@ var templateFiles embed.FS
 //go:embed site.css
 var styleSheet string
 
+//go:embed proof-of-work.js
+var ProofOfWorkScript []byte
+
+//go:embed sha256.js
+var SHA256Script []byte
+
 //go:embed lark.svg
 var larkImage string
 
@@ -64,7 +70,10 @@ func Font() []byte {
 
 func parsePage(name string) *template.Template {
 	page := template.Must(template.ParseFS(
-		templateFiles, "templates/layout.html", "templates/"+name+".html",
+		templateFiles,
+		"templates/layout.html",
+		"templates/protection.html",
+		"templates/"+name+".html",
 	))
 	page = template.Must(
 		page.New("style").Parse("<style>" + styleSheet + "</style>"),
@@ -165,8 +174,15 @@ func RenderPrivacy(route Route) ([]byte, error) {
 	}), nil)
 }
 
+type ProofOfWork struct {
+	Challenge string
+	Nonce     string
+	Bits      int
+}
+
 type EmailAddressPage struct {
-	Next string
+	Next        string
+	ProofOfWork ProofOfWork
 }
 
 func RenderEmailAddress(
@@ -184,6 +200,7 @@ type OneTimePasswordPage struct {
 	Next         string
 	Request      string
 	Message      string
+	ProofOfWork  ProofOfWork
 }
 
 func RenderOneTimePassword(

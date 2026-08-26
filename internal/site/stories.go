@@ -10,6 +10,12 @@ type Story struct {
 	Render func(Route) ([]byte, error)
 }
 
+var sampleProofOfWork = ProofOfWork{
+	Challenge: "sample-challenge-token",
+	Nonce:     "sample-nonce",
+	Bits:      1,
+}
+
 var Stories = []Story{
 	{
 		Name: "index",
@@ -21,7 +27,8 @@ var Stories = []Story{
 		Name: "email-address",
 		Render: func(route Route) ([]byte, error) {
 			return RenderEmailAddress(route, EmailAddressPage{
-				Next: "/",
+				Next:        "/",
+				ProofOfWork: sampleProofOfWork,
 			})
 		},
 	},
@@ -32,6 +39,7 @@ var Stories = []Story{
 				EmailAddress: "ada@example.com",
 				Next:         "/",
 				Request:      "sample-request-token",
+				ProofOfWork:  sampleProofOfWork,
 			})
 		},
 	},

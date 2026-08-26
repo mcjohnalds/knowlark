@@ -115,6 +115,15 @@ input:not([type="hidden"]) {
   margin-bottom: 1.25rem;
 }
 
+.trap {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 dl {
   margin: 0 0 2rem;
 }

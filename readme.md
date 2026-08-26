@@ -85,4 +85,5 @@ Follow steps in `./agent-e2e-test.md`.
 - Do not copy implementation code from Foo into TestFoo.
 - Name every field in a struct literal.
 - Do not run tests locally.
+- Never run `cmd/migrate`, `terraform apply`, or `deploy-app.sh`.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.

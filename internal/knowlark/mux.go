@@ -28,6 +28,8 @@ func NewMux(
 	mux.HandleFunc("/", s.handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.HandleFunc("/inter.woff2", handleFont)
+	mux.HandleFunc("GET /proof-of-work.js", handleProofOfWorkScript)
+	mux.HandleFunc("GET /sha256.js", handleSHA256Script)
 	mux.HandleFunc("/favicon.ico", handleFavicon)
 	mux.HandleFunc("/icon.svg", handleIcon)
 	mux.HandleFunc("/og-image.png", handleOpenGraphImage)

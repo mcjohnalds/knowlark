@@ -10,7 +10,7 @@ shfmt -i 2 -ci -d *.sh >/dev/null || die "shfmt failed"
 prettier --check --prose-wrap always *.md >/dev/null ||
   die "prettier failed on markdown"
 
-prettier --check edge/*.js >/dev/null ||
+prettier --check edge/*.js internal/site/*.js >/dev/null ||
   die "prettier failed on javascript"
 
 prettier --check internal/site/templates/*.html >/dev/null ||

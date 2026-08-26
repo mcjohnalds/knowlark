@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"math/bits"
 	"net"
 	"net/http"
 	"net/mail"
@@ -53,6 +54,12 @@ const (
 
 	oneTimePasswordLifetime    = 10 * time.Minute
 	maxOneTimePasswordAttempts = 5
+
+	proofOfWorkLifetime    = 10 * time.Minute
+	proofOfWorkBits        = 16
+	maxProofOfWorkSolution = 32
+	honeypotField          = "website"
+	signInRejectedMessage  = "Something went wrong. Try again."
 
 	unavailableMessage = "Something broke on our side. Try again in a minute."
 )
@@ -192,6 +199,7 @@ func (a *authServer) withAuthenticateMiddleware(
 			return
 		}
 		if err != nil {
+			addLog(r.Context(), "error", err.Error())
 			renderErrorPage(w, r, renderErrorPageOptions{
 				baseURL: a.cfg.baseURL,
 				status:  http.StatusServiceUnavailable,
@@ -277,6 +285,7 @@ func (a *authServer) withRequireMethodMiddleware(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != method {
+			addLog(r.Context(), "error", "method not allowed")
 			renderErrorPage(w, r, renderErrorPageOptions{
 				baseURL: a.cfg.baseURL,
 				status:  http.StatusMethodNotAllowed,
@@ -311,6 +320,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	clientId := q.Get("client_id")
 	client, err := a.fetchClientDoc(r.Context(), clientId)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
@@ -320,12 +330,11 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	redirect := q.Get("redirect_uri")
 	if !matchRedirectURI(client.RedirectURIs, redirect) {
+		addLog(r.Context(), "error", "redirect_uri is not listed")
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
-			message: fmt.Sprintf(
-				"redirect_uri %q is not listed for %s", redirect, clientId,
-			),
+			message: "redirect_uri is not listed",
 		})
 		return
 	}
@@ -371,6 +380,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	user := session.userId
 	allowed, err := isClientAuthorized(r.Context(), a.pool, user, clientId)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -400,6 +410,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -421,6 +432,7 @@ func (a *authServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	session, ok := getCredential(r.Context())
 	if !ok || session.kind != "session" {
+		addLog(r.Context(), "error", "not signed in")
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusUnauthorized,
@@ -431,6 +443,7 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	user := session.userId
 	req, err := a.parseClaims(r.FormValue("request"), "consent")
 	if err != nil || req.Sub != user.String() {
+		addLog(r.Context(), "error", "bad consent request")
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
@@ -444,6 +457,7 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	err = authorizeClient(r.Context(), a.pool, user, req.Client)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -593,6 +607,24 @@ func (a *authServer) handleSendOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
 	next := cleanNextPath(r.FormValue("next"))
+	if r.FormValue(honeypotField) != "" {
+		addLog(r.Context(), "error", "the honeypot field is filled")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: signInRejectedMessage,
+		})
+		return
+	}
+	if err := a.checkProofOfWork(r); err != nil {
+		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusBadRequest,
+			message: signInRejectedMessage,
+		})
+		return
+	}
 	emailAddress := strings.ToLower(
 		strings.TrimSpace(r.FormValue("email_address")))
 	if err := checkEmailAddress(emailAddress); err != nil {
@@ -608,6 +640,7 @@ func (a *authServer) handleSendOneTimePassword(
 			ExpiresAt:    a.cfg.clock.Now().Add(oneTimePasswordLifetime),
 		})
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -617,6 +650,7 @@ func (a *authServer) handleSendOneTimePassword(
 	}
 	err = a.mailOneTimePassword(r.Context(), emailAddress, password)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -649,6 +683,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 ) {
 	req, err := a.parseClaims(r.FormValue("request"), "login")
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
@@ -657,6 +692,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 		return
 	}
 	if !sameNonce(r, req.Nonce) {
+		addLog(r.Context(), "error", "wrong browser")
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
@@ -685,6 +721,7 @@ func (a *authServer) handleVerifyOneTimePassword(
 		return
 	}
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -713,6 +750,7 @@ func (a *authServer) handleAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	emailAddress, err := readEmailAddress(r.Context(), a.pool, session.userId)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -728,6 +766,7 @@ func (a *authServer) startSession(
 ) {
 	user, err := ensureUser(r.Context(), a.pool, emailAddress)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusServiceUnavailable,
@@ -770,9 +809,13 @@ func (a *authServer) renderEmailAddressPage(
 			Path:    "/login",
 			Robots:  "noindex",
 		},
-		site.EmailAddressPage{Next: next},
+		site.EmailAddressPage{
+			Next:        next,
+			ProofOfWork: a.newProofOfWork(),
+		},
 	)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusInternalServerError,
@@ -809,9 +852,11 @@ func (a *authServer) renderOneTimePasswordPage(
 			Next:         opts.next,
 			Request:      opts.request,
 			Message:      opts.message,
+			ProofOfWork:  a.newProofOfWork(),
 		},
 	)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusInternalServerError,
@@ -838,6 +883,7 @@ func (a *authServer) renderAccountPage(
 		site.AccountPage{EmailAddress: emailAddress},
 	)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusInternalServerError,
@@ -884,6 +930,7 @@ func (a *authServer) renderConsentPage(
 		},
 	)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusInternalServerError,
@@ -931,6 +978,7 @@ func (a *authServer) failRedirect(
 	addLog(r.Context(), "error", opts.errorCode+": "+opts.desc)
 	to, err := url.Parse(opts.redirect)
 	if err != nil {
+		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusBadRequest,
@@ -1155,6 +1203,60 @@ func (a *authServer) hashOneTimePassword(
 		a.computeMac("one-time-password:" + emailAddress + ":" + password))
 }
 
+func (a *authServer) newProofOfWork() site.ProofOfWork {
+	nonce := randomToken()
+	return site.ProofOfWork{
+		Challenge: a.signClaims(&claims{
+			Typ:   "challenge",
+			Exp:   a.cfg.clock.Now().Add(proofOfWorkLifetime).Unix(),
+			Nonce: nonce,
+			Bits:  proofOfWorkBits,
+		}),
+		Nonce: nonce,
+		Bits:  proofOfWorkBits,
+	}
+}
+
+func (a *authServer) checkProofOfWork(r *http.Request) error {
+	challenge := r.FormValue("challenge")
+	c, err := a.parseClaims(challenge, "challenge")
+	if err != nil {
+		return fmt.Errorf("bad proof of work challenge: %w", err)
+	}
+	solution := r.FormValue("solution")
+	if len(solution) > maxProofOfWorkSolution {
+		return errors.New("the proof of work solution is too long")
+	}
+	if !hashHasLeadingZeroBits(c.Nonce, solution, c.Bits) {
+		return errors.New("the proof of work solution is wrong")
+	}
+	spent, err := spendChallenge(
+		r.Context(), a.pool, c.Nonce, time.Unix(c.Exp, 0))
+	if err != nil {
+		return err
+	}
+	if spent {
+		return errors.New("the proof of work challenge is spent")
+	}
+	return nil
+}
+
+func hashHasLeadingZeroBits(nonce, solution string, bits int) bool {
+	sum := sha256.Sum256([]byte(nonce + solution))
+	return countLeadingZeroBits(sum[:]) >= bits
+}
+
+func countLeadingZeroBits(sum []byte) int {
+	count := 0
+	for _, b := range sum {
+		if b != 0 {
+			return count + bits.LeadingZeros8(b)
+		}
+		count += 8
+	}
+	return count
+}
+
 func checkEmailAddress(address string) error {
 	if len(address) > 254 {
 		return errors.New("an email address is 254 characters or less")
@@ -1185,6 +1287,7 @@ type claims struct {
 	EmailAddress string `json:"email_address,omitempty"`
 	Grant        string `json:"grant,omitempty"`
 	Rotation     int    `json:"rotation,omitempty"`
+	Bits         int    `json:"bits,omitempty"`
 }
 
 func (a *authServer) signClaims(c *claims) string {
@@ -1300,6 +1403,43 @@ func readEmailAddress(
 		return queryExactlyOneRow[string](ctx, tx,
 			"SELECT email_address FROM users WHERE id = @user_id",
 			pgx.NamedArgs{"user_id": userId})
+	})
+}
+
+func spendChallenge(
+	ctx context.Context, pool *pgxpool.Pool, nonce string,
+	expiresAt time.Time,
+) (bool, error) {
+	return withDSQLTransactionResult(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (bool, error) {
+		_, err := queryExactlyOneRow[int](ctx, tx,
+			"SELECT 1 FROM spent_challenges WHERE nonce = @nonce",
+			pgx.NamedArgs{"nonce": nonce})
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("read the challenge: %w", err)
+		}
+		_, err = tx.Exec(ctx,
+			"DELETE FROM spent_challenges WHERE expires_at <= now()")
+		if err != nil {
+			return false, fmt.Errorf("drop the stale challenges: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO spent_challenges (id, nonce, expires_at)
+			VALUES (@id, @nonce, @expires_at)
+			ON CONFLICT (nonce) DO NOTHING
+		`, pgx.NamedArgs{
+			"id":         uuid.New(),
+			"nonce":      nonce,
+			"expires_at": expiresAt,
+		})
+		if err != nil {
+			return false, fmt.Errorf("spend the challenge: %w", err)
+		}
+		return tag.RowsAffected() == 0, nil
 	})
 }
 

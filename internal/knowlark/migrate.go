@@ -45,6 +45,7 @@ func MigrateDSQL(
 		{version: 12, run: runDSQLMigration12},
 		{version: 13, run: runDSQLMigration13},
 		{version: 14, run: runDSQLMigration14},
+		{version: 15, run: runDSQLMigration15},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -199,6 +200,29 @@ func runDSQLMigration14(
 		return fmt.Errorf("create the issues table: %w", err)
 	}
 	return nil
+}
+
+func runDSQLMigration15(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts MigrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS spent_challenges (
+			id         uuid        NOT NULL,
+			nonce      text        NOT NULL,
+			expires_at timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (nonce)
+		)
+	`})
+	if err != nil {
+		return fmt.Errorf("create spent_challenges: %w", err)
+	}
+	if opts.SkipIndexes {
+		return nil
+	}
+	return createDSQLIndex(ctx, pool, log,
+		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
 }
 
 func createDSQLIndex(

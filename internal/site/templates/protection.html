@@ -1,0 +1,22 @@
+{{define "protection"}}
+<div class="trap" aria-hidden="true">
+  <label for="website">Website</label>
+  <input
+    id="website"
+    type="text"
+    name="website"
+    tabindex="-1"
+    autocomplete="off"
+  />
+</div>
+<input type="hidden" name="challenge" value="{{.Challenge}}" />
+<input
+  type="hidden"
+  name="solution"
+  value=""
+  data-nonce="{{.Nonce}}"
+  data-bits="{{.Bits}}"
+/>
+<script src="/sha256.js" defer></script>
+<script src="/proof-of-work.js" defer></script>
+{{end}}
