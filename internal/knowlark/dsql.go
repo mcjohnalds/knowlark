@@ -208,6 +208,11 @@ func deleteUser(
 				SELECT email_address FROM users WHERE id = @user_id
 			)
 		`, `
+			DELETE FROM one_time_password_sends
+			WHERE email_address = (
+				SELECT email_address FROM users WHERE id = @user_id
+			)
+		`, `
 			DELETE FROM topics WHERE user_id = @user_id
 		`, `
 			DELETE FROM issues WHERE user_id = @user_id

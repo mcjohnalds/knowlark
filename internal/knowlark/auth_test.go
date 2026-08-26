@@ -895,6 +895,66 @@ func TestResendReplacesTheOneTimePassword(t *testing.T) {
 	}
 }
 
+func TestTooManySendsToOneAddressAreStopped(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	var request string
+	for range maxOneTimePasswordSends {
+		request = s.askForOneTimePassword("/")
+	}
+	password := s.mail.readOneTimePassword(s.emailAddress)
+
+	page := wantStatus(t, s.postForm("/login", s.signInForm("/")),
+		http.StatusTooManyRequests, "a send over the limit")
+	if strings.Contains(page, `name="one_time_password"`) {
+		t.Errorf("a blocked send still asked for a password: %s", page)
+	}
+	if got := s.mail.countSends(s.emailAddress); got !=
+		maxOneTimePasswordSends {
+		t.Errorf("Knowlark sent %d emails, want %d",
+			got, maxOneTimePasswordSends)
+	}
+
+	readBody(t, s.verify(request, password))
+	if !s.hasSession() {
+		t.Error("a blocked send killed the live one-time password")
+	}
+}
+
+func TestTheSendLimitCountsOneAddressAtATime(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	for range maxOneTimePasswordSends {
+		s.askForOneTimePassword("/")
+	}
+
+	other := uuid.NewString() + "@example.com"
+	form := s.signInForm("/")
+	form.Set("email_address", other)
+	wantStatus(t, s.postForm("/login", form),
+		http.StatusOK, "a send to another address")
+	if got := s.mail.countSends(other); got != 1 {
+		t.Errorf("Knowlark sent %d emails to the other address, want 1", got)
+	}
+}
+
+func TestTheSendLimitLiftsAfterTheWindow(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	for range maxOneTimePasswordSends {
+		s.askForOneTimePassword("/")
+	}
+	wantStatus(t, s.postForm("/login", s.signInForm("/")),
+		http.StatusTooManyRequests, "a send over the limit")
+
+	s.clock.advance(oneTimePasswordSendWindow)
+	request := s.askForOneTimePassword("/")
+	readBody(t, s.verify(request, s.mail.readOneTimePassword(s.emailAddress)))
+	if !s.hasSession() {
+		t.Error("the send limit did not lift after the window")
+	}
+}
+
 func TestSignInReturnsToTheAuthorizeRequest(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)

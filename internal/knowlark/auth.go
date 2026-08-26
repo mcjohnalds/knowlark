@@ -54,6 +54,8 @@ const (
 
 	oneTimePasswordLifetime    = 10 * time.Minute
 	maxOneTimePasswordAttempts = 5
+	maxOneTimePasswordSends    = 5
+	oneTimePasswordSendWindow  = time.Hour
 
 	proofOfWorkLifetime    = 10 * time.Minute
 	proofOfWorkBits        = 16
@@ -634,8 +636,29 @@ func (a *authServer) handleSendOneTimePassword(
 		return
 	}
 
+	allowed, err := reserveOneTimePasswordSend(
+		r.Context(), a.pool, emailAddress, a.cfg.clock.Now())
+	if err != nil {
+		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
+		return
+	}
+	if !allowed {
+		addLog(r.Context(), "error", "too many one-time password sends")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusTooManyRequests,
+			message: "too many one-time password sends",
+		})
+		return
+	}
+
 	password := generateOneTimePassword()
-	err := saveOneTimePassword(r.Context(), a.pool,
+	err = saveOneTimePassword(r.Context(), a.pool,
 		saveOneTimePasswordOptions{
 			EmailAddress: emailAddress,
 			Hash:         a.hashOneTimePassword(emailAddress, password),
@@ -1442,6 +1465,39 @@ func spendChallenge(
 			return false, fmt.Errorf("spend the challenge: %w", err)
 		}
 		return tag.RowsAffected() == 0, nil
+	})
+}
+
+func reserveOneTimePasswordSend(
+	ctx context.Context, pool *pgxpool.Pool, emailAddress string,
+	now time.Time,
+) (bool, error) {
+	return withDSQLTransactionResult(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (bool, error) {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM one_time_password_sends WHERE expires_at <= @now
+		`, pgx.NamedArgs{"now": now})
+		if err != nil {
+			return false, fmt.Errorf("drop the stale send counts: %w", err)
+		}
+		sends, err := queryExactlyOneRow[int](ctx, tx, `
+			INSERT INTO one_time_password_sends (
+				id, email_address, sends, expires_at
+			)
+			VALUES (@id, @email_address, 1, @expires_at)
+			ON CONFLICT (email_address) DO UPDATE SET
+				sends = one_time_password_sends.sends + 1
+			RETURNING sends
+		`, pgx.NamedArgs{
+			"id":            uuid.New(),
+			"email_address": emailAddress,
+			"expires_at":    now.Add(oneTimePasswordSendWindow),
+		})
+		if err != nil {
+			return false, fmt.Errorf("count the send: %w", err)
+		}
+		return sends <= maxOneTimePasswordSends, nil
 	})
 }
 

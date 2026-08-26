@@ -46,6 +46,7 @@ func MigrateDSQL(
 		{version: 13, run: runDSQLMigration13},
 		{version: 14, run: runDSQLMigration14},
 		{version: 15, run: runDSQLMigration15},
+		{version: 16, run: runDSQLMigration16},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -223,6 +224,31 @@ func runDSQLMigration15(
 	}
 	return createDSQLIndex(ctx, pool, log,
 		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
+}
+
+func runDSQLMigration16(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts MigrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS one_time_password_sends (
+			id            uuid        NOT NULL,
+			email_address text        NOT NULL,
+			sends         integer     NOT NULL,
+			expires_at    timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (email_address)
+		)
+	`})
+	if err != nil {
+		return fmt.Errorf("create one_time_password_sends: %w", err)
+	}
+	if opts.SkipIndexes {
+		return nil
+	}
+	return createDSQLIndex(ctx, pool, log,
+		"one_time_password_sends_expires_at_idx",
+		"one_time_password_sends (expires_at)")
 }
 
 func createDSQLIndex(

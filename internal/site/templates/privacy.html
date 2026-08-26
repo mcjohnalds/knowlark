@@ -1,7 +1,7 @@
 {{define "body"}}
 <div class="wrap legal">
   <h1>Privacy policy</h1>
-  <p class="lead">Last updated 25 August 2026.</p>
+  <p class="lead">Last updated 26 August 2026.</p>
 
   <p>
     John Andrew Owen, in Australia, is the controller of your personal data.
@@ -24,6 +24,7 @@
       Sign-in data: a hash of your one-time password, and the AI clients that
       you authorized.
     </li>
+    <li>Sign-in counts: how many sign-in emails we sent to an address.</li>
     <li>Server logs: request metadata, including your user agent.</li>
   </ul>
 
@@ -31,10 +32,10 @@
   <p>
     We use your account data, study material, quiz record, and sign-in data to
     run the service for you. The legal basis is performance of our contract with
-    you. We use server logs to find faults, to measure load, and to stop abuse.
-    The legal basis is our legitimate interest in a secure service. We set two
-    cookies, and both are necessary to sign you in and to protect the sign-in
-    form.
+    you. We use server logs and sign-in counts to find faults, to measure load,
+    and to stop abuse. The legal basis is our legitimate interest in a secure
+    service. We set two cookies, and both are necessary to sign you in and to
+    protect the sign-in form.
   </p>
 
   <h2>Who else sees it</h2>
@@ -51,8 +52,8 @@
     Your account data and study material sit in the AWS region us-west-2, in the
     United States. Request logs sit in the AWS region that served the request.
     If you are outside the United States, your data crosses a border. We keep
-    your data until you delete it or close your account, and we keep server logs
-    for a short period.
+    your data until you delete it or close your account, we keep sign-in counts
+    for one hour, and we keep server logs for a short period.
   </p>
 
   <h2>Your rights</h2>
