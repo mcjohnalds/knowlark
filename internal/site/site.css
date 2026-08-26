@@ -482,6 +482,68 @@ footer a:hover {
   max-width: 100%;
 }
 
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1.5rem;
+}
+
+.plan {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+.plan-best {
+  border-color: var(--accent);
+}
+
+.plan-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 0.75rem;
+}
+
+.price {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0 0 1.5rem;
+}
+
+.price span {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+
+.plan ul {
+  list-style: none;
+  font-size: 0.9375rem;
+  margin: 0;
+  padding: 0;
+}
+
+.plan li {
+  display: flex;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+  text-wrap: pretty;
+}
+
+.plan li:last-child {
+  margin-bottom: 0;
+}
+
+.plan li::before {
+  content: "✓";
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .author {
   display: flex;
   gap: 2rem;
