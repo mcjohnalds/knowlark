@@ -202,13 +202,13 @@ func newTestSite(t *testing.T) *testSite {
 	s.logs = &logSink{}
 	s.clock = newTestClock()
 	s.cfg = &ServerConfig{
-		baseURL:        server.URL,
-		fromAddress:    uuid.NewString() + "@example.com",
-		maxEmailSends:  defaultMaxEmailSends,
-		enableIndexing: true,
-		signingKey:     []byte(randomToken()),
-		fetch:          s.docs.fetch,
-		clock:          s.clock,
+		baseURL:          server.URL,
+		fromEmailAddress: uuid.NewString() + "@example.com",
+		maxEmailSends:    defaultMaxEmailSends,
+		enableIndexing:   true,
+		signingKey:       []byte(randomToken()),
+		fetch:            s.docs.fetch,
+		clock:            s.clock,
 	}
 	s.auth = newAuthServer(s.cfg, pool, s.mail)
 	s.start = func() {

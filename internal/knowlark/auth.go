@@ -75,29 +75,29 @@ var (
 )
 
 type ServerConfig struct {
-	baseURL        string
-	fromAddress    string
-	maxEmailSends  int
-	enableIndexing bool
-	signingKey     []byte
-	fetch          *http.Client
-	clock          clock
+	baseURL          string
+	fromEmailAddress string
+	maxEmailSends    int
+	enableIndexing   bool
+	signingKey       []byte
+	fetch            *http.Client
+	clock            clock
 }
 
 func LoadServerConfig(
 	ctx context.Context, awsCfg aws.Config,
 ) (*ServerConfig, error) {
 	cfg := &ServerConfig{
-		baseURL:        strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
-		fromAddress:    os.Getenv("EMAIL_FROM_ADDRESS"),
-		maxEmailSends:  defaultMaxEmailSends,
-		enableIndexing: os.Getenv("ENABLE_INDEXING") == "true",
-		fetch:          newSafeHTTPClient(),
-		clock:          systemClock{},
+		baseURL:          strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
+		fromEmailAddress: os.Getenv("FROM_EMAIL_ADDRESS"),
+		maxEmailSends:    defaultMaxEmailSends,
+		enableIndexing:   os.Getenv("ENABLE_INDEXING") == "true",
+		fetch:            newSafeHTTPClient(),
+		clock:            systemClock{},
 	}
 	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
-	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {
-		return nil, errors.New("BASE_URL, EMAIL_FROM_ADDRESS, and " +
+	if cfg.baseURL == "" || cfg.fromEmailAddress == "" || secretId == "" {
+		return nil, errors.New("BASE_URL, FROM_EMAIL_ADDRESS, and " +
 			"SIGNING_KEY_SECRET_ID must be set")
 	}
 	key, err := fetchSigningKey(ctx, awsCfg, secretId)
@@ -664,7 +664,7 @@ func (a *authServer) handleSendOneTimePassword(
 
 	allowed, err = reserveEmailSend(r.Context(), a.pool,
 		reserveEmailSendOptions{
-			EmailAddress: a.cfg.fromAddress,
+			EmailAddress: a.cfg.fromEmailAddress,
 			MaxSends:     a.cfg.maxEmailSends,
 			Now:          a.cfg.clock.Now(),
 		})
@@ -1224,8 +1224,10 @@ func (a *authServer) mailOneTimePassword(
 		"If you did not ask to sign in, ignore this message.\n",
 		password, int(oneTimePasswordLifetime.Minutes()))
 	_, err := a.mail.SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(a.cfg.fromAddress),
-		Destination:      &sestypes.Destination{ToAddresses: []string{to}},
+		FromEmailAddress: aws.String(
+			fmt.Sprintf("Knowlark <%s>", a.cfg.fromEmailAddress),
+		),
+		Destination: &sestypes.Destination{ToAddresses: []string{to}},
 		Content: &sestypes.EmailContent{
 			Simple: &sestypes.Message{
 				Subject: &sestypes.Content{

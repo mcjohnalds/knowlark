@@ -17,7 +17,7 @@ SIGNING_KEY_SECRET_ID=$(printf '%s' "$env" | jq -re .SIGNING_KEY_SECRET_ID) ||
 
 PORT=$1
 BASE_URL=http://localhost:$PORT
-EMAIL_FROM_ADDRESS="Knowlark <no-reply@localhost>"
-export PORT BASE_URL EMAIL_FROM_ADDRESS DSQL_HOST SIGNING_KEY_SECRET_ID
+FROM_EMAIL_ADDRESS="no-reply@localhost"
+export PORT BASE_URL FROM_EMAIL_ADDRESS DSQL_HOST SIGNING_KEY_SECRET_ID
 
 exec go run ./cmd/dev

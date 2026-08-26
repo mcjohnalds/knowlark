@@ -159,7 +159,7 @@ locals {
 
       environment = {
         BASE_URL              = local.base_url
-        EMAIL_FROM_ADDRESS    = "Knowlark <${local.from_address}>"
+        FROM_EMAIL_ADDRESS    = local.from_address
         ENABLE_INDEXING       = tostring(var.enable_indexing)
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
