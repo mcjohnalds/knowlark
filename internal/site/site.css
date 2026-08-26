@@ -375,6 +375,47 @@ footer a:hover {
   color: var(--accent);
 }
 
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.compare th,
+.compare td {
+  border-top: 1px solid var(--line);
+  padding: 0.85rem 0.5rem;
+  text-align: center;
+}
+
+.compare thead th,
+.compare thead td {
+  border-top: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+
+.compare tbody th {
+  width: 42%;
+  font-weight: 400;
+  text-align: left;
+  text-wrap: pretty;
+}
+
+.compare thead th:last-child,
+.compare tbody td:last-child {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.compare .no {
+  color: var(--muted);
+}
+
 .use-cases {
   list-style: none;
   margin: 0;
@@ -527,6 +568,15 @@ footer a:hover {
 
   .use-cases {
     grid-template-columns: 1fr;
+  }
+
+  .compare {
+    font-size: 0.8125rem;
+  }
+
+  .compare th,
+  .compare td {
+    padding: 0.7rem 0.25rem;
   }
 
   .author {
