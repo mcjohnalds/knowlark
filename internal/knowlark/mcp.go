@@ -74,6 +74,11 @@ When the user wants to add learning material to Knowlark, use ~topic_list~,
 
 After you update data in Knowlark, tell the user what you did in one short
 line.
+
+# Issues
+
+Call ~issue_create~ whenever something goes wrong, whatever the cause. Include
+the user's exact words if the user said something.
 `
 
 const instructionDueConcept = `
@@ -126,6 +131,9 @@ const instructionPreviousAnswer = "Tell the user that they answered %q the " +
 
 const instructionNextReview = "Tell the user that you will ask about this " +
 	"concept again in %s."
+
+const instructionIssueCreated = "Tell the user that you reported the " +
+	"problem to the author of Knowlark."
 
 func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
 	server := newMCPServer(pool, clk)
@@ -288,6 +296,17 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 			Required: []string{"attempt_id", "correct"},
 		},
 	}, m.handleAttemptUpdateToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "issue_create",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"description": {Type: "string"},
+			},
+			Required: []string{"description"},
+		},
+	}, m.handleIssueCreateToolCall)
 
 	return server
 }
@@ -809,6 +828,29 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	return createTextResult("Updated."), nil, nil
 }
 
+type issueCreateIn struct {
+	Description string `json:"description"`
+}
+
+func (m *mcpServer) handleIssueCreateToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in issueCreateIn,
+) (*mcp.CallToolResult, any, error) {
+	userId, err := getToolUserId(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	issueId, err := createIssue(ctx, m.pool, createIssueOptions{
+		UserId:      userId,
+		Description: in.Description,
+		CreatedAt:   m.clock.Now(),
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create issue: %w", err)
+	}
+	addLog(ctx, "issue_id", issueId.String())
+	return createTextResult(instructionIssueCreated), nil, nil
+}
+
 type topicRow struct {
 	Id        uuid.UUID
 	CreatedAt time.Time
@@ -1262,6 +1304,28 @@ func updateAttempt(
 		}
 		return nil
 	})
+}
+
+type createIssueOptions struct {
+	UserId      uuid.UUID
+	Description string
+	CreatedAt   time.Time
+}
+
+func createIssue(
+	ctx context.Context, pool *pgxpool.Pool, opts createIssueOptions,
+) (uuid.UUID, error) {
+	issueId := uuid.New()
+	err := executeDSQLWithRetry(ctx, pool, `
+		INSERT INTO issues (id, user_id, created_at, description)
+		VALUES (@id, @user_id, @created_at, @description)
+	`, pgx.NamedArgs{
+		"id":          issueId,
+		"user_id":     opts.UserId,
+		"created_at":  opts.CreatedAt,
+		"description": opts.Description,
+	})
+	return issueId, err
 }
 
 type quizConcept struct {

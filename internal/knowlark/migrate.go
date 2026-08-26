@@ -44,6 +44,7 @@ func MigrateDSQL(
 		// Old migrations removed after compaction.
 		{version: 12, run: runDSQLMigration12},
 		{version: 13, run: runDSQLMigration13},
+		{version: 14, run: runDSQLMigration14},
 	}
 	for _, m := range ms {
 		if m.version <= current {
@@ -177,6 +178,25 @@ func runDSQLMigration13(
 	})
 	if err != nil {
 		return fmt.Errorf("add the answer column: %w", err)
+	}
+	return nil
+}
+
+func runDSQLMigration14(
+	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
+	opts MigrateDSQLOptions,
+) error {
+	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+		CREATE TABLE IF NOT EXISTS issues (
+			id          uuid        NOT NULL,
+			user_id     uuid        NOT NULL,
+			created_at  timestamptz NOT NULL,
+			description text        NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`})
+	if err != nil {
+		return fmt.Errorf("create the issues table: %w", err)
 	}
 	return nil
 }

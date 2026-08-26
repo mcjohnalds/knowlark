@@ -210,6 +210,8 @@ func deleteUser(
 		`, `
 			DELETE FROM topics WHERE user_id = @user_id
 		`, `
+			DELETE FROM issues WHERE user_id = @user_id
+		`, `
 			DELETE FROM authorization_codes WHERE user_id = @user_id
 		`, `
 			DELETE FROM refresh_grants WHERE user_id = @user_id

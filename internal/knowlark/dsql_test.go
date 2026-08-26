@@ -191,6 +191,14 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = createIssue(ctx, pool, createIssueOptions{
+		UserId:      rows.userId,
+		Description: "description",
+		CreatedAt:   clock.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return rows
 }
 
@@ -212,6 +220,7 @@ func checkUserRows(t *testing.T, what string, rows testUserRows, want int) {
 		{table: "authorization_codes", column: "user_id", value: userId},
 		{table: "refresh_grants", column: "user_id", value: userId},
 		{table: "topics", column: "user_id", value: userId},
+		{table: "issues", column: "user_id", value: userId},
 		{
 			table:  "concepts",
 			column: "topic_id",
