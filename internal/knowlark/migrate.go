@@ -40,22 +40,23 @@ func MigrateDSQL(
 		return err
 	}
 
+	m := &dsqlMigrator{pool: pool, log: log, opts: opts}
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
-		{version: 12, run: runDSQLMigration12},
-		{version: 13, run: runDSQLMigration13},
-		{version: 14, run: runDSQLMigration14},
-		{version: 15, run: runDSQLMigration15},
-		{version: 16, run: runDSQLMigration16},
+		{version: 12, run: m.runMigration12},
+		{version: 13, run: m.runMigration13},
+		{version: 14, run: m.runMigration14},
+		{version: 15, run: m.runMigration15},
+		{version: 16, run: m.runMigration16},
 	}
-	for _, m := range ms {
-		if m.version <= current {
+	for _, mig := range ms {
+		if mig.version <= current {
 			continue
 		}
-		if err := m.run(ctx, pool, log, opts); err != nil {
-			return fmt.Errorf("dsqlMigration %d: %w", m.version, err)
+		if err := mig.run(ctx); err != nil {
+			return fmt.Errorf("dsqlMigration %d: %w", mig.version, err)
 		}
-		if err := writeDSQLVersion(ctx, pool, log, m.version); err != nil {
+		if err := writeDSQLVersion(ctx, pool, log, mig.version); err != nil {
 			return err
 		}
 	}
@@ -64,16 +65,17 @@ func MigrateDSQL(
 
 type dsqlMigration struct {
 	version int
-	run     func(
-		context.Context, *pgxpool.Pool, *slog.Logger, MigrateDSQLOptions,
-	) error
+	run     func(context.Context) error
 }
 
-func runDSQLMigration12(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts MigrateDSQLOptions,
-) error {
-	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+type dsqlMigrator struct {
+	pool *pgxpool.Pool
+	log  *slog.Logger
+	opts MigrateDSQLOptions
+}
+
+func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
 			id            uuid        NOT NULL,
 			email_address text        NOT NULL,
@@ -154,28 +156,20 @@ func runDSQLMigration12(
 	if err != nil {
 		return fmt.Errorf("create tables: %w", err)
 	}
-	if opts.SkipIndexes {
-		return nil
-	}
-	err = createDSQLIndex(
-		ctx, pool, log, "topics_user_id_idx", "topics (user_id)")
+	err = m.createIndex(ctx, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
 		return err
 	}
-	err = createDSQLIndex(
-		ctx, pool, log, "concepts_topic_id_idx", "concepts (topic_id)")
+	err = m.createIndex(ctx, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
 	}
-	return createDSQLIndex(
-		ctx, pool, log, "attempts_concept_id_idx", "attempts (concept_id)")
+	return m.createIndex(
+		ctx, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
-func runDSQLMigration13(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts MigrateDSQLOptions,
-) error {
-	err := executeDSQLDDLWithRetry(ctx, pool, []string{
+func (m *dsqlMigrator) runMigration13(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
 		"ALTER TABLE attempts ADD COLUMN IF NOT EXISTS answer text",
 	})
 	if err != nil {
@@ -184,11 +178,8 @@ func runDSQLMigration13(
 	return nil
 }
 
-func runDSQLMigration14(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts MigrateDSQLOptions,
-) error {
-	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+func (m *dsqlMigrator) runMigration14(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
 		CREATE TABLE IF NOT EXISTS issues (
 			id          uuid        NOT NULL,
 			user_id     uuid        NOT NULL,
@@ -203,11 +194,8 @@ func runDSQLMigration14(
 	return nil
 }
 
-func runDSQLMigration15(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts MigrateDSQLOptions,
-) error {
-	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+func (m *dsqlMigrator) runMigration15(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
 		CREATE TABLE IF NOT EXISTS spent_challenges (
 			id         uuid        NOT NULL,
 			nonce      text        NOT NULL,
@@ -219,18 +207,12 @@ func runDSQLMigration15(
 	if err != nil {
 		return fmt.Errorf("create spent_challenges: %w", err)
 	}
-	if opts.SkipIndexes {
-		return nil
-	}
-	return createDSQLIndex(ctx, pool, log,
+	return m.createIndex(ctx,
 		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
 }
 
-func runDSQLMigration16(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	opts MigrateDSQLOptions,
-) error {
-	err := executeDSQLDDLWithRetry(ctx, pool, []string{`
+func (m *dsqlMigrator) runMigration16(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
 		CREATE TABLE IF NOT EXISTS one_time_password_sends (
 			id            uuid        NOT NULL,
 			email_address text        NOT NULL,
@@ -243,24 +225,23 @@ func runDSQLMigration16(
 	if err != nil {
 		return fmt.Errorf("create one_time_password_sends: %w", err)
 	}
-	if opts.SkipIndexes {
-		return nil
-	}
-	return createDSQLIndex(ctx, pool, log,
+	return m.createIndex(ctx,
 		"one_time_password_sends_expires_at_idx",
 		"one_time_password_sends (expires_at)")
 }
 
-func createDSQLIndex(
-	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
-	name string, target string,
+func (m *dsqlMigrator) createIndex(
+	ctx context.Context, name string, target string,
 ) error {
+	if m.opts.SkipIndexes {
+		return nil
+	}
 	stmt := fmt.Sprintf(
 		"CREATE INDEX ASYNC IF NOT EXISTS %s ON %s", name, target)
 
 	var job *string
 	err := occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
-		rows, err := pool.Query(ctx, stmt)
+		rows, err := m.pool.Query(ctx, stmt)
 		if err != nil {
 			return err
 		}
@@ -277,12 +258,12 @@ func createDSQLIndex(
 	if job == nil {
 		return nil
 	}
-	log.InfoContext(ctx, "waiting for an index build",
+	m.log.InfoContext(ctx, "waiting for an index build",
 		"index", name, "job", *job)
 
 	var built bool
 	err = occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
-		rows, err := pool.Query(ctx, "CALL sys.wait_for_job(@job)",
+		rows, err := m.pool.Query(ctx, "CALL sys.wait_for_job(@job)",
 			pgx.NamedArgs{"job": *job})
 		if err != nil {
 			return err
@@ -297,7 +278,7 @@ func createDSQLIndex(
 		return nil
 	}
 	drop := "DROP INDEX " + pgx.Identifier{name}.Sanitize()
-	if err := executeDSQLWithRetry(ctx, pool, drop); err != nil {
+	if err := executeDSQLWithRetry(ctx, m.pool, drop); err != nil {
 		return fmt.Errorf(
 			"drop invalid index %s: %w",
 			name, err)
