@@ -482,6 +482,26 @@ footer a:hover {
   max-width: 100%;
 }
 
+.faq {
+  margin: 0;
+  max-width: 40rem;
+}
+
+.faq dt {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.faq dd {
+  color: var(--muted);
+  margin: 0 0 1.5rem;
+  text-wrap: pretty;
+}
+
+.faq dd:last-child {
+  margin-bottom: 0;
+}
+
 .plans {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
