@@ -166,8 +166,13 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 	}, m.handleQuizNextToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "topic_list",
-		InputSchema: &jsonschema.Schema{Type: "object"},
+		Name: "topic_list",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"deleted": {Type: "boolean"},
+			},
+		},
 	}, m.handleTopicListToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -202,21 +207,11 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 				"name":      {Type: "string"},
 				"content":   {Type: "string"},
 				"exhausted": {Type: "boolean"},
-			},
-			Required: []string{"topic_id", "name", "content", "exhausted"},
-		},
-	}, m.handleTopicUpdateToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_delete",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
+				"deleted":   {Type: "boolean"},
 			},
 			Required: []string{"topic_id"},
 		},
-	}, m.handleTopicDeleteToolCall)
+	}, m.handleTopicUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_create",
@@ -361,7 +356,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 	) (quizState, error) {
 		var state quizState
 		var err error
-		state.Topics, err = selectTopics(ctx, tx, userId)
+		state.Topics, err = selectTopics(ctx, tx, userId, false)
 		if err != nil {
 			return quizState{}, fmt.Errorf("select topics: %w", err)
 		}
@@ -418,7 +413,9 @@ func (m *mcpServer) handleQuizNextToolCall(
 		formatInstruction(instructionResting, nil)), nil, nil
 }
 
-type topicListIn struct{}
+type topicListIn struct {
+	Deleted *bool `json:"deleted,omitempty"`
+}
 
 type topicListOutTopic struct {
 	TopicId   string `json:"topic_id"`
@@ -431,13 +428,14 @@ type topicListOut struct {
 }
 
 func (m *mcpServer) handleTopicListToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, _ topicListIn,
+	ctx context.Context, req *mcp.CallToolRequest, in topicListIn,
 ) (*mcp.CallToolResult, any, error) {
+	deleted := in.Deleted != nil && *in.Deleted
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	topics, err := listTopics(ctx, m.pool, userId)
+	topics, err := listTopics(ctx, m.pool, userId, deleted)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
@@ -464,6 +462,7 @@ type topicGetOut struct {
 	Name      string `json:"name"`
 	Content   string `json:"content"`
 	Exhausted bool   `json:"exhausted"`
+	Deleted   bool   `json:"deleted"`
 }
 
 func (m *mcpServer) handleTopicGetToolCall(
@@ -488,6 +487,7 @@ func (m *mcpServer) handleTopicGetToolCall(
 		Name:      topic.Name,
 		Content:   topic.Content,
 		Exhausted: topic.Exhausted,
+		Deleted:   topic.Deleted,
 	})), nil, nil
 }
 
@@ -529,17 +529,23 @@ func (m *mcpServer) handleTopicCreateToolCall(
 }
 
 type topicUpdateIn struct {
-	TopicId   string `json:"topic_id"`
-	Name      string `json:"name"`
-	Content   string `json:"content"`
-	Exhausted bool   `json:"exhausted"`
+	TopicId   string  `json:"topic_id"`
+	Name      *string `json:"name,omitempty"`
+	Content   *string `json:"content,omitempty"`
+	Exhausted *bool   `json:"exhausted,omitempty"`
+	Deleted   *bool   `json:"deleted,omitempty"`
 }
 
 func (m *mcpServer) handleTopicUpdateToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
-	addLog(ctx, "exhausted", in.Exhausted)
+	if in.Exhausted != nil {
+		addLog(ctx, "exhausted", *in.Exhausted)
+	}
+	if in.Deleted != nil {
+		addLog(ctx, "deleted", *in.Deleted)
+	}
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -554,34 +560,12 @@ func (m *mcpServer) handleTopicUpdateToolCall(
 		Name:      in.Name,
 		Content:   in.Content,
 		Exhausted: in.Exhausted,
+		Deleted:   in.Deleted,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("update topic: %w", err)
 	}
 	return createTextResult("Updated topic."), nil, nil
-}
-
-type topicDeleteIn struct {
-	TopicId string `json:"topic_id"`
-}
-
-func (m *mcpServer) handleTopicDeleteToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in topicDeleteIn,
-) (*mcp.CallToolResult, any, error) {
-	addLog(ctx, "topic_id", in.TopicId)
-	userId, err := getToolUserId(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	topicId, err := uuid.Parse(in.TopicId)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse topic id: %w", err)
-	}
-	err = deleteTopic(ctx, m.pool, userId, topicId)
-	if err != nil {
-		return nil, nil, fmt.Errorf("delete topic: %w", err)
-	}
-	return createTextResult("Deleted."), nil, nil
 }
 
 type conceptCreateIn struct {
@@ -859,22 +843,22 @@ type topicRow struct {
 }
 
 func selectTopics(
-	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
+	ctx context.Context, tx pgx.Tx, userId uuid.UUID, deleted bool,
 ) ([]topicRow, error) {
 	return queryStructs[topicRow](ctx, tx, `
 		SELECT id, created_at, name, exhausted FROM topics
-		WHERE user_id = @user_id
+		WHERE user_id = @user_id AND coalesce(deleted, false) = @deleted
 		ORDER BY id
-	`, pgx.NamedArgs{"user_id": userId})
+	`, pgx.NamedArgs{"user_id": userId, "deleted": deleted})
 }
 
 func listTopics(
-	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
+	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, deleted bool,
 ) ([]topicRow, error) {
 	return withDSQLTransactionResult(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) ([]topicRow, error) {
-		return selectTopics(ctx, tx, userId)
+		return selectTopics(ctx, tx, userId, deleted)
 	})
 }
 
@@ -883,6 +867,7 @@ type getTopicResult struct {
 	Name      string
 	Content   string
 	Exhausted bool
+	Deleted   bool
 }
 
 func getTopic(
@@ -892,7 +877,10 @@ func getTopic(
 		ctx context.Context, tx pgx.Tx,
 	) (getTopicResult, error) {
 		topic, err := queryExactlyOneStruct[getTopicResult](ctx, tx, `
-			SELECT created_at, name, content, exhausted FROM topics
+			SELECT
+				created_at, name, content, exhausted,
+				coalesce(deleted, false) AS deleted
+			FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"topic_id": topicId,
@@ -914,8 +902,10 @@ func createTopic(
 ) (uuid.UUID, error) {
 	topicId := uuid.New()
 	err := executeDSQLWithRetry(ctx, pool, `
-		INSERT INTO topics (id, user_id, created_at, name, content, exhausted)
-		VALUES (@id, @user_id, @created_at, @name, @content, false)
+		INSERT INTO topics (
+			id, user_id, created_at, name, content, exhausted, deleted
+		)
+		VALUES (@id, @user_id, @created_at, @name, @content, false, false)
 	`, pgx.NamedArgs{
 		"id":         topicId,
 		"user_id":    opts.UserId,
@@ -929,9 +919,10 @@ func createTopic(
 type updateTopicOptions struct {
 	UserId    uuid.UUID
 	TopicId   uuid.UUID
-	Name      string
-	Content   string
-	Exhausted bool
+	Name      *string
+	Content   *string
+	Exhausted *bool
+	Deleted   *bool
 }
 
 func updateTopic(
@@ -943,14 +934,17 @@ func updateTopic(
 		tag, err := tx.Exec(ctx, `
 			UPDATE topics
 			SET
-				name = @name,
-				content = @content,
-				exhausted = @exhausted AND content = @content
+				name = coalesce(@name, name),
+				content = coalesce(@content, content),
+				exhausted = coalesce(@exhausted, exhausted)
+					AND coalesce(@content, content) = content,
+				deleted = coalesce(@deleted, deleted, false)
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
 			"name":      opts.Name,
 			"content":   opts.Content,
 			"exhausted": opts.Exhausted,
+			"deleted":   opts.Deleted,
 			"topic_id":  opts.TopicId,
 			"user_id":   opts.UserId,
 		})
@@ -961,31 +955,6 @@ func updateTopic(
 			return errors.New("unknown topic")
 		}
 		return nil
-	})
-}
-
-func deleteTopic(
-	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
-) error {
-	return withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
-			return fmt.Errorf("check topic exists: %w", err)
-		}
-		concepts, err := queryRows[uuid.UUID](ctx, tx,
-			"SELECT id FROM concepts WHERE topic_id = @topic_id",
-			pgx.NamedArgs{"topic_id": topicId})
-		if err != nil {
-			return fmt.Errorf("select concepts: %w", err)
-		}
-		if err := deleteConcepts(ctx, tx, concepts); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx,
-			"DELETE FROM topics WHERE id = @topic_id",
-			pgx.NamedArgs{"topic_id": topicId})
-		return err
 	})
 }
 
@@ -1347,7 +1316,7 @@ func selectQuizConcepts(
 		SELECT c.id, c.topic_id, c.name
 		FROM concepts c
 		JOIN topics t ON t.id = c.topic_id
-		WHERE t.user_id = @user_id
+		WHERE t.user_id = @user_id AND NOT coalesce(t.deleted, false)
 		ORDER BY c.id
 	`, pgx.NamedArgs{"user_id": userId})
 }

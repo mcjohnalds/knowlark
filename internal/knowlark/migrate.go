@@ -49,6 +49,7 @@ func MigrateDSQL(
 		{version: 15, run: m.runMigration15},
 		{version: 16, run: m.runMigration16},
 		{version: 17, run: m.runMigration17},
+		{version: 18, run: m.runMigration18},
 	}
 	for _, mig := range ms {
 		if mig.version <= current {
@@ -244,6 +245,16 @@ func (m *dsqlMigrator) runMigration17(ctx context.Context) error {
 	`})
 	if err != nil {
 		return fmt.Errorf("create email_sends: %w", err)
+	}
+	return nil
+}
+
+func (m *dsqlMigrator) runMigration18(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
+		"ALTER TABLE topics ADD COLUMN IF NOT EXISTS deleted boolean",
+	})
+	if err != nil {
+		return fmt.Errorf("add the deleted column: %w", err)
 	}
 	return nil
 }

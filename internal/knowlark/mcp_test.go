@@ -226,19 +226,19 @@ func getTestTopic(
 
 func exhaustTopic(t *testing.T, cs *mcp.ClientSession, topicId string) {
 	t.Helper()
-	var topic struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
-	}
-	body := getTestTopic(t, cs, topicId)
-	if err := json.Unmarshal([]byte(body), &topic); err != nil {
-		t.Fatalf("topic get = %s: %v", body, err)
-	}
 	callTool(t, cs, "topic_update", map[string]any{
 		"topic_id":  topicId,
-		"name":      topic.Name,
-		"content":   topic.Content,
 		"exhausted": true,
+	})
+}
+
+func deleteTopic(
+	t *testing.T, cs *mcp.ClientSession, topicId string, deleted bool,
+) {
+	t.Helper()
+	callTool(t, cs, "topic_update", map[string]any{
+		"topic_id": topicId,
+		"deleted":  deleted,
 	})
 }
 
@@ -267,11 +267,6 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 				"exhausted": false,
 			},
 			want: "update topic",
-		},
-		{
-			tool: "topic_delete",
-			args: map[string]any{"topic_id": topicId},
-			want: "delete topic",
 		},
 		{
 			tool: "concept_create",
@@ -866,34 +861,72 @@ func TestAttemptTools(t *testing.T) {
 	}
 }
 
-func TestTopicDeleteRemovesConceptsAndAttempts(t *testing.T) {
+func TestTopicDeleteKeepsConceptsAndAttempts(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
-	topicId, _ := createTestTopic(t, cs, "t", "c")
+	topicId, createdAt := createTestTopic(t, cs, "t", "c")
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
 	attemptId, _ := createTestAttempt(t, cs, conceptId, true)
 
-	if got := resultText(t, callTool(t, cs, "topic_delete",
-		map[string]any{"topic_id": topicId})); got != "Deleted." {
-		t.Fatalf("topic delete = %q", got)
+	deleteTopic(t, cs, topicId, true)
+
+	if n := countRows(t, "concepts", "id", conceptId); n != 1 {
+		t.Errorf("deleting left %d concept rows, want 1", n)
 	}
+	if n := countRows(t, "attempts", "id", attemptId); n != 1 {
+		t.Errorf("deleting left %d attempt rows, want 1", n)
+	}
+
 	got := resultText(t, callTool(t, cs, "topic_list", nil))
 	want := marshalJSON(topicListOut{Topics: []topicListOutTopic{}})
 	if got != want {
-		t.Errorf("topic list = %s, want no topics", got)
-	}
-	if n := countRows(t, "concepts", "id", conceptId); n != 0 {
-		t.Errorf("the topic left %d concept rows", n)
-	}
-	if n := countRows(t, "attempts", "id", attemptId); n != 0 {
-		t.Errorf("the topic left %d attempt rows", n)
+		t.Errorf("topic list = %s, want no active topics", got)
 	}
 
-	expectToolError(t, cs, toolCase{
-		tool: "topic_delete",
-		args: map[string]any{"topic_id": topicId},
-		want: "delete topic",
+	got = resultText(t, callTool(t, cs, "topic_list",
+		map[string]any{"deleted": true}))
+	want = marshalJSON(topicListOut{Topics: []topicListOutTopic{
+		{TopicId: topicId, CreatedAt: createdAt, Name: "t"},
+	}})
+	if got != want {
+		t.Errorf("deleted topic list = %s, want %s", got, want)
+	}
+
+	if got := quizNext(t, cs); !strings.Contains(
+		got, "The user has no learning material.") {
+		t.Errorf("quiz next = %q, want it to skip the deleted topic", got)
+	}
+
+	deleteTopic(t, cs, topicId, false)
+
+	if got := quizNext(t, cs); !strings.Contains(got, topicId) {
+		t.Errorf("quiz next = %q, want the topic %s back", got, topicId)
+	}
+}
+
+func TestTopicUpdateChangesOnlyTheFieldsYouPass(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	topicId, createdAt := createTestTopic(t, cs, "Chargebacks", "Issuers...")
+	exhaustTopic(t, cs, topicId)
+	deleteTopic(t, cs, topicId, true)
+
+	callTool(t, cs, "topic_update", map[string]any{
+		"topic_id": topicId,
+		"name":     "Chargeback fees",
 	})
+
+	want := marshalJSON(topicGetOut{
+		TopicId:   topicId,
+		CreatedAt: createdAt,
+		Name:      "Chargeback fees",
+		Content:   "Issuers...",
+		Exhausted: true,
+		Deleted:   true,
+	})
+	if got := getTestTopic(t, cs, topicId); got != want {
+		t.Fatalf("topic get = %s, want %s", got, want)
+	}
 }
 
 func TestConceptDeleteRemovesAttempts(t *testing.T) {
