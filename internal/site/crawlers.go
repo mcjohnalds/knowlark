@@ -30,9 +30,13 @@ var crawlablePaths = []string{
 	"/sitemap.xml",
 }
 
-func RenderRobots(baseURL string) []byte {
+func RenderRobots(baseURL string, enableIndexing bool) []byte {
 	var b strings.Builder
 	b.WriteString("User-agent: *\n")
+	if !enableIndexing {
+		b.WriteString("Disallow: /\n")
+		return []byte(b.String())
+	}
 	for _, path := range indexablePaths {
 		if path == "/" {
 			b.WriteString("Allow: /$\n")
@@ -58,14 +62,16 @@ type sitemapURLSet struct {
 	Locations []sitemapLocation `xml:"url"`
 }
 
-func RenderSitemap(baseURL string) ([]byte, error) {
+func RenderSitemap(baseURL string, enableIndexing bool) ([]byte, error) {
 	set := sitemapURLSet{
 		Namespace: "http://www.sitemaps.org/schemas/sitemap/0.9",
 	}
-	for _, path := range indexablePaths {
-		set.Locations = append(
-			set.Locations, sitemapLocation{Loc: baseURL + path},
-		)
+	if enableIndexing {
+		for _, path := range indexablePaths {
+			set.Locations = append(
+				set.Locations, sitemapLocation{Loc: baseURL + path},
+			)
+		}
 	}
 	body, err := xml.MarshalIndent(set, "", "  ")
 	if err != nil {

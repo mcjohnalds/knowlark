@@ -35,6 +35,53 @@ func TestPublicPageCanonical(t *testing.T) {
 	}
 }
 
+func TestPublicPagesFollowTheIndexingSetting(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		enableIndexing bool
+		want           string
+	}{
+		{enableIndexing: true, want: "index"},
+		{enableIndexing: false, want: "noindex"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			t.Parallel()
+			s := &siteServer{
+				baseURL:        "https://knowlark.example",
+				enableIndexing: c.enableIndexing,
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", s.handleSite)
+			mux.HandleFunc("GET /terms", s.handleTerms)
+			mux.HandleFunc("GET /privacy", s.handlePrivacy)
+
+			for _, path := range []string{"/", "/terms", "/privacy"} {
+				res := httptest.NewRecorder()
+				mux.ServeHTTP(
+					res, httptest.NewRequest(http.MethodGet, path, nil),
+				)
+				want := `<meta name="robots" content="` + c.want + `" />`
+				if !strings.Contains(res.Body.String(), want) {
+					t.Errorf("%s does not contain %s", path, want)
+				}
+			}
+		})
+	}
+}
+
+func TestNoIndexHeaderIsSent(t *testing.T) {
+	t.Parallel()
+	h := withNoIndexHeaderMiddleware(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/", nil))
+	got := res.Header().Get("X-Robots-Tag")
+	if got != "noindex, nofollow" {
+		t.Errorf("X-Robots-Tag = %q", got)
+	}
+}
+
 func TestAssetsAreServed(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)

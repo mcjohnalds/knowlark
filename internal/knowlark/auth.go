@@ -70,21 +70,23 @@ var (
 )
 
 type ServerConfig struct {
-	baseURL     string
-	fromAddress string
-	signingKey  []byte
-	fetch       *http.Client
-	clock       clock
+	baseURL        string
+	fromAddress    string
+	enableIndexing bool
+	signingKey     []byte
+	fetch          *http.Client
+	clock          clock
 }
 
 func LoadServerConfig(
 	ctx context.Context, awsCfg aws.Config,
 ) (*ServerConfig, error) {
 	cfg := &ServerConfig{
-		baseURL:     strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
-		fromAddress: os.Getenv("EMAIL_FROM_ADDRESS"),
-		fetch:       newSafeHTTPClient(),
-		clock:       systemClock{},
+		baseURL:        strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
+		fromAddress:    os.Getenv("EMAIL_FROM_ADDRESS"),
+		enableIndexing: os.Getenv("ENABLE_INDEXING") == "true",
+		fetch:          newSafeHTTPClient(),
+		clock:          systemClock{},
 	}
 	secretId := os.Getenv("SIGNING_KEY_SECRET_ID")
 	if cfg.baseURL == "" || cfg.fromAddress == "" || secretId == "" {

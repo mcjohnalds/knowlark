@@ -110,8 +110,16 @@ func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 type siteServer struct {
-	baseURL string
-	clock   clock
+	baseURL        string
+	enableIndexing bool
+	clock          clock
+}
+
+func (s *siteServer) chooseRobots() string {
+	if s.enableIndexing {
+		return "index"
+	}
+	return "noindex"
 }
 
 func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +135,7 @@ func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
 	page, err := site.RenderIndex(site.Route{
 		BaseURL: s.baseURL,
 		Path:    "/",
-		Robots:  "index",
+		Robots:  s.chooseRobots(),
 	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
@@ -149,7 +157,7 @@ func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
 	page, err := site.RenderTerms(site.Route{
 		BaseURL: s.baseURL,
 		Path:    "/terms",
-		Robots:  "index",
+		Robots:  s.chooseRobots(),
 	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
@@ -171,7 +179,7 @@ func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	page, err := site.RenderPrivacy(site.Route{
 		BaseURL: s.baseURL,
 		Path:    "/privacy",
-		Robots:  "index",
+		Robots:  s.chooseRobots(),
 	})
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
@@ -192,11 +200,11 @@ func (s *siteServer) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 func (s *siteServer) handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", publicCacheControl)
-	w.Write(site.RenderRobots(s.baseURL))
+	w.Write(site.RenderRobots(s.baseURL, s.enableIndexing))
 }
 
 func (s *siteServer) handleSitemap(w http.ResponseWriter, r *http.Request) {
-	sitemap, err := site.RenderSitemap(s.baseURL)
+	sitemap, err := site.RenderSitemap(s.baseURL, s.enableIndexing)
 	if err != nil {
 		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{

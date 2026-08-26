@@ -24,7 +24,11 @@ func NewMux(
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	s := &siteServer{baseURL: cfg.baseURL, clock: cfg.clock}
+	s := &siteServer{
+		baseURL:        cfg.baseURL,
+		enableIndexing: cfg.enableIndexing,
+		clock:          cfg.clock,
+	}
 	mux.HandleFunc("/", s.handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
 	mux.HandleFunc("/inter.woff2", handleFont)
@@ -57,9 +61,20 @@ func NewMux(
 		)),
 	)
 
-	return withLogRequestMiddleware(log, withSecurityHeadersMiddleware(
-		a.withAuthenticateMiddleware(mux),
-	))
+	var handler http.Handler = a.withAuthenticateMiddleware(mux)
+	if !cfg.enableIndexing {
+		handler = withNoIndexHeaderMiddleware(handler)
+	}
+	return withLogRequestMiddleware(
+		log, withSecurityHeadersMiddleware(handler),
+	)
+}
+
+func withNoIndexHeaderMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		next.ServeHTTP(w, r)
+	})
 }
 
 const contentSecurityPolicy = "script-src 'self'; " +

@@ -7,7 +7,7 @@ import (
 )
 
 func TestRobotsLetsCrawlersReadEveryPublicPage(t *testing.T) {
-	robots := string(RenderRobots(testBaseURL))
+	robots := string(RenderRobots(testBaseURL, true))
 	for _, line := range []string{
 		"User-agent: *\n",
 		"Allow: /$\n",
@@ -21,14 +21,14 @@ func TestRobotsLetsCrawlersReadEveryPublicPage(t *testing.T) {
 }
 
 func TestRobotsLetsCrawlersReadTheOpenGraphImage(t *testing.T) {
-	robots := string(RenderRobots(testBaseURL))
+	robots := string(RenderRobots(testBaseURL, true))
 	if !strings.Contains(robots, "Allow: /og-image.png\n") {
 		t.Error("robots.txt blocks the Open Graph image")
 	}
 }
 
 func TestRobotsLetsCrawlersReadTheSitemapAndTheGuide(t *testing.T) {
-	robots := string(RenderRobots(testBaseURL))
+	robots := string(RenderRobots(testBaseURL, true))
 	for _, line := range []string{
 		"Allow: /sitemap.xml\n",
 		"Allow: /llms.txt\n",
@@ -40,7 +40,7 @@ func TestRobotsLetsCrawlersReadTheSitemapAndTheGuide(t *testing.T) {
 }
 
 func TestRobotsBlocksEveryOtherPath(t *testing.T) {
-	robots := string(RenderRobots(testBaseURL))
+	robots := string(RenderRobots(testBaseURL, true))
 	if !strings.Contains(robots, "Disallow: /\n") {
 		t.Fatal("robots.txt has no Disallow: /")
 	}
@@ -55,15 +55,22 @@ func TestRobotsBlocksEveryOtherPath(t *testing.T) {
 }
 
 func TestRobotsPointsAtTheSitemap(t *testing.T) {
-	robots := string(RenderRobots(testBaseURL))
+	robots := string(RenderRobots(testBaseURL, true))
 	want := "Sitemap: " + testBaseURL + "/sitemap.xml\n"
 	if !strings.Contains(robots, want) {
 		t.Errorf("robots.txt has no %q", want)
 	}
 }
 
+func TestRobotsBlocksEveryPathWhenIndexingIsOff(t *testing.T) {
+	robots := string(RenderRobots(testBaseURL, false))
+	if robots != "User-agent: *\nDisallow: /\n" {
+		t.Errorf("robots.txt = %q", robots)
+	}
+}
+
 func TestSitemapListsEveryPublicPage(t *testing.T) {
-	sitemap, err := RenderSitemap(testBaseURL)
+	sitemap, err := RenderSitemap(testBaseURL, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +86,7 @@ func TestSitemapListsEveryPublicPage(t *testing.T) {
 }
 
 func TestSitemapUsesTheSitemapSchema(t *testing.T) {
-	sitemap, err := RenderSitemap(testBaseURL)
+	sitemap, err := RenderSitemap(testBaseURL, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +102,7 @@ func TestSitemapUsesTheSitemapSchema(t *testing.T) {
 }
 
 func TestSitemapLeavesOutPrivatePages(t *testing.T) {
-	sitemap, err := RenderSitemap(testBaseURL)
+	sitemap, err := RenderSitemap(testBaseURL, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +110,16 @@ func TestSitemapLeavesOutPrivatePages(t *testing.T) {
 		if strings.Contains(string(sitemap), testBaseURL+path) {
 			t.Errorf("the sitemap lists %s", path)
 		}
+	}
+}
+
+func TestSitemapIsEmptyWhenIndexingIsOff(t *testing.T) {
+	sitemap, err := RenderSitemap(testBaseURL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sitemap), "<loc>") {
+		t.Errorf("the sitemap lists a page: %s", sitemap)
 	}
 }
 
