@@ -252,6 +252,50 @@ footer a:hover {
   border: 1px solid var(--line);
 }
 
+#start {
+  min-height: 100svh;
+}
+
+.prompt {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+}
+
+.prompt code {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: transform 0.1s;
+}
+
+.copy:active {
+  transform: scale(0.96);
+}
+
+.copy span {
+  min-width: 3.5rem;
+  text-align: left;
+}
+
+.copy .copied-icon,
+.copy.copied .copy-icon {
+  display: none;
+}
+
+.copy.copied .copied-icon {
+  display: block;
+}
+
 .chat {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -324,7 +368,7 @@ footer a:hover {
 
 .hero-chat {
   max-width: 40rem;
-  margin-bottom: 4rem;
+  margin: 2rem 0 4rem;
 }
 
 .steps {
@@ -577,6 +621,16 @@ footer a:hover {
 
   .use-cases {
     grid-template-columns: 1fr;
+  }
+
+  .prompt {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 1rem;
+  }
+
+  .prompt .copy {
+    justify-content: center;
   }
 
   .compare {

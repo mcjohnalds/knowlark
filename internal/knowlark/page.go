@@ -75,6 +75,10 @@ func handleSHA256Script(w http.ResponseWriter, r *http.Request) {
 	writeScript(w, site.SHA256Script)
 }
 
+func handleScript(w http.ResponseWriter, r *http.Request) {
+	writeScript(w, site.Script)
+}
+
 func writeScript(w http.ResponseWriter, script []byte) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", publicCacheControl)

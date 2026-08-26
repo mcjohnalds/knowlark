@@ -2,7 +2,9 @@ package site
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"strings"
@@ -19,6 +21,9 @@ var ProofOfWorkScript []byte
 
 //go:embed sha256.js
 var SHA256Script []byte
+
+//go:embed site.js
+var Script []byte
 
 //go:embed lark.svg
 var larkImage string
@@ -78,7 +83,15 @@ func parsePage(name string) *template.Template {
 	page = template.Must(
 		page.New("style").Parse("<style>" + styleSheet + "</style>"),
 	)
+	page = template.Must(page.New("script").Parse(
+		`<script src="` + scriptURL() + `" defer></script>`,
+	))
 	return template.Must(page.New("lark").Parse(larkImage))
+}
+
+func scriptURL() string {
+	sum := sha256.Sum256(Script)
+	return "/site.js?v=" + hex.EncodeToString(sum[:8])
 }
 
 var (
@@ -149,13 +162,20 @@ func executePage(t *template.Template, page pageData) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+type IndexPage struct {
+	Prompt string
+}
+
 func RenderIndex(route Route) ([]byte, error) {
 	return renderPage(indexTemplate, newHead(newHeadOptions{
 		route: route,
 		title: "Knowlark: spaced repetition study through your AI",
 		description: "Knowlark is an MCP server that lets your AI quiz " +
 			"you. It resurfaces what you learned just before you forget it.",
-	}), nil)
+	}), IndexPage{
+		Prompt: "Add the MCP server " + route.BaseURL + "/mcp and help me " +
+			"start studying.",
+	})
 }
 
 func RenderTerms(route Route) ([]byte, error) {
