@@ -57,6 +57,9 @@ const (
 	maxOneTimePasswordSends    = 5
 	oneTimePasswordSendWindow  = time.Hour
 
+	defaultMaxEmailSends = 100
+	emailSendWindow      = time.Hour
+
 	proofOfWorkLifetime    = 10 * time.Minute
 	proofOfWorkBits        = 16
 	maxProofOfWorkSolution = 32
@@ -74,6 +77,7 @@ var (
 type ServerConfig struct {
 	baseURL        string
 	fromAddress    string
+	maxEmailSends  int
 	enableIndexing bool
 	signingKey     []byte
 	fetch          *http.Client
@@ -86,6 +90,7 @@ func LoadServerConfig(
 	cfg := &ServerConfig{
 		baseURL:        strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
 		fromAddress:    os.Getenv("EMAIL_FROM_ADDRESS"),
+		maxEmailSends:  defaultMaxEmailSends,
 		enableIndexing: os.Getenv("ENABLE_INDEXING") == "true",
 		fetch:          newSafeHTTPClient(),
 		clock:          systemClock{},
@@ -653,6 +658,31 @@ func (a *authServer) handleSendOneTimePassword(
 			baseURL: a.cfg.baseURL,
 			status:  http.StatusTooManyRequests,
 			message: "too many one-time password sends",
+		})
+		return
+	}
+
+	allowed, err = reserveEmailSend(r.Context(), a.pool,
+		reserveEmailSendOptions{
+			EmailAddress: a.cfg.fromAddress,
+			MaxSends:     a.cfg.maxEmailSends,
+			Now:          a.cfg.clock.Now(),
+		})
+	if err != nil {
+		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusServiceUnavailable,
+			message: err.Error(),
+		})
+		return
+	}
+	if !allowed {
+		addLog(r.Context(), "error", "sent too many emails")
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: a.cfg.baseURL,
+			status:  http.StatusTooManyRequests,
+			message: "Not available right now. Try again later.",
 		})
 		return
 	}
@@ -1498,6 +1528,46 @@ func reserveOneTimePasswordSend(
 			return false, fmt.Errorf("count the send: %w", err)
 		}
 		return sends <= maxOneTimePasswordSends, nil
+	})
+}
+
+type reserveEmailSendOptions struct {
+	EmailAddress string
+	MaxSends     int
+	Now          time.Time
+}
+
+func reserveEmailSend(
+	ctx context.Context, pool *pgxpool.Pool, opts reserveEmailSendOptions,
+) (bool, error) {
+	return withDSQLTransactionResult(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (bool, error) {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM email_sends
+			WHERE email_address = @email_address AND expires_at <= @now
+		`, pgx.NamedArgs{
+			"email_address": opts.EmailAddress,
+			"now":           opts.Now,
+		})
+		if err != nil {
+			return false, fmt.Errorf("drop the stale send count: %w", err)
+		}
+		count, err := queryExactlyOneRow[int](ctx, tx, `
+			INSERT INTO email_sends (id, email_address, count, expires_at)
+			VALUES (@id, @email_address, 1, @expires_at)
+			ON CONFLICT (email_address) DO UPDATE SET
+				count = email_sends.count + 1
+			RETURNING count
+		`, pgx.NamedArgs{
+			"id":            uuid.New(),
+			"email_address": opts.EmailAddress,
+			"expires_at":    opts.Now.Add(emailSendWindow),
+		})
+		if err != nil {
+			return false, fmt.Errorf("count the email send: %w", err)
+		}
+		return count <= opts.MaxSends, nil
 	})
 }
 

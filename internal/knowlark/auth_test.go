@@ -203,7 +203,8 @@ func newTestSite(t *testing.T) *testSite {
 	s.clock = newTestClock()
 	s.cfg = &ServerConfig{
 		baseURL:        server.URL,
-		fromAddress:    "knowlark@example.com",
+		fromAddress:    uuid.NewString() + "@example.com",
+		maxEmailSends:  defaultMaxEmailSends,
 		enableIndexing: true,
 		signingKey:     []byte(randomToken()),
 		fetch:          s.docs.fetch,
@@ -952,6 +953,46 @@ func TestTheSendLimitLiftsAfterTheWindow(t *testing.T) {
 	readBody(t, s.verify(request, s.mail.readOneTimePassword(s.emailAddress)))
 	if !s.hasSession() {
 		t.Error("the send limit did not lift after the window")
+	}
+}
+
+func (s *testSite) askFromAnotherAddress(want int, what string) string {
+	s.t.Helper()
+	form := s.signInForm("/")
+	form.Set("email_address", uuid.NewString()+"@example.com")
+	return wantStatus(s.t, s.postForm("/login", form), want, what)
+}
+
+func TestTooManySendsOverallAreStopped(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.cfg.maxEmailSends = 2
+	s.askForOneTimePassword("/")
+	s.askFromAnotherAddress(http.StatusOK, "a send under the overall limit")
+
+	page := s.askFromAnotherAddress(
+		http.StatusTooManyRequests, "a send over the overall limit")
+	if strings.Contains(page, `name="one_time_password"`) {
+		t.Errorf("a blocked send still asked for a password: %s", page)
+	}
+	if got := s.mail.countAddresses(); got != 2 {
+		t.Errorf("Knowlark mailed %d addresses, want 2", got)
+	}
+}
+
+func TestTheOverallSendLimitLiftsAfterTheWindow(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.cfg.maxEmailSends = 1
+	s.askForOneTimePassword("/")
+	s.askFromAnotherAddress(
+		http.StatusTooManyRequests, "a send over the overall limit")
+
+	s.clock.advance(emailSendWindow)
+	request := s.askForOneTimePassword("/")
+	readBody(t, s.verify(request, s.mail.readOneTimePassword(s.emailAddress)))
+	if !s.hasSession() {
+		t.Error("the overall send limit did not lift after the window")
 	}
 }
 
