@@ -1,5 +1,5 @@
 output "site_url" {
-  value = local.site_url
+  value = local.base_url
 }
 
 output "distribution_id" {
@@ -7,11 +7,11 @@ output "distribution_id" {
 }
 
 output "mcp_url" {
-  value = "${local.site_url}/mcp"
+  value = "${local.base_url}/mcp"
 }
 
 output "sign_in_url" {
-  value = "${local.site_url}/sign-in"
+  value = "${local.base_url}/sign-in"
 }
 
 output "from_email_address" {

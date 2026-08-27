@@ -34,18 +34,15 @@ locals {
   prefix = "knowlark-${terraform.workspace}"
   domain = "${terraform.workspace}.knowlark.${local.zone_name}"
 
-  enable_cloudfront          = local.is_main
-  enable_public_function_url = !local.is_main
-  enable_force_destroy       = !local.is_main
-  secret_recovery_days       = local.is_main ? 30 : 0
-  enable_indexing            = false
+  enable_cloudfront    = local.is_main
+  enable_api_gateway   = !local.is_main
+  enable_force_destroy = !local.is_main
+  secret_recovery_days = local.is_main ? 30 : 0
+  enable_indexing      = false
 
   base_url     = "https://${local.domain}"
   from_address = "no-reply@${local.domain}"
   test_address = "test@${local.domain}"
-
-  function_url = trimsuffix(aws_lambda_function_url.api.function_url, "/")
-  site_url     = local.enable_cloudfront ? local.base_url : local.function_url
 
   build_dir = "${path.module}/../../build"
 
@@ -55,6 +52,14 @@ locals {
   signing_key = ephemeral.aws_secretsmanager_random_password.key.random_password
 
   validation = flatten(aws_acm_certificate.main[*].domain_validation_options)
+
+  api_validation = flatten(
+    aws_acm_certificate.api[*].domain_validation_options
+  )
+
+  api_endpoint = flatten(
+    aws_apigatewayv2_domain_name.api[*].domain_name_configuration
+  )
 
   dkim_tokens = aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens
 
@@ -287,18 +292,119 @@ resource "aws_lambda_function" "lambda" {
 
 resource "aws_lambda_function_url" "api" {
   function_name      = aws_lambda_function.lambda["api"].function_name
-  authorization_type = local.enable_public_function_url ? "NONE" : "AWS_IAM"
+  authorization_type = "AWS_IAM"
   invoke_mode        = "BUFFERED"
 }
 
-resource "aws_lambda_permission" "api_public" {
-  count = local.enable_public_function_url ? 1 : 0
+resource "aws_apigatewayv2_api" "api" {
+  count = local.enable_api_gateway ? 1 : 0
 
-  statement_id           = "AllowPublicUrl"
-  function_name          = aws_lambda_function.lambda["api"].function_name
-  action                 = "lambda:InvokeFunctionUrl"
-  principal              = "*"
-  function_url_auth_type = "NONE"
+  name                         = local.prefix
+  protocol_type                = "HTTP"
+  disable_execute_api_endpoint = true
+}
+
+resource "aws_apigatewayv2_integration" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  api_id                 = aws_apigatewayv2_api.api[0].id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.lambda["api"].invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  api_id    = aws_apigatewayv2_api.api[0].id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.api[0].id}"
+}
+
+resource "aws_apigatewayv2_stage" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  api_id      = aws_apigatewayv2_api.api[0].id
+  name        = "$default"
+  auto_deploy = true
+}
+
+resource "aws_lambda_permission" "api_gateway" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  statement_id  = "AllowApiGateway"
+  function_name = aws_lambda_function.lambda["api"].function_name
+  action        = "lambda:InvokeFunction"
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api[0].execution_arn}/*/*"
+}
+
+resource "aws_acm_certificate" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  domain_name       = local.domain
+  validation_method = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_route53_record" "api_certificate" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  zone_id         = local.zone_id
+  name            = local.api_validation[0].resource_record_name
+  type            = local.api_validation[0].resource_record_type
+  records         = [local.api_validation[0].resource_record_value]
+  ttl             = 60
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  certificate_arn = aws_acm_certificate.api[0].arn
+
+  validation_record_fqdns = [
+    for record in aws_route53_record.api_certificate : record.fqdn
+  ]
+}
+
+resource "aws_apigatewayv2_domain_name" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  domain_name = local.domain
+
+  domain_name_configuration {
+    certificate_arn = aws_acm_certificate.api[0].arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+
+  depends_on = [aws_acm_certificate_validation.api]
+}
+
+resource "aws_apigatewayv2_api_mapping" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  api_id      = aws_apigatewayv2_api.api[0].id
+  domain_name = aws_apigatewayv2_domain_name.api[0].id
+  stage       = aws_apigatewayv2_stage.api[0].id
+}
+
+resource "aws_route53_record" "api" {
+  count = local.enable_api_gateway ? 1 : 0
+
+  zone_id = local.zone_id
+  name    = local.domain
+  type    = "A"
+
+  alias {
+    name                   = local.api_endpoint[0].target_domain_name
+    zone_id                = local.api_endpoint[0].hosted_zone_id
+    evaluate_target_health = false
+  }
 }
 
 data "aws_iam_policy_document" "edge_assume_role" {
