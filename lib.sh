@@ -17,6 +17,12 @@ check_branch_name() {
     die "the branch name must be 1-20 lowercase letters, digits, or dashes"
 }
 
+get_current_branch() {
+  branch=$(git rev-parse --abbrev-ref HEAD) || return 1
+  check_branch_name "$branch" || return 1
+  printf '%s\n' "$branch"
+}
+
 terraform_state_bucket() {
   account=$(aws sts get-caller-identity --query Account --output text) ||
     return 1

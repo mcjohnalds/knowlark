@@ -64,6 +64,22 @@ JSON
     --lifecycle-configuration "$lifecycle" || return 1
 }
 
+activate_receipt_rule_set() {
+  active=$(aws ses describe-active-receipt-rule-set |
+    jq -r '.Metadata.Name // empty') || return 1
+
+  if [ -n "$active" ]; then
+    echo "SES delivers mail to the $active rule set."
+    return 0
+  fi
+
+  echo "Activating the default SES receipt rule set."
+
+  aws ses create-receipt-rule-set --rule-set-name default >/dev/null 2>&1
+
+  aws ses set-active-receipt-rule-set --rule-set-name default
+}
+
 apply_terraform() {
   root=$1
   shift
@@ -138,6 +154,8 @@ state_bucket=$(terraform_state_bucket) ||
   die "cannot read the AWS account id"
 
 create_state_bucket "$state_bucket" || die "cannot create the state bucket"
+
+activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
 
 mkdir -p build || die "cannot create the build directory"
 

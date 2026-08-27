@@ -6,9 +6,15 @@ bug.
 1. Pick a browser session name that no other agent uses. Start every
    `agent-browser` command with `AGENT_BROWSER_SESSION=<name>`.
 
-2. Run
-   `AWS_REGION=us-west-2 AWS_PROFILE=sandbox terraform -chdir=terraform/app output -json`.
-   Read `site_url` and `test_email_address`.
+2. Read the outputs of the deployment for your branch:
+
+   ```
+   AWS_REGION=us-west-2 AWS_PROFILE=sandbox \
+     TF_WORKSPACE=$(git rev-parse --abbrev-ref HEAD) \
+     terraform -chdir=terraform/app output -json
+   ```
+
+   Read `site_url`, `test_email_address`, and `inbox_log_group`.
 
 3. Run `agent-browser open --headless <site_url>`.
 
@@ -23,9 +29,12 @@ bug.
 
 8. Wait 15 seconds.
 
-9. Run
-   `AWS_REGION=us-west-2 AWS_PROFILE=sandbox aws logs tail /aws/lambda/knowlark-inbox --since 5m`.
-   Read the one-time password from the email body.
+9. Run this command. Read the one-time password from the email body.
+
+   ```
+   AWS_REGION=us-west-2 AWS_PROFILE=sandbox \
+     aws logs tail <inbox_log_group> --since 5m
+   ```
 
 10. Enter a wrong one-time password.
 
@@ -48,8 +57,13 @@ bug.
     the tools.
 
 18. Simulate a conversation between a user and yourself and the MCP. Call each
-    tool with
-    `AWS_PROFILE=sandbox ./mcp.sh --method tools/call --tool-name <name> --tool-arg <key>=<value>`.
+    tool with this command:
+
+    ```
+    AWS_PROFILE=sandbox ./mcp.sh --method tools/call \
+      --tool-name <name> --tool-arg <key>=<value>
+    ```
+
     These runs reuse the stored access token, so they do not need the browser.
     In that conversation:
 

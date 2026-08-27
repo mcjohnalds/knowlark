@@ -17,11 +17,15 @@ data "aws_route53_zone" "main" {
   name = local.zone_name
 }
 
+data "aws_ses_active_receipt_rule_set" "main" {}
+
 locals {
   account   = data.aws_caller_identity.current.account_id
   partition = data.aws_partition.current.partition
   region    = data.aws_region.current.region
   zone_id   = data.aws_route53_zone.main.zone_id
+
+  inbox_rule_set = data.aws_ses_active_receipt_rule_set.main.rule_set_name
 
   is_main = terraform.workspace == "main"
 
@@ -30,7 +34,6 @@ locals {
   prefix = "knowlark-${terraform.workspace}"
   domain = "${terraform.workspace}.knowlark.${local.zone_name}"
 
-  enable_receive_email       = local.is_main
   enable_cloudfront          = local.is_main
   enable_public_function_url = !local.is_main
   enable_force_destroy       = !local.is_main
@@ -599,8 +602,6 @@ resource "aws_route53_record" "dkim" {
 }
 
 resource "aws_route53_record" "mail" {
-  count = local.enable_receive_email ? 1 : 0
-
   zone_id = local.zone_id
   name    = local.domain
   type    = "MX"
@@ -649,14 +650,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "test" {
 }
 
 resource "aws_sns_topic" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
   name = "${local.prefix}-test-inbox"
 }
 
 data "aws_iam_policy_document" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
   statement {
     principals {
       type        = "Service"
@@ -664,7 +661,7 @@ data "aws_iam_policy_document" "test_inbox" {
     }
 
     actions   = ["sns:Publish"]
-    resources = [aws_sns_topic.test_inbox[0].arn]
+    resources = [aws_sns_topic.test_inbox.arn]
 
     condition {
       test     = "StringEquals"
@@ -675,57 +672,35 @@ data "aws_iam_policy_document" "test_inbox" {
 }
 
 resource "aws_sns_topic_policy" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
-  arn    = aws_sns_topic.test_inbox[0].arn
-  policy = data.aws_iam_policy_document.test_inbox[0].json
-}
-
-resource "aws_ses_receipt_rule_set" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
-  rule_set_name = "${local.prefix}-test-inbox"
+  arn    = aws_sns_topic.test_inbox.arn
+  policy = data.aws_iam_policy_document.test_inbox.json
 }
 
 resource "aws_ses_receipt_rule" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
   name          = "${local.prefix}-test-inbox"
-  rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
+  rule_set_name = local.inbox_rule_set
   enabled       = true
   scan_enabled  = false
   recipients    = [local.test_address]
 
   sns_action {
-    topic_arn = aws_sns_topic.test_inbox[0].arn
+    topic_arn = aws_sns_topic.test_inbox.arn
     position  = 1
   }
 
   depends_on = [aws_sns_topic_policy.test_inbox]
 }
 
-resource "aws_ses_active_receipt_rule_set" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
-  rule_set_name = aws_ses_receipt_rule_set.test_inbox[0].rule_set_name
-
-  depends_on = [aws_ses_receipt_rule.test_inbox]
-}
-
 resource "aws_sns_topic_subscription" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
-  topic_arn = aws_sns_topic.test_inbox[0].arn
+  topic_arn = aws_sns_topic.test_inbox.arn
   protocol  = "lambda"
   endpoint  = aws_lambda_function.lambda["inbox"].arn
 }
 
 resource "aws_lambda_permission" "test_inbox" {
-  count = local.enable_receive_email ? 1 : 0
-
   statement_id  = "AllowSnsInvoke"
   function_name = aws_lambda_function.lambda["inbox"].function_name
   action        = "lambda:InvokeFunction"
   principal     = "sns.amazonaws.com"
-  source_arn    = aws_sns_topic.test_inbox[0].arn
+  source_arn    = aws_sns_topic.test_inbox.arn
 }

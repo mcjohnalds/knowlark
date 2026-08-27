@@ -4,7 +4,8 @@ set -o pipefail
 cd "$(dirname "$0")" || exit 1
 . ./lib.sh || exit 1
 
-export TF_WORKSPACE=main
+TF_WORKSPACE=$(get_current_branch) || die "cannot read the branch"
+export TF_WORKSPACE
 
 expires_in=43200
 state=$PWD/.mcp-state

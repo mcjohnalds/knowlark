@@ -23,7 +23,7 @@ output "test_email_address" {
 }
 
 output "test_inbox_rule_set" {
-  value = one(aws_ses_receipt_rule_set.test_inbox[*].rule_set_name)
+  value = local.inbox_rule_set
 }
 
 output "main_cluster_endpoint" {
@@ -36,4 +36,12 @@ output "test_cluster_endpoint" {
 
 output "test_bucket" {
   value = aws_s3_bucket.test.bucket
+}
+
+output "inbox_log_group" {
+  value = aws_cloudwatch_log_group.lambda["inbox"].name
+}
+
+output "signing_key_secret_id" {
+  value = aws_secretsmanager_secret.signing_key.arn
 }
