@@ -447,15 +447,6 @@ resource "aws_cloudfront_cache_policy" "main" {
   }
 }
 
-resource "aws_cloudfront_origin_access_control" "api" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  name                              = "${local.prefix}-api"
-  origin_access_control_origin_type = "lambda"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
-}
-
 resource "aws_cloudfront_distribution" "main" {
   count = local.enable_cloudfront ? 1 : 0
 
@@ -523,14 +514,6 @@ resource "aws_cloudfront_distribution" "main" {
   }
 
   depends_on = [aws_acm_certificate_validation.main]
-}
-
-removed {
-  from = aws_lambda_function.edge
-
-  lifecycle {
-    destroy = false
-  }
 }
 
 resource "aws_route53_record" "ipv4" {
