@@ -226,11 +226,20 @@ func deleteUser(
 			DELETE FROM users WHERE id = @user_id
 		`}
 		args := pgx.NamedArgs{"user_id": userId}
+		batch := &pgx.Batch{}
 		for _, stmt := range stmts {
-			if _, err := tx.Exec(ctx, stmt, args); err != nil {
-				return fmt.Errorf("delete user rows: %w", err)
+			batch.Queue(stmt, args)
+		}
+		results := tx.SendBatch(ctx, batch)
+		var failure error
+		for range stmts {
+			if _, err := results.Exec(); err != nil && failure == nil {
+				failure = fmt.Errorf("delete user rows: %w", err)
 			}
 		}
-		return nil
+		if err := results.Close(); err != nil && failure == nil {
+			failure = fmt.Errorf("close the delete batch: %w", err)
+		}
+		return failure
 	})
 }

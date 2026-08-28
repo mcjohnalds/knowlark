@@ -88,8 +88,8 @@ func dropTestTables(ctx context.Context, pool *pgxpool.Pool) error {
 	return executeDSQLDDLWithRetry(ctx, pool, drops)
 }
 
-// warmTestPool acquires idle database connections. We need to acquire ahead of
-// time or else queries would time out.
+// warmTestPool warms database connections. We need to warm ahead of time or
+// else queries would time out.
 func warmTestPool(ctx context.Context, pool *pgxpool.Pool) error {
 	conns := make([]*pgxpool.Conn, testConns)
 	errs := make([]error, testConns)
@@ -99,6 +99,11 @@ func warmTestPool(ctx context.Context, pool *pgxpool.Pool) error {
 		go func() {
 			defer wg.Done()
 			conns[i], errs[i] = pool.Acquire(ctx)
+			if errs[i] != nil {
+				return
+			}
+			var one int
+			errs[i] = conns[i].QueryRow(ctx, "SELECT 1").Scan(&one)
 		}()
 	}
 	wg.Wait()
