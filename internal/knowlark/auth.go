@@ -224,10 +224,7 @@ func (a *authServer) withAuthenticateMiddleware(
 }
 
 func (a *authServer) readCredential(r *http.Request) (credential, bool) {
-	header := r.Header.Get("X-Forwarded-Authorization")
-	if header == "" {
-		header = r.Header.Get("Authorization")
-	}
+	header := r.Header.Get("Authorization")
 	if token, ok := strings.CutPrefix(header, "Bearer "); ok {
 		c, err := a.parseCredential(token, "access")
 		if err != nil {

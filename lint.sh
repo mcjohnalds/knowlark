@@ -12,7 +12,7 @@ shfmt -i 2 -ci -d *.sh .github/workflows/*.sh >/dev/null ||
 prettier --check --prose-wrap always *.md >/dev/null ||
   die "prettier failed on markdown"
 
-prettier --check edge/*.js internal/site/*.js >/dev/null ||
+prettier --check internal/site/*.js >/dev/null ||
   die "prettier failed on javascript"
 
 prettier --check internal/site/templates/*.html >/dev/null ||

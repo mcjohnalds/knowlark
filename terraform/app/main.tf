@@ -35,7 +35,7 @@ locals {
   domain = "${terraform.workspace}.knowlark.${local.zone_name}"
 
   enable_cloudfront    = local.is_main
-  enable_api_gateway   = !local.is_main
+  enable_api_domain    = !local.is_main
   enable_force_destroy = !local.is_main
   secret_recovery_days = local.is_main ? 30 : 0
   enable_indexing      = false
@@ -65,27 +65,11 @@ locals {
 
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
 
-  edge_log_group = "/aws/lambda/us-east-1.${local.prefix}-edge"
-
-  edge_log_regions = [
-    "ap-northeast-1",
-    "ap-northeast-2",
-    "ap-northeast-3",
-    "ap-south-1",
-    "ap-southeast-1",
-    "ap-southeast-2",
-    "ca-central-1",
-    "eu-central-1",
-    "eu-north-1",
-    "eu-west-1",
-    "eu-west-2",
-    "eu-west-3",
-    "sa-east-1",
-    "us-east-1",
-    "us-east-2",
-    "us-west-1",
-    "us-west-2",
-  ]
+  api_origin = format(
+    "%s.execute-api.%s.amazonaws.com",
+    aws_apigatewayv2_api.api.id,
+    local.region,
+  )
 }
 
 data "aws_iam_policy" "basic_execution" {
@@ -290,57 +274,41 @@ resource "aws_lambda_function" "lambda" {
   ]
 }
 
-resource "aws_lambda_function_url" "api" {
-  function_name      = aws_lambda_function.lambda["api"].function_name
-  authorization_type = "AWS_IAM"
-  invoke_mode        = "BUFFERED"
-}
-
 resource "aws_apigatewayv2_api" "api" {
-  count = local.enable_api_gateway ? 1 : 0
-
   name                         = local.prefix
   protocol_type                = "HTTP"
-  disable_execute_api_endpoint = true
+  disable_execute_api_endpoint = !local.enable_cloudfront
 }
 
 resource "aws_apigatewayv2_integration" "api" {
-  count = local.enable_api_gateway ? 1 : 0
-
-  api_id                 = aws_apigatewayv2_api.api[0].id
+  api_id                 = aws_apigatewayv2_api.api.id
   integration_type       = "AWS_PROXY"
   integration_uri        = aws_lambda_function.lambda["api"].invoke_arn
   payload_format_version = "2.0"
 }
 
 resource "aws_apigatewayv2_route" "api" {
-  count = local.enable_api_gateway ? 1 : 0
-
-  api_id    = aws_apigatewayv2_api.api[0].id
+  api_id    = aws_apigatewayv2_api.api.id
   route_key = "$default"
-  target    = "integrations/${aws_apigatewayv2_integration.api[0].id}"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
 resource "aws_apigatewayv2_stage" "api" {
-  count = local.enable_api_gateway ? 1 : 0
-
-  api_id      = aws_apigatewayv2_api.api[0].id
+  api_id      = aws_apigatewayv2_api.api.id
   name        = "$default"
   auto_deploy = true
 }
 
 resource "aws_lambda_permission" "api_gateway" {
-  count = local.enable_api_gateway ? 1 : 0
-
   statement_id  = "AllowApiGateway"
   function_name = aws_lambda_function.lambda["api"].function_name
   action        = "lambda:InvokeFunction"
   principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.api[0].execution_arn}/*/*"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/*"
 }
 
 resource "aws_acm_certificate" "api" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
   domain_name       = local.domain
   validation_method = "DNS"
@@ -351,7 +319,7 @@ resource "aws_acm_certificate" "api" {
 }
 
 resource "aws_route53_record" "api_certificate" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
   zone_id         = local.zone_id
   name            = local.api_validation[0].resource_record_name
@@ -362,7 +330,7 @@ resource "aws_route53_record" "api_certificate" {
 }
 
 resource "aws_acm_certificate_validation" "api" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
   certificate_arn = aws_acm_certificate.api[0].arn
 
@@ -372,7 +340,7 @@ resource "aws_acm_certificate_validation" "api" {
 }
 
 resource "aws_apigatewayv2_domain_name" "api" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
   domain_name = local.domain
 
@@ -386,15 +354,15 @@ resource "aws_apigatewayv2_domain_name" "api" {
 }
 
 resource "aws_apigatewayv2_api_mapping" "api" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
-  api_id      = aws_apigatewayv2_api.api[0].id
+  api_id      = aws_apigatewayv2_api.api.id
   domain_name = aws_apigatewayv2_domain_name.api[0].id
-  stage       = aws_apigatewayv2_stage.api[0].id
+  stage       = aws_apigatewayv2_stage.api.id
 }
 
 resource "aws_route53_record" "api" {
-  count = local.enable_api_gateway ? 1 : 0
+  count = local.enable_api_domain ? 1 : 0
 
   zone_id = local.zone_id
   name    = local.domain
@@ -405,64 +373,6 @@ resource "aws_route53_record" "api" {
     zone_id                = local.api_endpoint[0].hosted_zone_id
     evaluate_target_health = false
   }
-}
-
-data "aws_iam_policy_document" "edge_assume_role" {
-  statement {
-    actions = ["sts:AssumeRole"]
-
-    principals {
-      type = "Service"
-
-      identifiers = [
-        "lambda.amazonaws.com",
-        "edgelambda.amazonaws.com",
-      ]
-    }
-  }
-}
-
-resource "aws_iam_role" "edge" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  name_prefix        = "${local.prefix}-edge-"
-  assume_role_policy = data.aws_iam_policy_document.edge_assume_role.json
-}
-
-resource "aws_iam_role_policy_attachment" "edge_basic" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  role       = aws_iam_role.edge[0].name
-  policy_arn = data.aws_iam_policy.basic_execution.arn
-}
-
-data "archive_file" "edge" {
-  type        = "zip"
-  source_file = "${path.module}/../../edge/index.js"
-  output_path = "${path.module}/../../build/edge.zip"
-}
-
-resource "aws_lambda_function" "edge" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  region           = "us-east-1"
-  function_name    = "${local.prefix}-edge"
-  runtime          = "nodejs22.x"
-  handler          = "index.handler"
-  role             = aws_iam_role.edge[0].arn
-  timeout          = 5
-  memory_size      = 128
-  filename         = data.archive_file.edge.output_path
-  source_code_hash = data.archive_file.edge.output_base64sha256
-  publish          = true
-}
-
-resource "aws_cloudwatch_log_group" "edge" {
-  for_each = local.enable_cloudfront ? toset(local.edge_log_regions) : toset([])
-
-  region            = each.value
-  name              = local.edge_log_group
-  retention_in_days = 30
 }
 
 resource "aws_acm_certificate" "main" {
@@ -537,15 +447,6 @@ resource "aws_cloudfront_cache_policy" "main" {
   }
 }
 
-resource "aws_cloudfront_origin_access_control" "api" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  name                              = "${local.prefix}-api"
-  origin_access_control_origin_type = "lambda"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
-}
-
 resource "aws_cloudfront_distribution" "main" {
   count = local.enable_cloudfront ? 1 : 0
 
@@ -556,14 +457,8 @@ resource "aws_cloudfront_distribution" "main" {
   aliases         = [local.domain]
 
   origin {
-    origin_id                = "function"
-    origin_access_control_id = aws_cloudfront_origin_access_control.api[0].id
-
-    domain_name = format(
-      "%s.lambda-url.%s.on.aws",
-      aws_lambda_function_url.api.url_id,
-      local.region,
-    )
+    origin_id   = "function"
+    domain_name = local.api_origin
 
     custom_origin_config {
       http_port              = 80
@@ -588,17 +483,6 @@ resource "aws_cloudfront_distribution" "main" {
     origin_request_policy_id = (
       data.aws_cloudfront_origin_request_policy.all_viewer.id
     )
-
-    lambda_function_association {
-      event_type   = "origin-request"
-      include_body = true
-      lambda_arn   = aws_lambda_function.edge[0].qualified_arn
-    }
-
-    lambda_function_association {
-      event_type = "origin-response"
-      lambda_arn = aws_lambda_function.edge[0].qualified_arn
-    }
   }
 
   default_cache_behavior {
@@ -615,17 +499,6 @@ resource "aws_cloudfront_distribution" "main" {
     origin_request_policy_id = (
       data.aws_cloudfront_origin_request_policy.all_viewer.id
     )
-
-    lambda_function_association {
-      event_type   = "origin-request"
-      include_body = true
-      lambda_arn   = aws_lambda_function.edge[0].qualified_arn
-    }
-
-    lambda_function_association {
-      event_type = "origin-response"
-      lambda_arn = aws_lambda_function.edge[0].qualified_arn
-    }
   }
 
   restrictions {
@@ -643,26 +516,12 @@ resource "aws_cloudfront_distribution" "main" {
   depends_on = [aws_acm_certificate_validation.main]
 }
 
-resource "aws_lambda_permission" "api_url" {
-  count = local.enable_cloudfront ? 1 : 0
+removed {
+  from = aws_lambda_function.edge
 
-  statement_id           = "AllowCloudFrontUrl"
-  function_name          = aws_lambda_function.lambda["api"].function_name
-  action                 = "lambda:InvokeFunctionUrl"
-  principal              = "cloudfront.amazonaws.com"
-  function_url_auth_type = "AWS_IAM"
-  source_arn             = aws_cloudfront_distribution.main[0].arn
-}
-
-resource "aws_lambda_permission" "api_invoke" {
-  count = local.enable_cloudfront ? 1 : 0
-
-  statement_id             = "AllowCloudFrontInvoke"
-  function_name            = aws_lambda_function.lambda["api"].function_name
-  action                   = "lambda:InvokeFunction"
-  principal                = "cloudfront.amazonaws.com"
-  invoked_via_function_url = true
-  source_arn               = aws_cloudfront_distribution.main[0].arn
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "aws_route53_record" "ipv4" {

@@ -72,25 +72,6 @@ func TestTheMCPResponseCarriesCorsHeaders(t *testing.T) {
 	checkCorsHeaders(t, res, "POST /mcp")
 }
 
-func TestTheEdgeForwardsTheAuthorizationHeader(t *testing.T) {
-	t.Parallel()
-	s := newTestSite(t)
-	access := s.signIn().accessToken
-
-	cs := s.connectMCPWithHeader(http.Header{
-		"X-Forwarded-Authorization": {"Bearer " + access},
-		"Authorization":             {"Basic ignore-me"},
-	})
-	callTool(t, cs, "topic_list", nil)
-
-	res := s.postMCPWithHeader(http.Header{
-		"X-Forwarded-Authorization": {"Bearer not-a-token"},
-		"Authorization":             {"Bearer " + access},
-	})
-	wantStatus(t, res, http.StatusUnauthorized,
-		"a bad forwarded header over a good Authorization header")
-}
-
 func TestSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	h := withSecurityHeadersMiddleware(http.HandlerFunc(

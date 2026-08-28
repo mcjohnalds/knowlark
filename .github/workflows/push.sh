@@ -174,8 +174,8 @@ run_go vet ./... >build/vet.log 2>&1 || {
   die "go vet failed"
 }
 
-node --test edge/*.test.js internal/site/*.test.js >build/edge-test.log 2>&1 || {
-  cat build/edge-test.log >&2
+node --test internal/site/*.test.js >build/js-test.log 2>&1 || {
+  cat build/js-test.log >&2
   die "the javascript tests failed"
 }
 

@@ -56,9 +56,9 @@ func NewMux(
 	a.routes(mux)
 	mux.Handle(
 		"/mcp",
-		withCorsMiddleware(withForwardAuthorizationMiddleware(
+		withCorsMiddleware(
 			a.withRequireTokenMiddleware(mcpHandler(pool, cfg.clock)),
-		)),
+		),
 	)
 
 	var handler http.Handler = a.withAuthenticateMiddleware(mux)
@@ -92,15 +92,6 @@ func withSecurityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		next.ServeHTTP(w, r)
-	})
-}
-
-func withForwardAuthorizationMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if v := r.Header.Get("X-Forwarded-Authorization"); v != "" {
-			r.Header.Set("Authorization", v)
-		}
 		next.ServeHTTP(w, r)
 	})
 }
