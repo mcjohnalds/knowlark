@@ -447,6 +447,15 @@ resource "aws_cloudfront_cache_policy" "main" {
   }
 }
 
+resource "aws_cloudfront_origin_access_control" "api" {
+  count = local.enable_cloudfront ? 1 : 0
+
+  name                              = "${local.prefix}-api"
+  origin_access_control_origin_type = "lambda"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
 resource "aws_cloudfront_distribution" "main" {
   count = local.enable_cloudfront ? 1 : 0
 
