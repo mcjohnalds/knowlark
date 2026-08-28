@@ -29,4 +29,18 @@ terraform_state_bucket() {
   printf '%s\n' "knowlark-tfstate-$account-$AWS_REGION"
 }
 
+init_terraform() {
+  state_bucket=$(terraform_state_bucket) || return 1
+  terraform -chdir=terraform/app init -input=false \
+    -backend-config="bucket=$state_bucket" \
+    -backend-config="region=$AWS_REGION"
+}
+
+read_outputs() {
+  TF_WORKSPACE=$(get_current_branch) || return 1
+  export TF_WORKSPACE
+  init_terraform >/dev/null || return 1
+  terraform -chdir=terraform/app output -json
+}
+
 . ./config.sh || die "cannot read config.sh"

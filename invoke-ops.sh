@@ -18,13 +18,18 @@ case "$1" in
     ;;
 esac
 
+outputs=$(read_outputs) || die "cannot read the terraform/app outputs"
+
+function_name=$(printf '%s' "$outputs" | jq -re .ops_function_name.value) ||
+  die "cannot read the ops_function_name output"
+
 out=$(mktemp) || die "cannot create a temporary file"
 trap 'rm -f "$out"' EXIT
 
-error=$(aws lambda invoke --function-name knowlark-ops \
+error=$(aws lambda invoke --function-name "$function_name" \
   --cli-binary-format raw-in-base64-out --cli-read-timeout 0 \
   --payload "$payload" --query FunctionError --output text "$out") ||
-  die "cannot invoke knowlark-ops"
+  die "cannot invoke $function_name"
 [ "$error" = "None" ] || die "$(cat "$out")"
 
 cat "$out"

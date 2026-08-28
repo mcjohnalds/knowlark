@@ -10,17 +10,13 @@ branch=$1
 check_branch_name "$branch"
 [ "$branch" != main ] || die "refusing to destroy the main workspace"
 
-state_bucket=$(terraform_state_bucket) || die "cannot read the AWS account id"
-
 mkdir -p build || die "cannot create the build directory"
 for name in api ops inbox; do
   [ -f "build/$name.zip" ] || : >"build/$name.zip" ||
     die "cannot create build/$name.zip"
 done
 
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$AWS_REGION" || die "cannot initialize terraform/app"
+init_terraform || die "cannot initialize terraform/app"
 
 workspaces=$(terraform -chdir=terraform/app workspace list | tr -d ' *') ||
   die "cannot list the workspaces"

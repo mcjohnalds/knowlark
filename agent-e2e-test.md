@@ -9,9 +9,7 @@ bug.
 2. Read the outputs of the deployment for your branch:
 
    ```
-   AWS_REGION=us-west-2 AWS_PROFILE=sandbox \
-     TF_WORKSPACE=$(git rev-parse --abbrev-ref HEAD) \
-     terraform -chdir=terraform/app output -json
+   AWS_PROFILE=sandbox ./outputs.sh
    ```
 
    Read `site_url`, `test_email_address`, and `inbox_log_group`.
@@ -77,8 +75,14 @@ bug.
     - Start a third session.
     - Answer a quiz question.
 
-19. Read the `sub` claim from the access token in
-    `.mcp-state/.mcp-inspector/storage/oauth.json`.
+19. Read the `sub` claim from the access token:
+
+    ```
+    jq -r '.servers[].byIssuer[].tokens.access_token' \
+      .mcp-state/.mcp-inspector/storage/oauth.json |
+      awk -F. '{p=$2; while (length(p) % 4) p = p "="; print p}' |
+      tr '_-' '/+' | base64 -d | jq -r .sub
+    ```
 
 20. Run `AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <sub>`.
 

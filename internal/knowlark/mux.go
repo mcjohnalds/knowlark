@@ -80,7 +80,6 @@ func withNoIndexHeaderMiddleware(next http.Handler) http.Handler {
 const contentSecurityPolicy = "script-src 'self'; " +
 	"object-src 'none'; " +
 	"base-uri 'none'; " +
-	"form-action 'self'; " +
 	"frame-ancestors 'none'"
 
 func withSecurityHeadersMiddleware(next http.Handler) http.Handler {

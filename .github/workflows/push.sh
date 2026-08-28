@@ -162,9 +162,7 @@ mkdir -p build || die "cannot create the build directory"
 echo "Deploying the $branch workspace."
 
 # Terraform init is slow so we run in parallel.
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$AWS_REGION" >build/terraform-app.log 2>&1 &
+init_terraform >build/terraform-app.log 2>&1 &
 app_pid=$!
 
 ./lint.sh || exit 1

@@ -7,11 +7,7 @@ cd "$(dirname "$0")" || exit 1
 
 [ $# -eq 1 ] || die "usage: dev.sh <port>"
 
-TF_WORKSPACE=$(get_current_branch) || die "cannot read the branch"
-export TF_WORKSPACE
-
-outputs=$(terraform -chdir=terraform/app output -json) ||
-  die "cannot read the terraform/app outputs"
+outputs=$(read_outputs) || die "cannot read the terraform/app outputs"
 
 DSQL_HOST=$(printf '%s' "$outputs" | jq -re .main_cluster_endpoint.value) ||
   die "cannot read the main_cluster_endpoint output"

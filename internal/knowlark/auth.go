@@ -474,7 +474,7 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	http.Redirect(w, r, req.Next, http.StatusFound)
+	http.Redirect(w, r, req.Next, http.StatusSeeOther)
 }
 
 func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {

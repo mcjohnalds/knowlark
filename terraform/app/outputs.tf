@@ -42,6 +42,10 @@ output "inbox_log_group" {
   value = aws_cloudwatch_log_group.lambda["inbox"].name
 }
 
+output "ops_function_name" {
+  value = aws_lambda_function.lambda["ops"].function_name
+}
+
 output "signing_key_secret_id" {
   value = aws_secretsmanager_secret.signing_key.arn
 }
