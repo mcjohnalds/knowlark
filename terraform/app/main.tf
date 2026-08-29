@@ -193,11 +193,6 @@ locals {
       timeout     = 600
       environment = { DSQL_HOST = local.main_dsql }
     }
-
-    inbox = {
-      timeout     = 10
-      environment = {}
-    }
   }
 }
 
@@ -635,10 +630,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "test" {
   }
 }
 
-resource "aws_sns_topic" "test_inbox" {
-  name = "${local.prefix}-test-inbox"
-}
-
 data "aws_iam_policy_document" "test_inbox" {
   statement {
     principals {
@@ -646,8 +637,8 @@ data "aws_iam_policy_document" "test_inbox" {
       identifiers = ["ses.amazonaws.com"]
     }
 
-    actions   = ["sns:Publish"]
-    resources = [aws_sns_topic.test_inbox.arn]
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.test.arn}/mail/*"]
 
     condition {
       test     = "StringEquals"
@@ -657,8 +648,8 @@ data "aws_iam_policy_document" "test_inbox" {
   }
 }
 
-resource "aws_sns_topic_policy" "test_inbox" {
-  arn    = aws_sns_topic.test_inbox.arn
+resource "aws_s3_bucket_policy" "test_inbox" {
+  bucket = aws_s3_bucket.test.id
   policy = data.aws_iam_policy_document.test_inbox.json
 }
 
@@ -669,24 +660,11 @@ resource "aws_ses_receipt_rule" "test_inbox" {
   scan_enabled  = false
   recipients    = [local.test_address]
 
-  sns_action {
-    topic_arn = aws_sns_topic.test_inbox.arn
-    position  = 1
+  s3_action {
+    bucket_name       = aws_s3_bucket.test.bucket
+    object_key_prefix = "mail/"
+    position          = 1
   }
 
-  depends_on = [aws_sns_topic_policy.test_inbox]
-}
-
-resource "aws_sns_topic_subscription" "test_inbox" {
-  topic_arn = aws_sns_topic.test_inbox.arn
-  protocol  = "lambda"
-  endpoint  = aws_lambda_function.lambda["inbox"].arn
-}
-
-resource "aws_lambda_permission" "test_inbox" {
-  statement_id  = "AllowSnsInvoke"
-  function_name = aws_lambda_function.lambda["inbox"].function_name
-  action        = "lambda:InvokeFunction"
-  principal     = "sns.amazonaws.com"
-  source_arn    = aws_sns_topic.test_inbox.arn
+  depends_on = [aws_s3_bucket_policy.test_inbox]
 }

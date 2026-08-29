@@ -37,7 +37,7 @@ check_branch_name "$branch"
 [ "$branch" != main ] || die "refusing to destroy the main workspace"
 
 mkdir -p build || die "cannot create the build directory"
-for name in api ops inbox; do
+for name in api ops; do
   [ -f "build/$name.zip" ] || : >"build/$name.zip" ||
     die "cannot create build/$name.zip"
 done

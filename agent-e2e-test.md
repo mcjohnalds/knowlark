@@ -12,7 +12,7 @@ bug.
    AWS_PROFILE=sandbox ./outputs.sh
    ```
 
-   Read `site_url`, `test_email_address`, and `inbox_log_group`.
+   Read `site_url`, `test_email_address`, and `test_bucket`.
 
 3. Run `agent-browser open --headless <site_url>`.
 
@@ -27,11 +27,19 @@ bug.
 
 8. Wait 15 seconds.
 
-9. Run this command. Read the one-time password from the email body.
+9. Run this command. It lists the emails, oldest first.
 
    ```
    AWS_REGION=us-west-2 AWS_PROFILE=sandbox \
-     aws logs tail <inbox_log_group> --since 5m
+     aws s3 ls s3://<test_bucket>/mail/ | sort
+   ```
+
+   Run this command with the key of the newest email. Read the one-time password
+   from the email body.
+
+   ```
+   AWS_REGION=us-west-2 AWS_PROFILE=sandbox \
+     aws s3 cp s3://<test_bucket>/mail/<key> -
    ```
 
 10. Enter a wrong one-time password.
