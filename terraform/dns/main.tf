@@ -20,11 +20,6 @@ provider "aws" {
   }
 }
 
-import {
-  to = aws_route53_zone.main
-  id = "Z06238273EWI3VC6LDHSE"
-}
-
 resource "aws_route53_zone" "main" {
   name = "knowlark.com"
 }

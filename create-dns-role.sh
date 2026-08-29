@@ -29,9 +29,12 @@ trust=$(
       "Principal": { "Federated": "$provider" },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
-        "StringEquals": {
-          "$issuer:aud": "sts.amazonaws.com",
-          "$issuer:sub": "repo:mcjohnalds/knowlark:ref:refs/heads/main"
+        "StringEquals": { "$issuer:aud": "sts.amazonaws.com" },
+        "StringLike": {
+          "$issuer:sub": [
+            "repo:mcjohnalds/knowlark:ref:refs/heads/main",
+            "repo:mcjohnalds@*/knowlark@*:ref:refs/heads/main"
+          ]
         }
       }
     }
