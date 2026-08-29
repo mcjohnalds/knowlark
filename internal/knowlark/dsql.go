@@ -14,14 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	dsqlOpenTimeout = time.Second
-	dsqlTxTimeout   = 10 * time.Second
-	dsqlDDLAttempts = 5
-)
-
 func OpenDSQL(ctx context.Context, host string) (*pgxpool.Pool, error) {
-	ctx, cancel := context.WithTimeout(ctx, dsqlOpenTimeout)
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 
 	pool, err := connector.NewPool(ctx, connector.Config{Host: host})
@@ -35,7 +29,7 @@ func withDSQLTransaction(
 	ctx context.Context, pool *pgxpool.Pool,
 	run func(context.Context, pgx.Tx) error,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, dsqlTxTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	return occretry.WithRetry(ctx, pool, occretry.DefaultConfig(),
@@ -118,7 +112,7 @@ func executeDSQLDDLWithRetry(
 	ctx context.Context, pool *pgxpool.Pool, stmts []string,
 ) error {
 	var err error
-	for range dsqlDDLAttempts {
+	for range 5 {
 		if err = executeDSQLDDL(ctx, pool, stmts); err == nil {
 			return nil
 		}

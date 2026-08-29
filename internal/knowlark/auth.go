@@ -45,12 +45,7 @@ const (
 	sessionCookieName = "__Host-knowlark-session"
 	nonceCookieName   = "__Host-knowlark-nonce"
 
-	signingKeyTimeout = 3 * time.Second
-
-	clientDocTimeout  = 3 * time.Second
 	clientDocMaxBytes = 64 << 10
-
-	sendEmailTimeout = 5 * time.Second
 
 	oneTimePasswordLifetime    = 10 * time.Minute
 	maxOneTimePasswordAttempts = 5
@@ -60,13 +55,10 @@ const (
 	defaultMaxEmailSends = 100
 	emailSendWindow      = time.Hour
 
-	proofOfWorkLifetime    = 10 * time.Minute
-	proofOfWorkBits        = 16
-	maxProofOfWorkSolution = 32
-	honeypotField          = "website"
-	signInRejectedMessage  = "Something went wrong. Try again."
-
-	unavailableMessage = "Something broke on our side. Try again in a minute."
+	proofOfWorkLifetime   = 10 * time.Minute
+	proofOfWorkBits       = 16
+	honeypotField         = "website"
+	signInRejectedMessage = "Something went wrong. Try again."
 )
 
 var (
@@ -111,7 +103,7 @@ func LoadServerConfig(
 func fetchSigningKey(
 	ctx context.Context, awsCfg aws.Config, secretId string,
 ) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, signingKeyTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	out, err := secretsmanager.NewFromConfig(awsCfg).GetSecretValue(ctx,
@@ -565,7 +557,7 @@ func (a *authServer) failUnavailable(
 	a.failOAuth(w, r, failOAuthOptions{
 		status:    http.StatusServiceUnavailable,
 		errorCode: "server_error",
-		desc:      unavailableMessage,
+		desc:      "Something broke on our side. Try again in a minute.",
 		cause:     cause,
 	})
 }
@@ -1067,7 +1059,7 @@ func (a *authServer) fetchClientDoc(
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, clientDocTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
@@ -1213,7 +1205,7 @@ func blockPrivateAddress(_, address string, _ syscall.RawConn) error {
 func (a *authServer) mailOneTimePassword(
 	ctx context.Context, to, password string,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, sendEmailTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	body := fmt.Sprintf("Your Knowlark one-time password is %s.\n\n"+
@@ -1278,7 +1270,7 @@ func (a *authServer) checkProofOfWork(r *http.Request) error {
 		return fmt.Errorf("bad proof of work challenge: %w", err)
 	}
 	solution := r.FormValue("solution")
-	if len(solution) > maxProofOfWorkSolution {
+	if len(solution) > 32 {
 		return errors.New("the proof of work solution is too long")
 	}
 	if !hashHasLeadingZeroBits(c.Nonce, solution, c.Bits) {

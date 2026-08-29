@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const dsqlMigrateTimeout = 5 * time.Minute
-
 type MigrateDSQLOptions struct {
 	SkipIndexes bool
 }
@@ -22,7 +20,7 @@ func MigrateDSQL(
 	ctx context.Context, pool *pgxpool.Pool, log *slog.Logger,
 	opts MigrateDSQLOptions,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, dsqlMigrateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
 	err := executeDSQLWithRetry(ctx, pool, `
