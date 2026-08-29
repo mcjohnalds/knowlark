@@ -1,7 +1,7 @@
 #!/bin/bash
 set -o pipefail
 
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
 
 [ $# -eq 1 ] || die "usage: put-state-bucket.sh <bucket>"

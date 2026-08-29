@@ -23,8 +23,7 @@ learning to study efficiently.
 Create the roles that CI assumes:
 
 ```
-AWS_PROFILE=knowlark-production ./create-dns-role.sh
-AWS_PROFILE=sandbox ./create-ci-role.sh
+./bootstrap.sh
 ```
 
 ## Deploy
@@ -32,7 +31,9 @@ AWS_PROFILE=sandbox ./create-ci-role.sh
 GitHub actions deploys an instance of Knowlark in the AWS sandbox account for
 every branch in GitHub.
 
-Website for a branch runs at `https://<branch>.knowlark.sandbox.adowen.com/`.
+Website for a branch runs at `https://<branch>.sandbox.knowlark.com/`.
+
+Main also deploys to `https://knowlark.com/` in the production account.
 
 ## Test
 

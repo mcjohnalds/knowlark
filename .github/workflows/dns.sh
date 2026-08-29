@@ -6,7 +6,8 @@ cd "$(dirname "$0")/../.." || exit 1
 
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
-./put-state-bucket.sh "$state_bucket" || die "cannot create the state bucket"
+./.github/workflows/put-state-bucket.sh "$state_bucket" ||
+  die "cannot create the state bucket"
 
 terraform -chdir=terraform/dns init -input=false \
   -backend-config="bucket=$state_bucket" ||

@@ -13,6 +13,15 @@ permissions:
 jobs:
   push:
     runs-on: ubuntu-latest
+    env:
+      # Run `go` with flags so that:
+      #
+      # - Every `go` command uses the same module cache.
+      # - The binary from `go build` only changes if the code changes.
+      #
+      # Both of these things speed up the deploy.
+      CGO_ENABLED: 0
+      GOFLAGS: -trimpath -buildvcs=false
     steps:
       - uses: actions/checkout@v4
 
@@ -36,7 +45,7 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::551062417974:role/knowlark-dns
+          role-to-assume: arn:aws:iam::551062417974:role/knowlark-ci
           aws-region: us-west-2
 
       - if: github.ref == 'refs/heads/main'
@@ -48,3 +57,25 @@ jobs:
           aws-region: us-west-2
 
       - run: ./.github/workflows/app.sh
+        env:
+          TF_VAR_domain: ${{ github.ref_name }}.sandbox.knowlark.com
+          TF_VAR_zone_name: sandbox.knowlark.com
+          TF_VAR_enable_indexing: false
+
+      - run: |
+          TEST_CLUSTER_ENDPOINT=$(
+            terraform -chdir=terraform/app output -raw test_cluster_endpoint
+          ) go test -parallel 16 ./...
+
+      - if: github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::551062417974:role/knowlark-ci
+          aws-region: us-west-2
+
+      - if: github.ref == 'refs/heads/main'
+        run: ./.github/workflows/app.sh
+        env:
+          TF_VAR_domain: knowlark.com
+          TF_VAR_zone_name: knowlark.com
+          TF_VAR_enable_indexing: true

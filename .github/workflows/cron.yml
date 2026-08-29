@@ -16,6 +16,9 @@ permissions:
 jobs:
   cron:
     runs-on: ubuntu-latest
+    env:
+      TF_VAR_zone_name: sandbox.knowlark.com
+      TF_VAR_enable_indexing: false
     steps:
       - uses: actions/checkout@v4
 

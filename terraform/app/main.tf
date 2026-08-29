@@ -14,7 +14,7 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 data "aws_route53_zone" "main" {
-  name = "sandbox.knowlark.com"
+  name = var.zone_name
 }
 
 data "aws_ses_active_receipt_rule_set" "main" {}
@@ -27,11 +27,10 @@ locals {
   is_main = terraform.workspace == "main"
 
   prefix      = "knowlark-${terraform.workspace}"
-  domain      = "${terraform.workspace}.sandbox.knowlark.com"
-  test_domain = "test.${local.domain}"
+  test_domain = "test.${var.domain}"
 
-  base_url     = "https://${local.domain}"
-  from_address = "no-reply@${local.domain}"
+  base_url     = "https://${var.domain}"
+  from_address = "no-reply@${var.domain}"
   test_address = "test@${local.test_domain}"
 
   build_dir = "${path.module}/../../build"
@@ -183,7 +182,7 @@ locals {
       environment = {
         BASE_URL              = local.base_url
         FROM_EMAIL_ADDRESS    = local.from_address
-        ENABLE_INDEXING       = "false"
+        ENABLE_INDEXING       = tostring(var.enable_indexing)
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
       }
@@ -309,7 +308,7 @@ resource "aws_lambda_permission" "api_gateway" {
 resource "aws_acm_certificate" "api" {
   count = !local.is_main ? 1 : 0
 
-  domain_name       = local.domain
+  domain_name       = var.domain
   validation_method = "DNS"
 
   lifecycle {
@@ -341,7 +340,7 @@ resource "aws_acm_certificate_validation" "api" {
 resource "aws_apigatewayv2_domain_name" "api" {
   count = !local.is_main ? 1 : 0
 
-  domain_name = local.domain
+  domain_name = var.domain
 
   domain_name_configuration {
     certificate_arn = aws_acm_certificate.api[0].arn
@@ -364,7 +363,7 @@ resource "aws_route53_record" "api" {
   count = !local.is_main ? 1 : 0
 
   zone_id = local.zone_id
-  name    = local.domain
+  name    = var.domain
   type    = "A"
 
   alias {
@@ -378,7 +377,7 @@ resource "aws_acm_certificate" "main" {
   count = local.is_main ? 1 : 0
 
   region            = "us-east-1"
-  domain_name       = local.domain
+  domain_name       = var.domain
   validation_method = "DNS"
 
   lifecycle {
@@ -453,7 +452,7 @@ resource "aws_cloudfront_distribution" "main" {
   comment         = "Knowlark."
   http_version    = "http2and3"
   is_ipv6_enabled = true
-  aliases         = [local.domain]
+  aliases         = [var.domain]
 
   origin {
     origin_id = "function"
@@ -528,7 +527,7 @@ resource "aws_route53_record" "ipv4" {
   count = local.is_main ? 1 : 0
 
   zone_id = local.zone_id
-  name    = local.domain
+  name    = var.domain
   type    = "A"
 
   alias {
@@ -542,7 +541,7 @@ resource "aws_route53_record" "ipv6" {
   count = local.is_main ? 1 : 0
 
   zone_id = local.zone_id
-  name    = local.domain
+  name    = var.domain
   type    = "AAAA"
 
   alias {
@@ -553,14 +552,14 @@ resource "aws_route53_record" "ipv6" {
 }
 
 resource "aws_sesv2_email_identity" "main" {
-  email_identity = local.domain
+  email_identity = var.domain
 }
 
 resource "aws_route53_record" "dkim" {
   count = 3
 
   zone_id = local.zone_id
-  name    = "${local.dkim_tokens[count.index]}._domainkey.${local.domain}"
+  name    = "${local.dkim_tokens[count.index]}._domainkey.${var.domain}"
   type    = "CNAME"
   ttl     = 300
   records = ["${local.dkim_tokens[count.index]}.dkim.amazonses.com"]

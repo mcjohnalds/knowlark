@@ -37,6 +37,8 @@ branch=$1
 check_branch_name "$branch"
 [ "$branch" != main ] || die "refusing to destroy the main workspace"
 
+export TF_VAR_domain="$branch.sandbox.knowlark.com"
+
 mkdir -p build || die "cannot create the build directory"
 for name in api ops; do
   [ -f "build/$name.zip" ] || : >"build/$name.zip" ||

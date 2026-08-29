@@ -4,16 +4,6 @@ set -o pipefail
 cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
 
-# Run `go` with flags so that:
-#
-# - Every `go` command uses the same module cache.
-# - The binary from `go build` only changes if the code changes.
-#
-# Both of these things speed up the deploy.
-run_go() {
-  CGO_ENABLED=0 GOFLAGS="-trimpath -buildvcs=false" go "$@"
-}
-
 activate_receipt_rule_set() {
   active=$(aws ses describe-active-receipt-rule-set |
     jq -r '.Metadata.Name // empty') || return 1
@@ -35,7 +25,7 @@ build_lambdas() {
     name=${dir#cmd/lambdas/}
     mkdir -p "build/$name" || return 1
     # -s -w drops the debug info. We do this to speed up the upload.
-    GOOS=linux GOARCH=arm64 run_go build -ldflags="-s -w" \
+    GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" \
       -o "build/$name/bootstrap" "./$dir" || return 1
     rm -f "build/$name.zip"
     # Pin the zip mtime so the zip stays byte-identical across builds. Without
@@ -51,16 +41,10 @@ select_workspace() {
     "$GITHUB_REF_NAME"
 }
 
-test_server() {
-  TEST_CLUSTER_ENDPOINT=$(
-    terraform -chdir=terraform/app output -raw test_cluster_endpoint
-  ) run_go test -parallel 16 ./...
-}
-
 migrate_database() {
   DSQL_HOST=$(
     terraform -chdir=terraform/database output -raw main_cluster_endpoint
-  ) run_go run ./cmd/migrate
+  ) go run ./cmd/migrate
 }
 
 clear_cache() {
@@ -99,7 +83,8 @@ check_branch_name "$GITHUB_REF_NAME"
 
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
-./put-state-bucket.sh "$state_bucket" || die "cannot create the state bucket"
+./.github/workflows/put-state-bucket.sh "$state_bucket" ||
+  die "cannot create the state bucket"
 
 activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
 
@@ -122,7 +107,7 @@ app_pid=$!
 
 echo "Vetting, testing, and building the lambdas."
 
-run_go vet ./... >build/vet.log 2>&1 || {
+go vet ./... >build/vet.log 2>&1 || {
   cat build/vet.log >&2
   die "go vet failed"
 }
@@ -165,8 +150,8 @@ echo "Applying terraform/app."
 terraform -chdir=terraform/app apply -input=false -auto-approve ||
   die "cannot apply terraform/app"
 
-test_server || die "the server tests failed"
-
 clear_cache || die "cannot clear the CloudFront cache"
+
+./.github/workflows/smoke.sh || die "the smoke test failed"
 
 report_deployment
