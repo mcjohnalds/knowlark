@@ -41,12 +41,14 @@ Push to the `main` branch to let CI deploy the app.
 
 ## Run locally
 
+Push the branch first. `dev.sh` only works after CI deploys the branch.
+
 ```
 AWS_PROFILE=sandbox ./dev.sh 8080
 ```
 
-This starts the main server locally. It connects to the sandbox DSQL cluster.
-Instead of sending emails via SES, it just logs.
+This starts the HTTP server locally. Instead of sending emails via SES, it just
+logs.
 
 ## Ops
 
