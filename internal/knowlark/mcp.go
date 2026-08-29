@@ -34,14 +34,14 @@ var reviewIntervals = []reviewInterval{
 }
 
 var (
-	uuidLength                = 36
-	maxTopicNameLength        = 200
-	maxTopicContentLength     = 10000
-	maxConceptNameLength      = 500
-	maxIntegratedConceptIds   = 10
-	maxQuestionLength         = 2000
-	maxAnswerLength           = 5000
-	maxIssueDescriptionLength = 5000
+	uuidLength              = 36
+	maxTopicNameLength      = 200
+	maxTopicContentLength   = 10000
+	maxConceptNameLength    = 500
+	maxIntegratedConceptIds = 10
+	maxQuestionLength       = 2000
+	maxAnswerLength         = 5000
+	maxIssueContentLength   = 5000
 )
 
 const maxToolErrorLength = 200
@@ -339,12 +339,12 @@ func newMCPServer(
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"description": {
+				"content": {
 					Type:      "string",
-					MaxLength: &maxIssueDescriptionLength,
+					MaxLength: &maxIssueContentLength,
 				},
 			},
-			Required: []string{"description"},
+			Required: []string{"content"},
 		},
 	}, m.handleIssueCreateToolCall)
 
@@ -886,7 +886,7 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 }
 
 type issueCreateIn struct {
-	Description string `json:"description"`
+	Content string `json:"content"`
 }
 
 func (m *mcpServer) handleIssueCreateToolCall(
@@ -897,9 +897,9 @@ func (m *mcpServer) handleIssueCreateToolCall(
 		return nil, nil, err
 	}
 	issueId, err := createIssue(ctx, m.pool, createIssueOptions{
-		UserId:      userId,
-		Description: in.Description,
-		CreatedAt:   m.clock.Now(),
+		UserId:    userId,
+		Content:   in.Content,
+		CreatedAt: m.clock.Now(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create issue: %w", err)
@@ -1349,9 +1349,9 @@ func updateAttempt(
 }
 
 type createIssueOptions struct {
-	UserId      uuid.UUID
-	Description string
-	CreatedAt   time.Time
+	UserId    uuid.UUID
+	Content   string
+	CreatedAt time.Time
 }
 
 func createIssue(
@@ -1359,13 +1359,13 @@ func createIssue(
 ) (uuid.UUID, error) {
 	issueId := uuid.New()
 	err := executeDSQLWithRetry(ctx, pool, `
-		INSERT INTO issues (id, user_id, created_at, description)
-		VALUES (@id, @user_id, @created_at, @description)
+		INSERT INTO issues (id, user_id, created_at, content)
+		VALUES (@id, @user_id, @created_at, @content)
 	`, pgx.NamedArgs{
-		"id":          issueId,
-		"user_id":     opts.UserId,
-		"created_at":  opts.CreatedAt,
-		"description": opts.Description,
+		"id":         issueId,
+		"user_id":    opts.UserId,
+		"created_at": opts.CreatedAt,
+		"content":    opts.Content,
 	})
 	return issueId, err
 }

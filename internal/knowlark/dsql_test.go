@@ -197,9 +197,9 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 		t.Fatal(err)
 	}
 	_, err = createIssue(ctx, pool, createIssueOptions{
-		UserId:      rows.userId,
-		Description: "description",
-		CreatedAt:   clock.Now(),
+		UserId:    rows.userId,
+		Content:   "content",
+		CreatedAt: clock.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)

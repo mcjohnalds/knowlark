@@ -48,6 +48,7 @@ func MigrateDSQL(
 		{version: 16, run: m.runMigration16},
 		{version: 17, run: m.runMigration17},
 		{version: 18, run: m.runMigration18},
+		{version: 19, run: m.runMigration19},
 	}
 	var applied []int
 	for _, mig := range ms {
@@ -268,6 +269,41 @@ func (m *dsqlMigrator) runMigration18(ctx context.Context) error {
 		return fmt.Errorf("add the deleted column: %w", err)
 	}
 	return nil
+}
+
+func (m *dsqlMigrator) runMigration19(ctx context.Context) error {
+	done, err := m.columnExists(ctx, "issues", "content")
+	if err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	err = executeDSQLDDLWithRetry(ctx, m.pool, []string{
+		"ALTER TABLE issues RENAME COLUMN description TO content",
+	})
+	if err != nil {
+		return fmt.Errorf("rename the description column: %w", err)
+	}
+	return nil
+}
+
+func (m *dsqlMigrator) columnExists(
+	ctx context.Context, table string, column string,
+) (bool, error) {
+	found, err := withDSQLTransactionResult(ctx, m.pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) (int, error) {
+		return queryExactlyOneRow[int](ctx, tx, `
+			SELECT count(*) FROM information_schema.columns
+			WHERE table_name = @table AND column_name = @column
+		`, pgx.NamedArgs{"table": table, "column": column})
+	})
+	if err != nil {
+		return false, fmt.Errorf(
+			"read the %s.%s column: %w", table, column, err)
+	}
+	return found > 0, nil
 }
 
 func (m *dsqlMigrator) startIndex(

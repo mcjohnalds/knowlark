@@ -1298,15 +1298,15 @@ func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 func TestIssueCreate(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
-	description := "The quiz asked the same question twice. " +
+	content := "The quiz asked the same question twice. " +
 		uuid.NewString()
 
 	got := resultText(t, callTool(t, cs, "issue_create",
-		map[string]any{"description": description}))
+		map[string]any{"content": content}))
 	if got != instructionIssueCreated {
 		t.Fatalf("issue create = %q, want %q", got, instructionIssueCreated)
 	}
-	if n := countRows(t, "issues", "description", description); n != 1 {
+	if n := countRows(t, "issues", "content", content); n != 1 {
 		t.Errorf("issues holds %d rows, want 1", n)
 	}
 
