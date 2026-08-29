@@ -589,6 +589,16 @@ resource "aws_route53_record" "mail_from_spf" {
   records = ["v=spf1 include:amazonses.com ~all"]
 }
 
+module "ses_alerts" {
+  count = var.enable_ses_alerts ? 1 : 0
+
+  source        = "./modules/ses_alerts"
+  name          = local.prefix
+  account       = local.account
+  identity_name = aws_sesv2_email_identity.main.email_identity
+  identity_arn  = aws_sesv2_email_identity.main.arn
+}
+
 resource "aws_sesv2_email_identity" "test" {
   email_identity = local.test_domain
 }

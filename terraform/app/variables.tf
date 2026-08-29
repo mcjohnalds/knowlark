@@ -9,3 +9,8 @@ variable "zone_name" {
 variable "enable_indexing" {
   type = bool
 }
+
+variable "enable_ses_alerts" {
+  type    = bool
+  default = false
+}

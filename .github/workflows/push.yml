@@ -61,6 +61,7 @@ jobs:
           TF_VAR_domain: ${{ github.ref_name }}.sandbox.knowlark.com
           TF_VAR_zone_name: sandbox.knowlark.com
           TF_VAR_enable_indexing: false
+          TF_VAR_enable_ses_alerts: ${{ github.ref == 'refs/heads/main' }}
 
       - run: |
           TEST_CLUSTER_ENDPOINT=$(
@@ -79,3 +80,4 @@ jobs:
           TF_VAR_domain: knowlark.com
           TF_VAR_zone_name: knowlark.com
           TF_VAR_enable_indexing: true
+          TF_VAR_enable_ses_alerts: true
