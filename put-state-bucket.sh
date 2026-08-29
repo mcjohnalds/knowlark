@@ -53,3 +53,28 @@ JSON
 
 aws s3api put-bucket-lifecycle-configuration --bucket "$1" \
   --lifecycle-configuration "$lifecycle" || exit 1
+
+policy=$(
+  cat <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyStateLoss",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "s3:DeleteBucket",
+        "s3:DeleteObjectVersion"
+      ],
+      "Resource": [
+        "arn:aws:s3:::$1",
+        "arn:aws:s3:::$1/*"
+      ]
+    }
+  ]
+}
+JSON
+)
+
+aws s3api put-bucket-policy --bucket "$1" --policy "$policy" || exit 1

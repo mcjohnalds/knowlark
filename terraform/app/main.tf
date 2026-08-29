@@ -518,6 +518,10 @@ resource "aws_cloudfront_distribution" "main" {
   }
 
   depends_on = [aws_acm_certificate_validation.main]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_record" "ipv4" {

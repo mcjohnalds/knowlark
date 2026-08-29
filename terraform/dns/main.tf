@@ -22,12 +22,20 @@ provider "aws" {
 
 resource "aws_route53_zone" "main" {
   name = "knowlark.com"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_zone" "sandbox" {
   provider = aws.sandbox
 
   name = "sandbox.knowlark.com"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_record" "sandbox" {
