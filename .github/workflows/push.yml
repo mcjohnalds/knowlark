@@ -33,9 +33,18 @@ jobs:
 
       - run: go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
 
+      - if: github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::551062417974:role/knowlark-dns
+          aws-region: us-west-2
+
+      - if: github.ref == 'refs/heads/main'
+        run: ./.github/workflows/dns.sh
+
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
           aws-region: us-west-2
 
-      - run: ./.github/workflows/push.sh
+      - run: ./.github/workflows/app.sh

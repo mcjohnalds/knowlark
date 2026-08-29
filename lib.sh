@@ -31,15 +31,72 @@ terraform_state_bucket() {
 
 init_terraform() {
   state_bucket=$(terraform_state_bucket) || return 1
-  terraform -chdir=terraform/app init -input=false \
+  terraform -chdir="terraform/$1" init -input=false \
     -backend-config="bucket=$state_bucket" \
     -backend-config="region=$AWS_REGION"
+}
+
+put_state_bucket() {
+  if ! aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; then
+    echo "Creating s3://$1 for the Terraform state."
+    aws s3api create-bucket --bucket "$1" \
+      --create-bucket-configuration "LocationConstraint=$AWS_REGION" \
+      >/dev/null || return 1
+  fi
+
+  aws s3api put-bucket-versioning --bucket "$1" \
+    --versioning-configuration Status=Enabled || return 1
+
+  public_access=$(
+    cat <<'JSON'
+{
+  "BlockPublicAcls": true,
+  "IgnorePublicAcls": true,
+  "BlockPublicPolicy": true,
+  "RestrictPublicBuckets": true
+}
+JSON
+  )
+
+  aws s3api put-public-access-block --bucket "$1" \
+    --public-access-block-configuration "$public_access" || return 1
+
+  lifecycle=$(
+    cat <<'JSON'
+{
+  "Rules": [
+    {
+      "ID": "expire-old-state-versions",
+      "Status": "Enabled",
+      "Filter": {},
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 30,
+        "NewerNoncurrentVersions": 10
+      },
+      "AbortIncompleteMultipartUpload": {
+        "DaysAfterInitiation": 7
+      }
+    }
+  ]
+}
+JSON
+  )
+
+  aws s3api put-bucket-lifecycle-configuration --bucket "$1" \
+    --lifecycle-configuration "$lifecycle" || return 1
+}
+
+apply_terraform() {
+  root=$1
+  shift
+  echo "Applying terraform/$root."
+  terraform -chdir="terraform/$root" apply -input=false -auto-approve "$@"
 }
 
 read_outputs() {
   TF_WORKSPACE=$(get_current_branch) || return 1
   export TF_WORKSPACE
-  init_terraform >/dev/null || return 1
+  init_terraform app >/dev/null || return 1
   terraform -chdir=terraform/app output -json
 }
 

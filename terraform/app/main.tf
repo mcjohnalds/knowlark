@@ -14,42 +14,30 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 data "aws_route53_zone" "main" {
-  name = local.zone_name
+  name = "sandbox.knowlark.com"
 }
 
 data "aws_ses_active_receipt_rule_set" "main" {}
 
 locals {
-  account   = data.aws_caller_identity.current.account_id
-  partition = data.aws_partition.current.partition
-  region    = data.aws_region.current.region
-  zone_id   = data.aws_route53_zone.main.zone_id
-
-  inbox_rule_set = data.aws_ses_active_receipt_rule_set.main.rule_set_name
+  account = data.aws_caller_identity.current.account_id
+  region  = data.aws_region.current.region
+  zone_id = data.aws_route53_zone.main.zone_id
 
   is_main = terraform.workspace == "main"
 
-  zone_name = "sandbox.adowen.com"
-
-  prefix = "knowlark-${terraform.workspace}"
-  domain = "${terraform.workspace}.knowlark.${local.zone_name}"
-
-  enable_cloudfront    = local.is_main
-  enable_api_domain    = !local.is_main
-  enable_force_destroy = !local.is_main
-  secret_recovery_days = local.is_main ? 30 : 0
-  enable_indexing      = false
+  prefix      = "knowlark-${terraform.workspace}"
+  domain      = "${terraform.workspace}.sandbox.knowlark.com"
+  test_domain = "test.${local.domain}"
 
   base_url     = "https://${local.domain}"
   from_address = "no-reply@${local.domain}"
-  test_address = "test@${local.domain}"
+  test_address = "test@${local.test_domain}"
 
   build_dir = "${path.module}/../../build"
 
   main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${local.region}.on.aws"
   test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${local.region}.on.aws"
-
-  signing_key = ephemeral.aws_secretsmanager_random_password.key.random_password
 
   validation = flatten(aws_acm_certificate.main[*].domain_validation_options)
 
@@ -63,13 +51,11 @@ locals {
 
   dkim_tokens = aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens
 
-  cloudfront_zone_id = "Z2FDTNDATAQYW2"
-
-  api_origin = format(
-    "%s.execute-api.%s.amazonaws.com",
-    aws_apigatewayv2_api.api.id,
-    local.region,
+  test_dkim_tokens = (
+    aws_sesv2_email_identity.test.dkim_signing_attributes[0].tokens
   )
+
+  cloudfront_zone_id = "Z2FDTNDATAQYW2"
 }
 
 data "aws_iam_policy" "basic_execution" {
@@ -104,12 +90,16 @@ ephemeral "aws_secretsmanager_random_password" "key" {
 resource "aws_secretsmanager_secret" "signing_key" {
   name_prefix             = "${local.prefix}-signing-key-"
   description             = "The HMAC key for tokens and sessions."
-  recovery_window_in_days = local.secret_recovery_days
+  recovery_window_in_days = local.is_main ? 30 : 0
 }
 
 resource "aws_secretsmanager_secret_version" "signing_key" {
-  secret_id                = aws_secretsmanager_secret.signing_key.id
-  secret_string_wo         = local.signing_key
+  secret_id = aws_secretsmanager_secret.signing_key.id
+
+  secret_string_wo = (
+    ephemeral.aws_secretsmanager_random_password.key.random_password
+  )
+
   secret_string_wo_version = 1
 }
 
@@ -154,7 +144,12 @@ data "aws_iam_policy_document" "send_sign_in_code" {
     actions = ["ses:SendEmail"]
 
     resources = [
-      "arn:${local.partition}:ses:${local.region}:${local.account}:identity/*",
+      format(
+        "arn:%s:ses:%s:%s:identity/*",
+        data.aws_partition.current.partition,
+        local.region,
+        local.account,
+      ),
     ]
 
     condition {
@@ -179,7 +174,7 @@ locals {
       environment = {
         BASE_URL              = local.base_url
         FROM_EMAIL_ADDRESS    = local.from_address
-        ENABLE_INDEXING       = tostring(local.enable_indexing)
+        ENABLE_INDEXING       = "false"
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
       }
@@ -205,7 +200,7 @@ resource "aws_cloudwatch_log_group" "lambda" {
 
 resource "aws_s3_bucket" "build" {
   bucket        = "${local.prefix}-build-${local.account}-${local.region}"
-  force_destroy = local.enable_force_destroy
+  force_destroy = !local.is_main
 }
 
 resource "aws_s3_bucket_ownership_controls" "build" {
@@ -277,7 +272,7 @@ resource "aws_lambda_function" "lambda" {
 resource "aws_apigatewayv2_api" "api" {
   name                         = local.prefix
   protocol_type                = "HTTP"
-  disable_execute_api_endpoint = !local.enable_cloudfront
+  disable_execute_api_endpoint = !local.is_main
 }
 
 resource "aws_apigatewayv2_integration" "api" {
@@ -308,7 +303,7 @@ resource "aws_lambda_permission" "api_gateway" {
 }
 
 resource "aws_acm_certificate" "api" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   domain_name       = local.domain
   validation_method = "DNS"
@@ -319,7 +314,7 @@ resource "aws_acm_certificate" "api" {
 }
 
 resource "aws_route53_record" "api_certificate" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   zone_id         = local.zone_id
   name            = local.api_validation[0].resource_record_name
@@ -330,7 +325,7 @@ resource "aws_route53_record" "api_certificate" {
 }
 
 resource "aws_acm_certificate_validation" "api" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   certificate_arn = aws_acm_certificate.api[0].arn
 
@@ -340,7 +335,7 @@ resource "aws_acm_certificate_validation" "api" {
 }
 
 resource "aws_apigatewayv2_domain_name" "api" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   domain_name = local.domain
 
@@ -354,7 +349,7 @@ resource "aws_apigatewayv2_domain_name" "api" {
 }
 
 resource "aws_apigatewayv2_api_mapping" "api" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   api_id      = aws_apigatewayv2_api.api.id
   domain_name = aws_apigatewayv2_domain_name.api[0].id
@@ -362,7 +357,7 @@ resource "aws_apigatewayv2_api_mapping" "api" {
 }
 
 resource "aws_route53_record" "api" {
-  count = local.enable_api_domain ? 1 : 0
+  count = !local.is_main ? 1 : 0
 
   zone_id = local.zone_id
   name    = local.domain
@@ -376,7 +371,7 @@ resource "aws_route53_record" "api" {
 }
 
 resource "aws_acm_certificate" "main" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   region            = "us-east-1"
   domain_name       = local.domain
@@ -388,7 +383,7 @@ resource "aws_acm_certificate" "main" {
 }
 
 resource "aws_route53_record" "certificate" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   zone_id         = local.zone_id
   name            = local.validation[0].resource_record_name
@@ -399,7 +394,7 @@ resource "aws_route53_record" "certificate" {
 }
 
 resource "aws_acm_certificate_validation" "main" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   region          = "us-east-1"
   certificate_arn = aws_acm_certificate.main[0].arn
@@ -418,7 +413,7 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_cache_policy" "main" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   name        = "${local.prefix}-main"
   min_ttl     = 0
@@ -448,7 +443,7 @@ resource "aws_cloudfront_cache_policy" "main" {
 }
 
 resource "aws_cloudfront_distribution" "main" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   enabled         = true
   comment         = "Knowlark."
@@ -457,8 +452,13 @@ resource "aws_cloudfront_distribution" "main" {
   aliases         = [local.domain]
 
   origin {
-    origin_id   = "function"
-    domain_name = local.api_origin
+    origin_id = "function"
+
+    domain_name = format(
+      "%s.execute-api.%s.amazonaws.com",
+      aws_apigatewayv2_api.api.id,
+      local.region,
+    )
 
     custom_origin_config {
       http_port              = 80
@@ -517,7 +517,7 @@ resource "aws_cloudfront_distribution" "main" {
 }
 
 resource "aws_route53_record" "ipv4" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   zone_id = local.zone_id
   name    = local.domain
@@ -531,7 +531,7 @@ resource "aws_route53_record" "ipv4" {
 }
 
 resource "aws_route53_record" "ipv6" {
-  count = local.enable_cloudfront ? 1 : 0
+  count = local.is_main ? 1 : 0
 
   zone_id = local.zone_id
   name    = local.domain
@@ -558,9 +558,29 @@ resource "aws_route53_record" "dkim" {
   records = ["${local.dkim_tokens[count.index]}.dkim.amazonses.com"]
 }
 
+resource "aws_sesv2_email_identity" "test" {
+  email_identity = local.test_domain
+}
+
+resource "aws_route53_record" "test_dkim" {
+  count = 3
+
+  zone_id = local.zone_id
+
+  name = format(
+    "%s._domainkey.%s",
+    local.test_dkim_tokens[count.index],
+    local.test_domain
+  )
+
+  type    = "CNAME"
+  ttl     = 300
+  records = ["${local.test_dkim_tokens[count.index]}.dkim.amazonses.com"]
+}
+
 resource "aws_route53_record" "mail" {
   zone_id = local.zone_id
-  name    = local.domain
+  name    = local.test_domain
   type    = "MX"
   ttl     = 300
   records = ["10 inbound-smtp.${local.region}.amazonaws.com"]
@@ -568,7 +588,7 @@ resource "aws_route53_record" "mail" {
 
 resource "aws_s3_bucket" "test" {
   bucket        = "${local.prefix}-test-${local.account}-${local.region}"
-  force_destroy = local.enable_force_destroy
+  force_destroy = !local.is_main
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -635,7 +655,7 @@ resource "aws_sns_topic_policy" "test_inbox" {
 
 resource "aws_ses_receipt_rule" "test_inbox" {
   name          = "${local.prefix}-test-inbox"
-  rule_set_name = local.inbox_rule_set
+  rule_set_name = data.aws_ses_active_receipt_rule_set.main.rule_set_name
   enabled       = true
   scan_enabled  = false
   recipients    = [local.test_address]

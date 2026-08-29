@@ -20,12 +20,10 @@ learning to study efficiently.
 
 ## First time setup
 
-If Route 53 has no `sandbox.adowen.com` hosted zone, create one. Then add the
-name servers of that zone to `adowen.com`.
-
-Create the role that GitHub Actions assumes:
+Create the roles that CI assumes:
 
 ```
+AWS_PROFILE=knowlark-production ./create-dns-role.sh
 AWS_PROFILE=sandbox ./create-ci-role.sh
 ```
 
