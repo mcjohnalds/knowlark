@@ -9,7 +9,7 @@ bug.
 2. Read the outputs of the deployment for your branch:
 
    ```
-   AWS_PROFILE=sandbox ./outputs.sh
+   AWS_PROFILE=sandbox ./read-terraform-outputs.sh
    ```
 
    Read `site_url`, `test_email_address`, and `test_bucket`.

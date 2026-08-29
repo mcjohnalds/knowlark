@@ -4,7 +4,7 @@ set -o pipefail
 cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
 
-state_bucket=$(terraform_state_bucket) || die "cannot read the AWS account id"
+state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
 branches=$(git ls-remote --heads origin | sed -e 's|.*refs/heads/||') ||
   die "cannot list the branches"

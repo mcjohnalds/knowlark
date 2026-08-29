@@ -97,10 +97,9 @@ report_deployment() {
 
 check_branch_name "$GITHUB_REF_NAME"
 
-state_bucket=$(terraform_state_bucket) ||
-  die "cannot read the AWS account id"
+state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
-put_state_bucket "$state_bucket" || die "cannot create the state bucket"
+./put-state-bucket.sh "$state_bucket" || die "cannot create the state bucket"
 
 activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
 
@@ -109,10 +108,16 @@ mkdir -p build || die "cannot create the build directory"
 echo "Deploying the $GITHUB_REF_NAME workspace."
 
 # Terraform init is slow so we run in parallel.
-init_terraform database >build/terraform-database.log 2>&1 &
+terraform -chdir=terraform/database init -input=false \
+  -backend-config="bucket=$state_bucket" \
+  -backend-config="region=$AWS_REGION" \
+  >build/terraform-database.log 2>&1 &
 database_pid=$!
 
-init_terraform app >build/terraform-app.log 2>&1 &
+terraform -chdir=terraform/app init -input=false \
+  -backend-config="bucket=$state_bucket" \
+  -backend-config="region=$AWS_REGION" \
+  >build/terraform-app.log 2>&1 &
 app_pid=$!
 
 ./lint.sh || exit 1
@@ -147,14 +152,20 @@ cat build/terraform-app.log
 select_workspace database ||
   die "cannot select the terraform/database workspace"
 
-apply_terraform database || die "cannot apply terraform/database"
+echo "Applying terraform/database."
+
+terraform -chdir=terraform/database apply -input=false -auto-approve ||
+  die "cannot apply terraform/database"
 
 echo "Migrating the database."
 migrate_database || die "cannot migrate the database"
 
 select_workspace app || die "cannot select the terraform/app workspace"
 
-apply_terraform app || die "cannot apply terraform/app"
+echo "Applying terraform/app."
+
+terraform -chdir=terraform/app apply -input=false -auto-approve ||
+  die "cannot apply terraform/app"
 
 test_server || die "the server tests failed"
 

@@ -8,7 +8,9 @@ destroy_workspace() {
   root=$1
   branch=$2
 
-  init_terraform "$root" || return 1
+  terraform -chdir="terraform/$root" init -input=false \
+    -backend-config="bucket=$state_bucket" \
+    -backend-config="region=$AWS_REGION" || return 1
 
   workspaces=$(terraform -chdir="terraform/$root" workspace list |
     tr -d ' *') || return 1
@@ -41,6 +43,8 @@ for name in api ops; do
   [ -f "build/$name.zip" ] || : >"build/$name.zip" ||
     die "cannot create build/$name.zip"
 done
+
+state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
 destroy_workspace app "$branch" || die "cannot destroy $branch in app"
 
