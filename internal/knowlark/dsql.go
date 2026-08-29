@@ -16,7 +16,7 @@ import (
 
 const (
 	dsqlOpenTimeout = time.Second
-	dsqlTxTimeout   = 3 * time.Second
+	dsqlTxTimeout   = 10 * time.Second
 	dsqlDDLAttempts = 5
 )
 

@@ -178,7 +178,7 @@ resource "aws_iam_role_policy" "send_sign_in_code" {
 locals {
   lambdas = {
     api = {
-      timeout = 10
+      timeout = 20
 
       environment = {
         BASE_URL              = local.base_url

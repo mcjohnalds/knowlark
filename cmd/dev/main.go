@@ -41,24 +41,10 @@ func main() {
 	}
 	defer pool.Close()
 
-	handler := knowlark.NewMux(cfg, pool, terminalMailer{}, log)
+	handler := knowlark.NewMux(cfg, pool, sesv2.NewFromConfig(awsCfg), log)
 	fmt.Printf("Serving Knowlark on http://localhost:%s\n", port)
 	if err := http.ListenAndServe(":"+port, handler); err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
-}
-
-type terminalMailer struct{}
-
-func (terminalMailer) SendEmail(
-	_ context.Context,
-	in *sesv2.SendEmailInput,
-	_ ...func(*sesv2.Options),
-) (*sesv2.SendEmailOutput, error) {
-	for _, to := range in.Destination.ToAddresses {
-		fmt.Printf("email to %s:\n%s\n",
-			to, *in.Content.Simple.Body.Text.Data)
-	}
-	return &sesv2.SendEmailOutput{}, nil
 }

@@ -27,28 +27,29 @@ AWS_PROFILE=knowlark-production ./create-dns-role.sh
 AWS_PROFILE=sandbox ./create-ci-role.sh
 ```
 
-## Workspaces
+## Deploy
 
-CI deploys a Terraform workspace for every branch.
+GitHub actions deploys an instance of Knowlark in the AWS sandbox account for
+every branch in GitHub.
 
-## Run tests
+Website for a branch runs at `https://<branch>.knowlark.sandbox.adowen.com/`.
 
-Push to a branch to let CI run tests.
+## Test
 
-## Deploy the app
+Push to a branch to GitHub so GitHub actions can run tests.
 
-Push to the `main` branch to let CI deploy the app.
+Do not run `go test` manually.
 
 ## Run locally
 
-Push the branch first. `dev.sh` only works after CI deploys the branch.
+Push a branch to GitHub so GitHub actions can create infrastructure then start
+HTTP server locally:
 
 ```
 AWS_PROFILE=sandbox ./dev.sh 8080
 ```
 
-This starts the HTTP server locally. Instead of sending emails via SES, it just
-logs.
+This is mostly for UI work.
 
 ## Ops
 
@@ -90,4 +91,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Name every field in a struct literal.
 - Do not run tests locally.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.
-- Do not manually deploy or run migrations. Only CI can do that.
+- Do not manually deploy or run migrations. Only GitHub actions can do that.

@@ -29,10 +29,12 @@ DSQL_HOST=$(printf '%s' "$outputs" | jq -re .main_cluster_endpoint.value) ||
 SIGNING_KEY_SECRET_ID=$(
   printf '%s' "$outputs" | jq -re .signing_key_secret_id.value
 ) || die "cannot read the signing_key_secret_id output"
+FROM_EMAIL_ADDRESS=$(
+  printf '%s' "$outputs" | jq -re .from_email_address.value
+) || die "cannot read the from_email_address output"
 
 PORT=$1
 BASE_URL=http://localhost:$PORT
-FROM_EMAIL_ADDRESS="no-reply@localhost"
 export PORT BASE_URL FROM_EMAIL_ADDRESS DSQL_HOST SIGNING_KEY_SECRET_ID
 
 exec go run ./cmd/dev
