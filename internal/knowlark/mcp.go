@@ -33,6 +33,17 @@ var reviewIntervals = []reviewInterval{
 	{Time: 92 * 24 * time.Hour, Attempts: 0},
 }
 
+var (
+	uuidLength                = 36
+	maxTopicNameLength        = 200
+	maxTopicContentLength     = 10000
+	maxConceptNameLength      = 500
+	maxIntegratedConceptIds   = 10
+	maxQuestionLength         = 2000
+	maxAnswerLength           = 5000
+	maxIssueDescriptionLength = 5000
+)
+
 const initializeInstructions = `
 Knowlark is an MCP server that lets people use spaced repetition and mastery
 learning to study efficiently.
@@ -180,7 +191,7 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
+				"topic_id": {Type: "string", MaxLength: &uuidLength},
 			},
 			Required: []string{"topic_id"},
 		},
@@ -191,8 +202,14 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"name":    {Type: "string"},
-				"content": {Type: "string"},
+				"name": {
+					Type:      "string",
+					MaxLength: &maxTopicNameLength,
+				},
+				"content": {
+					Type:      "string",
+					MaxLength: &maxTopicContentLength,
+				},
 			},
 			Required: []string{"name", "content"},
 		},
@@ -203,9 +220,15 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id":  {Type: "string"},
-				"name":      {Type: "string"},
-				"content":   {Type: "string"},
+				"topic_id": {Type: "string", MaxLength: &uuidLength},
+				"name": {
+					Type:      "string",
+					MaxLength: &maxTopicNameLength,
+				},
+				"content": {
+					Type:      "string",
+					MaxLength: &maxTopicContentLength,
+				},
 				"exhausted": {Type: "boolean"},
 				"deleted":   {Type: "boolean"},
 			},
@@ -218,11 +241,18 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
-				"name":     {Type: "string"},
+				"topic_id": {Type: "string", MaxLength: &uuidLength},
+				"name": {
+					Type:      "string",
+					MaxLength: &maxConceptNameLength,
+				},
 				"integrated_concept_ids": {
-					Type:  "array",
-					Items: &jsonschema.Schema{Type: "string"},
+					Type: "array",
+					Items: &jsonschema.Schema{
+						Type:      "string",
+						MaxLength: &uuidLength,
+					},
+					MaxItems: &maxIntegratedConceptIds,
 				},
 			},
 			Required: []string{
@@ -236,7 +266,7 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string"},
+				"topic_id": {Type: "string", MaxLength: &uuidLength},
 			},
 			Required: []string{"topic_id"},
 		},
@@ -247,7 +277,7 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
+				"concept_id": {Type: "string", MaxLength: &uuidLength},
 			},
 			Required: []string{"concept_id"},
 		},
@@ -258,10 +288,16 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
-				"question":   {Type: "string"},
-				"answer":     {Type: "string"},
-				"correct":    {Type: "boolean"},
+				"concept_id": {Type: "string", MaxLength: &uuidLength},
+				"question": {
+					Type:      "string",
+					MaxLength: &maxQuestionLength,
+				},
+				"answer": {
+					Type:      "string",
+					MaxLength: &maxAnswerLength,
+				},
+				"correct": {Type: "boolean"},
 			},
 			Required: []string{
 				"concept_id", "question", "answer", "correct",
@@ -274,7 +310,7 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"concept_id": {Type: "string"},
+				"concept_id": {Type: "string", MaxLength: &uuidLength},
 			},
 			Required: []string{"concept_id"},
 		},
@@ -285,7 +321,7 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"attempt_id": {Type: "string"},
+				"attempt_id": {Type: "string", MaxLength: &uuidLength},
 				"correct":    {Type: "boolean"},
 			},
 			Required: []string{"attempt_id", "correct"},
@@ -297,7 +333,10 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"description": {Type: "string"},
+				"description": {
+					Type:      "string",
+					MaxLength: &maxIssueDescriptionLength,
+				},
 			},
 			Required: []string{"description"},
 		},
