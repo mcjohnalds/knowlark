@@ -4,6 +4,8 @@
 #   cd "$(dirname "$0")" || exit 1
 #   . ./lib.sh || exit 1
 
+export AWS_REGION=us-west-2
+
 prog=${0##*/}
 prog=${prog%.sh}
 
@@ -99,5 +101,3 @@ read_outputs() {
   init_terraform app >/dev/null || return 1
   terraform -chdir=terraform/app output -json
 }
-
-. ./config.sh || die "cannot read config.sh"
