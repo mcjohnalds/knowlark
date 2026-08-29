@@ -11,11 +11,5 @@ check_branch_name "$branch"
 
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" >/dev/null ||
-  die "cannot initialize terraform/app"
-
-terraform -chdir=terraform/app workspace select "$branch" >/dev/null ||
-  die "cannot select the $branch workspace"
-
-terraform -chdir=terraform/app output
+aws s3 cp "s3://$state_bucket/env:/$branch/app.tfstate" - | jq -e .outputs ||
+  die "cannot read the terraform/app outputs"
