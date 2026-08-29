@@ -126,7 +126,7 @@ func TestSitemapIsEmptyWhenIndexingIsOff(t *testing.T) {
 func TestSecurityTextTellsResearchersWhoToContact(t *testing.T) {
 	expires := time.Date(2027, 2, 25, 10, 0, 0, 0, time.UTC)
 	text := string(RenderSecurityText(testBaseURL, expires))
-	want := "Contact: mailto:john@adowen.com\n"
+	want := "Contact: mailto:info@knowlark.com\n"
 	if !strings.Contains(text, want) {
 		t.Errorf("security.txt has no %q", want)
 	}

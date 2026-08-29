@@ -176,7 +176,7 @@ func TestSecurityTextNamesAContact(t *testing.T) {
 	body := getCrawlerFile(
 		t, s, "/.well-known/security.txt", textContentType,
 	)
-	want := "Contact: mailto:john@adowen.com"
+	want := "Contact: mailto:info@knowlark.com"
 	if !strings.Contains(body, want) {
 		t.Errorf("security.txt has no %q", want)
 	}

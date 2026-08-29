@@ -82,7 +82,7 @@ func RenderSitemap(baseURL string, enableIndexing bool) ([]byte, error) {
 
 func RenderSecurityText(baseURL string, expires time.Time) []byte {
 	fields := []string{
-		"Contact: mailto:john@adowen.com",
+		"Contact: mailto:info@knowlark.com",
 		"Expires: " + expires.UTC().Format(time.RFC3339),
 		"Preferred-Languages: en",
 		"Canonical: " + baseURL + "/.well-known/security.txt",

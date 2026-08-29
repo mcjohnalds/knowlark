@@ -215,6 +215,16 @@ footer a:hover {
   color: var(--foreground);
 }
 
+footer .social {
+  display: flex;
+  align-items: center;
+}
+
+.x-logo {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
 .lead {
   color: var(--muted);
   font-size: 1.125rem;
