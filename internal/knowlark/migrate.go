@@ -49,6 +49,7 @@ func MigrateDSQL(
 		{version: 17, run: m.runMigration17},
 		{version: 18, run: m.runMigration18},
 	}
+	var applied []int
 	for _, mig := range ms {
 		if mig.version <= current {
 			continue
@@ -56,7 +57,13 @@ func MigrateDSQL(
 		if err := mig.run(ctx); err != nil {
 			return fmt.Errorf("dsqlMigration %d: %w", mig.version, err)
 		}
-		if err := writeDSQLVersion(ctx, pool, log, mig.version); err != nil {
+		applied = append(applied, mig.version)
+	}
+	if err := m.waitForIndexes(ctx); err != nil {
+		return err
+	}
+	for _, version := range applied {
+		if err := writeDSQLVersion(ctx, pool, log, version); err != nil {
 			return err
 		}
 	}
@@ -72,6 +79,12 @@ type dsqlMigrator struct {
 	pool *pgxpool.Pool
 	log  *slog.Logger
 	opts MigrateDSQLOptions
+	jobs []indexJob
+}
+
+type indexJob struct {
+	name string
+	id   string
 }
 
 func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
@@ -156,15 +169,15 @@ func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("create tables: %w", err)
 	}
-	err = m.createIndex(ctx, "topics_user_id_idx", "topics (user_id)")
+	err = m.startIndex(ctx, "topics_user_id_idx", "topics (user_id)")
 	if err != nil {
 		return err
 	}
-	err = m.createIndex(ctx, "concepts_topic_id_idx", "concepts (topic_id)")
+	err = m.startIndex(ctx, "concepts_topic_id_idx", "concepts (topic_id)")
 	if err != nil {
 		return err
 	}
-	return m.createIndex(
+	return m.startIndex(
 		ctx, "attempts_concept_id_idx", "attempts (concept_id)")
 }
 
@@ -207,7 +220,7 @@ func (m *dsqlMigrator) runMigration15(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("create spent_challenges: %w", err)
 	}
-	return m.createIndex(ctx,
+	return m.startIndex(ctx,
 		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
 }
 
@@ -225,7 +238,7 @@ func (m *dsqlMigrator) runMigration16(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("create one_time_password_sends: %w", err)
 	}
-	return m.createIndex(ctx,
+	return m.startIndex(ctx,
 		"one_time_password_sends_expires_at_idx",
 		"one_time_password_sends (expires_at)")
 }
@@ -257,7 +270,7 @@ func (m *dsqlMigrator) runMigration18(ctx context.Context) error {
 	return nil
 }
 
-func (m *dsqlMigrator) createIndex(
+func (m *dsqlMigrator) startIndex(
 	ctx context.Context, name string, target string,
 ) error {
 	if m.opts.SkipIndexes {
@@ -285,32 +298,43 @@ func (m *dsqlMigrator) createIndex(
 	if job == nil {
 		return nil
 	}
-	m.log.InfoContext(ctx, "waiting for an index build",
+	m.log.InfoContext(ctx, "started an index build",
 		"index", name, "job", *job)
+	m.jobs = append(m.jobs, indexJob{name: name, id: *job})
+	return nil
+}
 
-	var built bool
-	err = occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
-		rows, err := m.pool.Query(ctx, "CALL sys.wait_for_job(@job)",
-			pgx.NamedArgs{"job": *job})
-		if err != nil {
+func (m *dsqlMigrator) waitForIndexes(ctx context.Context) error {
+	for _, job := range m.jobs {
+		m.log.InfoContext(ctx, "waiting for an index build",
+			"index", job.name, "job", job.id)
+
+		var built bool
+		err := occretry.Retry(ctx, occretry.DefaultConfig(), func() error {
+			rows, err := m.pool.Query(ctx, "CALL sys.wait_for_job(@job)",
+				pgx.NamedArgs{"job": job.id})
+			if err != nil {
+				return err
+			}
+			built, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
 			return err
+		})
+		if err != nil {
+			return fmt.Errorf("wait for index %s: %w", job.name, err)
 		}
-		built, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("wait for index %s: %w", name, err)
+		if built {
+			continue
+		}
+		drop := "DROP INDEX " + pgx.Identifier{job.name}.Sanitize()
+		if err := executeDSQLWithRetry(ctx, m.pool, drop); err != nil {
+			return fmt.Errorf(
+				"drop invalid index %s: %w",
+				job.name, err)
+		}
+		return fmt.Errorf("index %s build failed", job.name)
 	}
-	if built {
-		return nil
-	}
-	drop := "DROP INDEX " + pgx.Identifier{name}.Sanitize()
-	if err := executeDSQLWithRetry(ctx, m.pool, drop); err != nil {
-		return fmt.Errorf(
-			"drop invalid index %s: %w",
-			name, err)
-	}
-	return fmt.Errorf("index %s build failed", name)
+	m.jobs = nil
+	return nil
 }
 
 func readDSQLVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
