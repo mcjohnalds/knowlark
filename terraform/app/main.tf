@@ -29,6 +29,8 @@ locals {
   prefix      = "knowlark-${terraform.workspace}"
   test_domain = "test.${var.domain}"
 
+  mail_from_domain = "mail.${var.domain}"
+
   base_url     = "https://${var.domain}"
   from_address = "no-reply@${var.domain}"
   test_address = "test@${local.test_domain}"
@@ -563,6 +565,28 @@ resource "aws_route53_record" "dkim" {
   type    = "CNAME"
   ttl     = 300
   records = ["${local.dkim_tokens[count.index]}.dkim.amazonses.com"]
+}
+
+resource "aws_sesv2_email_identity_mail_from_attributes" "main" {
+  email_identity         = aws_sesv2_email_identity.main.email_identity
+  mail_from_domain       = local.mail_from_domain
+  behavior_on_mx_failure = "USE_DEFAULT_VALUE"
+}
+
+resource "aws_route53_record" "mail_from" {
+  zone_id = local.zone_id
+  name    = local.mail_from_domain
+  type    = "MX"
+  ttl     = 300
+  records = ["10 feedback-smtp.${local.region}.amazonses.com"]
+}
+
+resource "aws_route53_record" "mail_from_spf" {
+  zone_id = local.zone_id
+  name    = local.mail_from_domain
+  type    = "TXT"
+  ttl     = 300
+  records = ["v=spf1 include:amazonses.com ~all"]
 }
 
 resource "aws_sesv2_email_identity" "test" {

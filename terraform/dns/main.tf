@@ -83,5 +83,5 @@ resource "aws_route53_record" "mail_dmarc" {
   name    = "_dmarc.${aws_route53_zone.main.name}"
   type    = "TXT"
   ttl     = 300
-  records = ["v=DMARC1; p=none; rua=mailto:info@knowlark.com"]
+  records = ["v=DMARC1; p=quarantine; rua=mailto:info@knowlark.com"]
 }
