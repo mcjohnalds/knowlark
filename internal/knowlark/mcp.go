@@ -44,6 +44,8 @@ var (
 	maxIssueDescriptionLength = 5000
 )
 
+const maxToolErrorLength = 200
+
 const initializeInstructions = `
 Knowlark is an MCP server that lets people use spaced repetition and mastery
 learning to study efficiently.
@@ -147,7 +149,7 @@ const instructionIssueCreated = "Tell the user that you reported the " +
 	"problem to the author of Knowlark."
 
 func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
-	server := newMCPServer(pool, clk)
+	server := newMCPServer(pool, clk, maxToolErrorLength)
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -159,7 +161,9 @@ type mcpServer struct {
 	clock clock
 }
 
-func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
+func newMCPServer(
+	pool *pgxpool.Pool, clk clock, maxErrorLength int,
+) *mcp.Server {
 	m := &mcpServer{pool: pool, clock: clk}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "knowlark",
@@ -169,7 +173,9 @@ func newMCPServer(pool *pgxpool.Pool, clk clock) *mcp.Server {
 		Instructions: formatInstruction(initializeInstructions, nil),
 	})
 
-	server.AddReceivingMiddleware(withLogMethodMiddleware())
+	server.AddReceivingMiddleware(
+		withLogMethodMiddleware(),
+		withShortToolErrorMiddleware(maxErrorLength))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "quiz_next",
@@ -373,6 +379,34 @@ func getFirstTextResult(res *mcp.CallToolResult) string {
 		}
 	}
 	return "empty error"
+}
+
+func withShortToolErrorMiddleware(maxLength int) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(
+			ctx context.Context, method string, req mcp.Request,
+		) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			ctr, isCall := res.(*mcp.CallToolResult)
+			if !isCall || !ctr.IsError {
+				return res, err
+			}
+			for _, c := range ctr.Content {
+				if t, ok := c.(*mcp.TextContent); ok {
+					t.Text = shortenToolError(t.Text, maxLength)
+				}
+			}
+			return res, err
+		}
+	}
+}
+
+func shortenToolError(text string, maxLength int) string {
+	runes := []rune(text)
+	if len(runes) <= maxLength {
+		return text
+	}
+	return string(runes[:maxLength]) + "..."
 }
 
 type quizNextIn struct{}

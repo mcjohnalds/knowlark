@@ -33,10 +33,17 @@ func withUserMiddleware(userId uuid.UUID) mcp.Middleware {
 
 func connectTestMCP(t *testing.T) (*mcp.ClientSession, *testClock) {
 	t.Helper()
+	return connectTestMCPWithErrorLength(t, maxToolErrorLength)
+}
+
+func connectTestMCPWithErrorLength(
+	t *testing.T, maxErrorLength int,
+) (*mcp.ClientSession, *testClock) {
+	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	clock := newTestClock()
-	server := newMCPServer(testDSQL(t), clock)
+	server := newMCPServer(testDSQL(t), clock, maxErrorLength)
 	server.AddReceivingMiddleware(withUserMiddleware(uuid.New()))
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
@@ -1093,6 +1100,43 @@ func TestIdsThatAreNotUUIDs(t *testing.T) {
 			c.want = "parse "
 			expectToolError(t, cs, c)
 		})
+	}
+}
+
+func TestAnOversizedArgumentGivesAShortError(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCPWithErrorLength(t, 20)
+	res := callTool(t, cs, "topic_create", map[string]any{
+		"name":    "n",
+		"content": strings.Repeat("x", maxTopicContentLength+1),
+	})
+	got := resultText(t, res)
+	want := `validating "argument...`
+	if !res.IsError || got != want {
+		t.Errorf("topic_create = %q, want the error %q", got, want)
+	}
+}
+
+func TestShortenToolError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		text      string
+		maxLength int
+		want      string
+	}{
+		{"", 5, ""},
+		{"abc", 5, "abc"},
+		{"abcde", 5, "abcde"},
+		{"abcdef", 5, "abcde..."},
+		{"abcdefghij", 5, "abcde..."},
+		{"héllo wörld", 5, "héllo..."},
+	}
+	for _, c := range cases {
+		got := shortenToolError(c.text, c.maxLength)
+		if got != c.want {
+			t.Errorf("shortenToolError(%q, %d) = %q, want %q",
+				c.text, c.maxLength, got, c.want)
+		}
 	}
 }
 
