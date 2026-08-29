@@ -110,13 +110,11 @@ echo "Deploying the $GITHUB_REF_NAME workspace."
 # Terraform init is slow so we run in parallel.
 terraform -chdir=terraform/database init -input=false \
   -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$AWS_REGION" \
   >build/terraform-database.log 2>&1 &
 database_pid=$!
 
 terraform -chdir=terraform/app init -input=false \
   -backend-config="bucket=$state_bucket" \
-  -backend-config="region=$AWS_REGION" \
   >build/terraform-app.log 2>&1 &
 app_pid=$!
 

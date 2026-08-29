@@ -9,8 +9,7 @@ destroy_workspace() {
   branch=$2
 
   terraform -chdir="terraform/$root" init -input=false \
-    -backend-config="bucket=$state_bucket" \
-    -backend-config="region=$AWS_REGION" || return 1
+    -backend-config="bucket=$state_bucket" || return 1
 
   workspaces=$(terraform -chdir="terraform/$root" workspace list |
     tr -d ' *') || return 1
