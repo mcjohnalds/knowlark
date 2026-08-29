@@ -16,7 +16,7 @@ for name in api ops inbox; do
     die "cannot create build/$name.zip"
 done
 
-init_terraform || die "cannot initialize terraform/app"
+init_terraform app || die "cannot initialize terraform/app"
 
 workspaces=$(terraform -chdir=terraform/app workspace list | tr -d ' *') ||
   die "cannot list the workspaces"

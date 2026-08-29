@@ -14,56 +14,6 @@ run_go() {
   CGO_ENABLED=0 GOFLAGS="-trimpath -buildvcs=false" go "$@"
 }
 
-create_state_bucket() {
-  if ! aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; then
-    echo "Creating s3://$1 for the Terraform state."
-    aws s3api create-bucket --bucket "$1" \
-      --create-bucket-configuration "LocationConstraint=$AWS_REGION" \
-      >/dev/null || return 1
-  fi
-
-  aws s3api put-bucket-versioning --bucket "$1" \
-    --versioning-configuration Status=Enabled || return 1
-
-  public_access=$(
-    cat <<'JSON'
-{
-  "BlockPublicAcls": true,
-  "IgnorePublicAcls": true,
-  "BlockPublicPolicy": true,
-  "RestrictPublicBuckets": true
-}
-JSON
-  )
-
-  aws s3api put-public-access-block --bucket "$1" \
-    --public-access-block-configuration "$public_access" || return 1
-
-  lifecycle=$(
-    cat <<'JSON'
-{
-  "Rules": [
-    {
-      "ID": "expire-old-state-versions",
-      "Status": "Enabled",
-      "Filter": {},
-      "NoncurrentVersionExpiration": {
-        "NoncurrentDays": 30,
-        "NewerNoncurrentVersions": 10
-      },
-      "AbortIncompleteMultipartUpload": {
-        "DaysAfterInitiation": 7
-      }
-    }
-  ]
-}
-JSON
-  )
-
-  aws s3api put-bucket-lifecycle-configuration --bucket "$1" \
-    --lifecycle-configuration "$lifecycle" || return 1
-}
-
 activate_receipt_rule_set() {
   active=$(aws ses describe-active-receipt-rule-set |
     jq -r '.Metadata.Name // empty') || return 1
@@ -78,13 +28,6 @@ activate_receipt_rule_set() {
   aws ses create-receipt-rule-set --rule-set-name default >/dev/null 2>&1
 
   aws ses set-active-receipt-rule-set --rule-set-name default
-}
-
-apply_terraform() {
-  root=$1
-  shift
-  echo "Applying terraform/$root."
-  terraform -chdir="terraform/$root" apply -input=false -auto-approve "$@"
 }
 
 build_lambdas() {
@@ -145,24 +88,23 @@ report_deployment() {
   echo
 }
 
-branch=$GITHUB_REF_NAME
-[ -n "$branch" ] || die "cannot read the branch"
+[ -n "$GITHUB_REF_NAME" ] || die "cannot read the branch"
 
-check_branch_name "$branch"
+check_branch_name "$GITHUB_REF_NAME"
 
 state_bucket=$(terraform_state_bucket) ||
   die "cannot read the AWS account id"
 
-create_state_bucket "$state_bucket" || die "cannot create the state bucket"
+put_state_bucket "$state_bucket" || die "cannot create the state bucket"
 
 activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
 
 mkdir -p build || die "cannot create the build directory"
 
-echo "Deploying the $branch workspace."
+echo "Deploying the $GITHUB_REF_NAME workspace."
 
 # Terraform init is slow so we run in parallel.
-init_terraform >build/terraform-app.log 2>&1 &
+init_terraform app >build/terraform-app.log 2>&1 &
 app_pid=$!
 
 ./lint.sh || exit 1
@@ -188,11 +130,9 @@ wait "$app_pid" || {
 
 cat build/terraform-app.log
 
-terraform -chdir=terraform/app workspace select -or-create "$branch" ||
-  die "cannot select the $branch workspace"
+terraform -chdir=terraform/app workspace select -or-create "$GITHUB_REF_NAME" ||
+  die "cannot select the $GITHUB_REF_NAME workspace"
 
-# A targeted apply only writes the outputs that it can evaluate. The cluster
-# endpoint outputs also read the region, so target the region as well.
 apply_terraform app -target=aws_dsql_cluster.test \
   -target=aws_dsql_cluster.main -target=data.aws_region.current ||
   die "cannot create the clusters"

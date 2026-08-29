@@ -23,7 +23,7 @@ output "test_email_address" {
 }
 
 output "test_inbox_rule_set" {
-  value = local.inbox_rule_set
+  value = data.aws_ses_active_receipt_rule_set.main.rule_set_name
 }
 
 output "main_cluster_endpoint" {

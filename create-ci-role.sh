@@ -1,14 +1,9 @@
 #!/bin/bash
-#   AWS_PROFILE=sandbox ./create-ci-role.sh
-
 set -o pipefail
 
 cd "$(dirname "$0")" || exit 1
 . ./lib.sh || exit 1
 
-owner=mcjohnalds
-repository=knowlark
-role=knowlark-ci
 issuer=token.actions.githubusercontent.com
 
 account=$(aws sts get-caller-identity --query Account --output text) ||
@@ -37,30 +32,37 @@ trust=$(
         "StringEquals": { "$issuer:aud": "sts.amazonaws.com" },
         "StringLike": {
           "$issuer:sub": [
-            "repo:$owner/$repository:*",
-            "repo:$owner@*/$repository@*:*"
+            "repo:mcjohnalds/knowlark:*",
+            "repo:mcjohnalds@*/knowlark@*:*"
           ]
         }
       }
+    },
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::551062417974:role/knowlark-dns"
+      },
+      "Action": "sts:AssumeRole"
     }
   ]
 }
 JSON
 )
 
-if aws iam get-role --role-name "$role" >/dev/null 2>&1; then
-  echo "Updating the trust policy of $role."
-  aws iam update-assume-role-policy --role-name "$role" \
+if aws iam get-role --role-name knowlark-ci >/dev/null 2>&1; then
+  echo "Updating the trust policy of knowlark-ci."
+  aws iam update-assume-role-policy --role-name knowlark-ci \
     --policy-document "$trust" || die "cannot update the trust policy"
 else
-  echo "Creating the $role role."
-  aws iam create-role --role-name "$role" \
+  echo "Creating the knowlark-ci role."
+  aws iam create-role --role-name knowlark-ci \
     --assume-role-policy-document "$trust" >/dev/null ||
     die "cannot create the role"
 fi
 
-aws iam attach-role-policy --role-name "$role" \
+aws iam attach-role-policy --role-name knowlark-ci \
   --policy-arn arn:aws:iam::aws:policy/AdministratorAccess ||
   die "cannot attach the administrator policy"
 
-echo "arn:aws:iam::$account:role/$role"
+echo "arn:aws:iam::$account:role/knowlark-ci"
