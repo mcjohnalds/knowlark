@@ -36,7 +36,9 @@ locals {
 
   build_dir = "${path.module}/../../build"
 
-  main_dsql = "${aws_dsql_cluster.main.identifier}.dsql.${local.region}.on.aws"
+  database = data.terraform_remote_state.database.outputs
+
+  main_dsql = local.database.main_cluster_endpoint
   test_dsql = "${aws_dsql_cluster.test.identifier}.dsql.${local.region}.on.aws"
 
   validation = flatten(aws_acm_certificate.main[*].domain_validation_options)
@@ -58,6 +60,17 @@ locals {
   cloudfront_zone_id = "Z2FDTNDATAQYW2"
 }
 
+data "terraform_remote_state" "database" {
+  backend   = "s3"
+  workspace = terraform.workspace
+
+  config = {
+    bucket = "knowlark-tfstate-${local.account}-${local.region}"
+    key    = "database.tfstate"
+    region = local.region
+  }
+}
+
 data "aws_iam_policy" "basic_execution" {
   name        = "AWSLambdaBasicExecutionRole"
   path_prefix = "/service-role/"
@@ -72,10 +85,6 @@ data "aws_iam_policy_document" "lambda_assume_role" {
       identifiers = ["lambda.amazonaws.com"]
     }
   }
-}
-
-resource "aws_dsql_cluster" "main" {
-  deletion_protection_enabled = false
 }
 
 resource "aws_dsql_cluster" "test" {
@@ -129,7 +138,7 @@ resource "aws_iam_role_policy" "read_signing_key" {
 data "aws_iam_policy_document" "connect_to_database" {
   statement {
     actions   = ["dsql:DbConnectAdmin"]
-    resources = [aws_dsql_cluster.main.arn]
+    resources = [local.database.main_cluster_arn]
   }
 }
 

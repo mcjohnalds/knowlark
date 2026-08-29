@@ -46,6 +46,11 @@ build_lambdas() {
   done
 }
 
+select_workspace() {
+  terraform -chdir="terraform/$1" workspace select -or-create \
+    "$GITHUB_REF_NAME"
+}
+
 test_server() {
   TEST_CLUSTER_ENDPOINT=$(
     terraform -chdir=terraform/app output -raw test_cluster_endpoint
@@ -54,7 +59,7 @@ test_server() {
 
 migrate_database() {
   DSQL_HOST=$(
-    terraform -chdir=terraform/app output -raw main_cluster_endpoint
+    terraform -chdir=terraform/database output -raw main_cluster_endpoint
   ) run_go run ./cmd/migrate
 }
 
@@ -104,6 +109,9 @@ mkdir -p build || die "cannot create the build directory"
 echo "Deploying the $GITHUB_REF_NAME workspace."
 
 # Terraform init is slow so we run in parallel.
+init_terraform database >build/terraform-database.log 2>&1 &
+database_pid=$!
+
 init_terraform app >build/terraform-app.log 2>&1 &
 app_pid=$!
 
@@ -123,26 +131,32 @@ node --test internal/site/*.test.js >build/js-test.log 2>&1 || {
 
 build_lambdas || die "cannot build the lambdas"
 
+wait "$database_pid" || {
+  cat build/terraform-database.log >&2
+  die "cannot initialize terraform/database"
+}
+
 wait "$app_pid" || {
   cat build/terraform-app.log >&2
   die "cannot initialize terraform/app"
 }
 
+cat build/terraform-database.log
 cat build/terraform-app.log
 
-terraform -chdir=terraform/app workspace select -or-create "$GITHUB_REF_NAME" ||
-  die "cannot select the $GITHUB_REF_NAME workspace"
+select_workspace database ||
+  die "cannot select the terraform/database workspace"
 
-apply_terraform app -target=aws_dsql_cluster.test \
-  -target=aws_dsql_cluster.main -target=data.aws_region.current ||
-  die "cannot create the clusters"
-
-test_server || die "the server tests failed"
+apply_terraform database || die "cannot apply terraform/database"
 
 echo "Migrating the database."
 migrate_database || die "cannot migrate the database"
 
+select_workspace app || die "cannot select the terraform/app workspace"
+
 apply_terraform app || die "cannot apply terraform/app"
+
+test_server || die "the server tests failed"
 
 clear_cache || die "cannot clear the CloudFront cache"
 

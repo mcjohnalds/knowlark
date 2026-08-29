@@ -4,6 +4,32 @@ set -o pipefail
 cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
 
+destroy_workspace() {
+  root=$1
+  branch=$2
+
+  init_terraform "$root" || return 1
+
+  workspaces=$(terraform -chdir="terraform/$root" workspace list |
+    tr -d ' *') || return 1
+
+  if ! printf '%s\n' "$workspaces" | grep -qxF -- "$branch"; then
+    echo "The $branch workspace does not exist in terraform/$root."
+    return 0
+  fi
+
+  terraform -chdir="terraform/$root" workspace select "$branch" || return 1
+
+  echo "Destroying the $branch workspace in terraform/$root."
+
+  terraform -chdir="terraform/$root" destroy -input=false -auto-approve ||
+    return 1
+
+  terraform -chdir="terraform/$root" workspace select main || return 1
+
+  terraform -chdir="terraform/$root" workspace delete "$branch"
+}
+
 [ $# -eq 1 ] || die "usage: delete.sh <branch>"
 
 branch=$1
@@ -16,26 +42,7 @@ for name in api ops inbox; do
     die "cannot create build/$name.zip"
 done
 
-init_terraform app || die "cannot initialize terraform/app"
+destroy_workspace app "$branch" || die "cannot destroy $branch in app"
 
-workspaces=$(terraform -chdir=terraform/app workspace list | tr -d ' *') ||
-  die "cannot list the workspaces"
-
-if ! printf '%s\n' "$workspaces" | grep -qxF -- "$branch"; then
-  echo "The $branch workspace does not exist."
-  exit 0
-fi
-
-terraform -chdir=terraform/app workspace select "$branch" ||
-  die "cannot select the $branch workspace"
-
-echo "Destroying the $branch workspace."
-
-terraform -chdir=terraform/app destroy -input=false -auto-approve ||
-  die "cannot destroy $branch"
-
-terraform -chdir=terraform/app workspace select main ||
-  die "cannot select the main workspace"
-
-terraform -chdir=terraform/app workspace delete "$branch" ||
-  die "cannot delete the $branch workspace"
+destroy_workspace database "$branch" ||
+  die "cannot destroy $branch in database"
