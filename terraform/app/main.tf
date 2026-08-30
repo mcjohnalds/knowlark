@@ -1,12 +1,3 @@
-provider "aws" {
-  default_tags {
-    tags = {
-      project   = "knowlark"
-      workspace = terraform.workspace
-    }
-  }
-}
-
 data "aws_caller_identity" "current" {}
 
 data "aws_partition" "current" {}
@@ -455,11 +446,11 @@ resource "aws_cloudfront_distribution" "main" {
     minimum_protocol_version = "TLSv1.2_2021"
   }
 
-  depends_on = [aws_acm_certificate_validation.main]
-
   lifecycle {
     prevent_destroy = true
   }
+
+  depends_on = [aws_acm_certificate_validation.main]
 }
 
 resource "aws_route53_record" "ipv4" {

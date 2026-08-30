@@ -1,8 +1,8 @@
-variable "name" {
+variable "account" {
   type = string
 }
 
-variable "account" {
+variable "identity_arn" {
   type = string
 }
 
@@ -10,6 +10,6 @@ variable "identity_name" {
   type = string
 }
 
-variable "identity_arn" {
+variable "name" {
   type = string
 }

@@ -23,3 +23,6 @@ prettier --check internal/site/*.css >/dev/null ||
 
 terraform -chdir=terraform fmt -check -recursive >/dev/null ||
   die "terraform fmt failed"
+
+tflint --chdir=terraform --recursive ||
+  die "tflint failed"

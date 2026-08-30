@@ -7,9 +7,4 @@ terraform {
       version = "~> 6.0"
     }
   }
-
-  backend "s3" {
-    key          = "database.tfstate"
-    use_lockfile = true
-  }
 }

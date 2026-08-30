@@ -38,6 +38,10 @@ jobs:
           terraform_version: 1.15.8
           terraform_wrapper: false
 
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.64.0
+
       - run: npm install --global prettier@3.9.6
 
       - run: go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1

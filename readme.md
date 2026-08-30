@@ -10,6 +10,7 @@ learning to study efficiently.
 - Prettier 3.9 or later
 - shfmt 3.13 or later.
 - Terraform 1.11 or later.
+- TFLint 0.64 or later.
 - jq.
 - AWS CLI.
 - agent-browser.
