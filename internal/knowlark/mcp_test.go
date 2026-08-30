@@ -480,15 +480,20 @@ func TestIsConceptDue(t *testing.T) {
 			t.Parallel()
 			conceptId := uuid.New()
 			attempts, last := buildQuizAttempts(conceptId, c.corrects)
+			due := func(now time.Time) bool {
+				return isConceptDue(isConceptDueOptions{
+					Attempts: attempts,
+					Concept:  quizConcept{Id: conceptId},
+					Now:      now,
+				})
+			}
 
 			early := last.Add(c.want)
-			if len(c.corrects) > 0 && isConceptDue(attempts, conceptId,
-				early) {
+			if len(c.corrects) > 0 && due(early) {
 				t.Errorf("the concept is due %v after the last attempt, "+
 					"want it to wait longer", c.want)
 			}
-			late := early.Add(time.Second)
-			if !isConceptDue(attempts, conceptId, late) {
+			if !due(early.Add(time.Second)) {
 				t.Errorf("the concept is not due %v after the last attempt",
 					c.want+time.Second)
 			}
@@ -534,12 +539,18 @@ func TestQuizReadsAttemptsInAnyOrder(t *testing.T) {
 	conceptId := uuid.New()
 	attempts, last := buildQuizAttempts(conceptId, []bool{true, true})
 	slices.Reverse(attempts)
+	due := func(now time.Time) bool {
+		return isConceptDue(isConceptDueOptions{
+			Attempts: attempts,
+			Concept:  quizConcept{Id: conceptId},
+			Now:      now,
+		})
+	}
 
-	due := last.Add(10*time.Minute + time.Second)
-	if !isConceptDue(attempts, conceptId, due) {
+	if !due(last.Add(10*time.Minute + time.Second)) {
 		t.Error("the concept is not due ten minutes after the last attempt")
 	}
-	if isConceptDue(attempts, conceptId, last) {
+	if due(last) {
 		t.Error("the concept is due at the time of its last attempt")
 	}
 	if !isConceptPassing(attempts, conceptId) {
@@ -648,6 +659,13 @@ func TestNextDueConceptWaitsForOtherAttempts(t *testing.T) {
 		rested := append(slices.Clone(attempts),
 			passAgo(filler, 30*time.Second))
 		checkNextDueConcept(t, concepts, rested, &justAsked)
+	})
+
+	t.Run("an exhausted topic does not wait", func(t *testing.T) {
+		exhausted := justAsked
+		exhausted.TopicExhausted = true
+		concepts := []quizConcept{exhausted}
+		checkNextDueConcept(t, concepts, attempts, &exhausted)
 	})
 }
 
@@ -1110,6 +1128,23 @@ func TestQuizNextRestsRecentConcepts(t *testing.T) {
 		got, "every topic is exhausted") {
 		t.Fatalf("quiz next = %q, want the user told to rest", got)
 	}
+}
+
+func TestQuizNextQuizzesTheOnlyConceptOfAnExhaustedTopic(t *testing.T) {
+	t.Parallel()
+	cs, clock := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+	conceptId, _ := createTestConcept(t, cs, topicId, "n")
+	createTestAttempt(t, cs, conceptId, true)
+	exhaustTopic(t, cs, topicId)
+
+	clock.advance(time.Minute + time.Second)
+	due := fmt.Sprintf(`attempt_list({"concept_id":%q})`, conceptId)
+	if got := quizNext(t, cs); !strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want a question on concept %s",
+			got, conceptId)
+	}
+	createTestAttempt(t, cs, conceptId, true)
 }
 
 func TestQuizNextSkipsRejectedConcepts(t *testing.T) {

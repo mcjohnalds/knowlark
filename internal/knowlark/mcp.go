@@ -1346,7 +1346,15 @@ func createAttempt(
 		if err != nil {
 			return fmt.Errorf("select attempts: %w", err)
 		}
-		if !isConceptDue(attempts, opts.ConceptId, opts.CreatedAt) {
+		concepts, err := selectQuizConcepts(ctx, tx, opts.UserId)
+		if err != nil {
+			return fmt.Errorf("select concepts: %w", err)
+		}
+		if !isConceptDue(isConceptDueOptions{
+			Attempts: attempts,
+			Concept:  selectConcept(concepts, opts.ConceptId),
+			Now:      opts.CreatedAt,
+		}) {
 			return errors.New("concept is not due")
 		}
 		previous, err := selectLastAttempt(ctx, tx, opts.ConceptId)
@@ -1503,9 +1511,10 @@ func createIssue(
 }
 
 type quizConcept struct {
-	Id      uuid.UUID
-	TopicId uuid.UUID
-	Name    string
+	Id             uuid.UUID
+	TopicId        uuid.UUID
+	Name           string
+	TopicExhausted bool
 }
 
 type quizAttempt struct {
@@ -1518,7 +1527,8 @@ func selectQuizConcepts(
 	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
 ) ([]quizConcept, error) {
 	return queryStructs[quizConcept](ctx, tx, `
-		SELECT c.id, c.topic_id, c.name
+		SELECT c.id, c.topic_id, c.name,
+			coalesce(t.exhausted, false) AS topic_exhausted
 		FROM concepts c
 		JOIN topics t ON t.id = c.topic_id
 		WHERE t.user_id = @user_id AND NOT coalesce(t.deleted, false)
@@ -1546,7 +1556,11 @@ func getNextDueConcept(
 	var next *quizConcept
 	var nextLastAt time.Time
 	for i := range concepts {
-		if !isConceptDue(attempts, concepts[i].Id, now) {
+		if !isConceptDue(isConceptDueOptions{
+			Attempts: attempts,
+			Concept:  concepts[i],
+			Now:      now,
+		}) {
 			continue
 		}
 		lastAt := getLastAttemptAt(
@@ -1559,24 +1573,34 @@ func getNextDueConcept(
 	return next
 }
 
-func isConceptDue(
-	attempts []quizAttempt, conceptId uuid.UUID, now time.Time,
-) bool {
-	as := selectConceptAttempts(attempts, conceptId)
+type isConceptDueOptions struct {
+	Attempts []quizAttempt
+	Concept  quizConcept
+	Now      time.Time
+}
+
+func isConceptDue(opts isConceptDueOptions) bool {
+	as := selectConceptAttempts(opts.Attempts, opts.Concept.Id)
 	if len(as) == 0 {
 		return true
 	}
 	last := getLastAttemptAt(as)
 	l := getReviewInterval(as)
 	// The l.Time check creates spaced repetition.
-	//
+	if !last.Add(l.Time).Before(opts.Now) {
+		return false
+	}
 	// The l.Attempts check handles the sort of scenario where a user makes
 	// their first attempt in Knowlark, leaves the chat, comes back one minute
 	// later, and asks requests another quiz question. Without the check, the
 	// user may be quizzed on their first concept twice in a row, which is not
 	// a good experience.
-	return last.Add(l.Time).Before(now) &&
-		countAttemptsAfter(attempts, last) >= l.Attempts
+	//
+	// The concept.TopicExhausted check handles case where topic is exhausted
+	// and only a few unpassed concepts remain. Without this check, the
+	// concepts might never become due.
+	return opts.Concept.TopicExhausted ||
+		countAttemptsAfter(opts.Attempts, last) >= l.Attempts
 }
 
 func countAttemptsAfter(attempts []quizAttempt, at time.Time) int {
@@ -1601,6 +1625,17 @@ func getLastAttemptAt(attempts []quizAttempt) time.Time {
 
 func isConceptPassing(attempts []quizAttempt, conceptId uuid.UUID) bool {
 	return getPassStreak(selectConceptAttempts(attempts, conceptId)) > 0
+}
+
+func selectConcept(
+	concepts []quizConcept, conceptId uuid.UUID,
+) quizConcept {
+	for _, c := range concepts {
+		if c.Id == conceptId {
+			return c
+		}
+	}
+	return quizConcept{Id: conceptId}
 }
 
 func selectConceptAttempts(
