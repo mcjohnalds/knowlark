@@ -72,6 +72,48 @@ func TestTheMCPResponseCarriesCorsHeaders(t *testing.T) {
 	checkCorsHeaders(t, res, "POST /mcp")
 }
 
+func (s *testSite) getMCPAccepting(accept string) *http.Response {
+	s.t.Helper()
+	req, err := http.NewRequest(http.MethodGet, s.url+"/mcp", nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set("Accept", accept)
+	client := *s.browser
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		s.t.Fatalf("GET /mcp: %v", err)
+	}
+	return res
+}
+
+func TestBrowserGoesHomeFromMCP(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	what := "GET /mcp from a browser"
+	res := s.getMCPAccepting(
+		"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+	)
+	wantStatus(t, res, http.StatusFound, what)
+	checkHeader(t, res, what, "Location", "/")
+}
+
+func TestMCPClientStillNeedsTokenToGet(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+
+	what := "GET /mcp from an MCP client"
+	res := s.getMCPAccepting("application/json, text/event-stream")
+	wantStatus(t, res, http.StatusUnauthorized, what)
+	if res.Header.Get("WWW-Authenticate") == "" {
+		t.Errorf("%s: no WWW-Authenticate header", what)
+	}
+}
+
 func TestSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	h := withSecurityHeadersMiddleware(http.HandlerFunc(

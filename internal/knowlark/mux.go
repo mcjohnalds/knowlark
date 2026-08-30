@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,7 +58,9 @@ func NewMux(
 	mux.Handle(
 		"/mcp",
 		withCorsMiddleware(
-			a.withRequireTokenMiddleware(mcpHandler(pool, cfg.clock)),
+			withRedirectBrowserMiddleware(
+				a.withRequireTokenMiddleware(mcpHandler(pool, cfg.clock)),
+			),
 		),
 	)
 
@@ -118,6 +121,22 @@ func withCorsMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func withRedirectBrowserMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isBrowserRequest(r) {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isBrowserRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet &&
+		r.Header.Get("Authorization") == "" &&
+		strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func marshalJSON(v any) string {
