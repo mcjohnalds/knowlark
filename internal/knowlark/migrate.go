@@ -42,6 +42,7 @@ func MigrateDSQL(
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
 		{version: 20, run: m.runMigration20},
+		{version: 21, run: m.runMigration21},
 	}
 	var applied []int
 	for _, mig := range ms {
@@ -213,14 +214,18 @@ func (m *dsqlMigrator) runMigration20(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = m.startIndex(ctx,
-		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
-	if err != nil {
-		return err
-	}
 	return m.startIndex(ctx,
-		"one_time_password_sends_expires_at_idx",
-		"one_time_password_sends (expires_at)")
+		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
+}
+
+func (m *dsqlMigrator) runMigration21(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
+		"DROP INDEX IF EXISTS one_time_password_sends_expires_at_idx",
+	})
+	if err != nil {
+		return fmt.Errorf("drop the stale send count index: %w", err)
+	}
+	return nil
 }
 
 func (m *dsqlMigrator) startIndex(

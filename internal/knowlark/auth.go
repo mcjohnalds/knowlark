@@ -1520,10 +1520,11 @@ func reserveOneTimePasswordSend(
 		ctx context.Context, tx pgx.Tx,
 	) (bool, error) {
 		_, err := tx.Exec(ctx, `
-			DELETE FROM one_time_password_sends WHERE expires_at <= @now
-		`, pgx.NamedArgs{"now": now})
+			DELETE FROM one_time_password_sends
+			WHERE email_address = @email_address AND expires_at <= @now
+		`, pgx.NamedArgs{"email_address": emailAddress, "now": now})
 		if err != nil {
-			return false, fmt.Errorf("drop the stale send counts: %w", err)
+			return false, fmt.Errorf("drop the stale send count: %w", err)
 		}
 		sends, err := queryExactlyOneRow[int](ctx, tx, `
 			INSERT INTO one_time_password_sends (
