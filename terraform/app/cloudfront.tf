@@ -1,5 +1,5 @@
 module "cdn" {
-  count = local.is_main ? 1 : 0
+  count = var.enable_cdn ? 1 : 0
 
   source  = "./modules/cdn"
   name    = local.prefix

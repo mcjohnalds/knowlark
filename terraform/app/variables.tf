@@ -2,6 +2,21 @@ variable "domain" {
   type = string
 }
 
+variable "enable_api_gateway_domain" {
+  type    = bool
+  default = false
+}
+
+variable "enable_cdn" {
+  type    = bool
+  default = false
+}
+
+variable "enable_deletion_protection" {
+  type    = bool
+  default = false
+}
+
 variable "enable_indexing" {
   type = bool
 }

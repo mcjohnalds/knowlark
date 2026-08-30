@@ -98,7 +98,7 @@ resource "aws_s3_bucket" "test" {
     data.aws_region.current.region,
   )
 
-  force_destroy = !local.is_main
+  force_destroy = !var.enable_deletion_protection
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {

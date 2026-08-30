@@ -1,6 +1,5 @@
 locals {
-  is_main = terraform.workspace == "main"
-  prefix  = "knowlark-${terraform.workspace}"
+  prefix = "knowlark-${terraform.workspace}"
 
   test_domain = "test.${var.domain}"
 

@@ -1,7 +1,7 @@
 resource "aws_apigatewayv2_api" "api" {
   name                         = local.prefix
   protocol_type                = "HTTP"
-  disable_execute_api_endpoint = !local.is_main
+  disable_execute_api_endpoint = var.enable_api_gateway_domain
 }
 
 resource "aws_apigatewayv2_integration" "api" {
@@ -32,7 +32,7 @@ resource "aws_lambda_permission" "api_gateway" {
 }
 
 module "api_gateway_domain" {
-  count = !local.is_main ? 1 : 0
+  count = var.enable_api_gateway_domain ? 1 : 0
 
   source   = "./modules/api_gateway_domain"
   domain   = var.domain
