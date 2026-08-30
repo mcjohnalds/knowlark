@@ -2,6 +2,10 @@ variable "domain" {
   type = string
 }
 
+variable "enable_deletion_protection" {
+  type = bool
+}
+
 variable "name" {
   type = string
 }

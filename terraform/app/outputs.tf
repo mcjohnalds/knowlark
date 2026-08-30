@@ -1,3 +1,7 @@
+output "cloudfront_log_bucket" {
+  value = one(module.cdn[*].log_bucket)
+}
+
 output "distribution_id" {
   value = one(module.cdn[*].distribution_id)
 }
