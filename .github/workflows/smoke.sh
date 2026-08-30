@@ -33,8 +33,9 @@ check() {
   echo "ok $path returns $want"
 }
 
-base_url=$(terraform -chdir=terraform/app output -raw site_url) ||
-  die "cannot read the site_url output"
+[ $# -eq 1 ] || die "usage: smoke.sh <base-url>"
+
+base_url=$1
 
 echo "Checking $base_url."
 

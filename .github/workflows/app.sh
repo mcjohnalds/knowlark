@@ -32,7 +32,8 @@ build_lambdas() {
     # this, terraform thinks we change the Lambda code on every deploy, which
     # slows down deploy.
     TZ=UTC touch -t 198001010000 "build/$name/bootstrap" || return 1
-    zip -qXj "build/$name.zip" "build/$name/bootstrap" || return 1
+    # -1 saves a few seconds.
+    zip -1 -qXj "build/$name.zip" "build/$name/bootstrap" || return 1
   done
 }
 
@@ -48,8 +49,8 @@ migrate_database() {
 }
 
 clear_cache() {
-  id=$(terraform -chdir=terraform/app output -json |
-    jq -r '.distribution_id.value // empty') || return 1
+  id=$(printf '%s' "$app_outputs" | jq -r '.distribution_id.value // empty') ||
+    return 1
   if [ -z "$id" ]; then
     echo "No CloudFront distribution to clear."
     return 0
@@ -64,8 +65,7 @@ clear_cache() {
 }
 
 report_deployment() {
-  outputs=$(terraform -chdir=terraform/app output -json) ||
-    die "cannot read the terraform/app outputs"
+  outputs=$app_outputs
   mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
     die "cannot read the mcp_url output"
   sign_in_url=$(printf '%s' "$outputs" | jq -re .sign_in_url.value) ||
@@ -81,12 +81,17 @@ report_deployment() {
 
 check_branch_name "$GITHUB_REF_NAME"
 
-state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
+[ -n "$AWS_ACCOUNT_ID" ] || die "cannot read the AWS account id"
 
-./.github/workflows/put-state-bucket.sh "$state_bucket" ||
-  die "cannot create the state bucket"
+state_bucket="knowlark-tfstate-$AWS_ACCOUNT_ID-$AWS_REGION"
 
-activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
+# This if check saves a few seconds on feature branches.
+if [ "$GITHUB_REF_NAME" = main ]; then
+  ./.github/workflows/put-state-bucket.sh "$state_bucket" ||
+    die "cannot create the state bucket"
+
+  activate_receipt_rule_set || die "cannot activate an SES receipt rule set"
+fi
 
 mkdir -p build || die "cannot create the build directory"
 
@@ -107,17 +112,23 @@ app_pid=$!
 
 echo "Vetting, testing, and building the lambdas."
 
-go vet ./... >build/vet.log 2>&1 || {
+go vet ./... >build/vet.log 2>&1 &
+vet_pid=$!
+
+node --test internal/site/*.test.js >build/js-test.log 2>&1 &
+js_test_pid=$!
+
+build_lambdas || die "cannot build the lambdas"
+
+wait "$vet_pid" || {
   cat build/vet.log >&2
   die "go vet failed"
 }
 
-node --test internal/site/*.test.js >build/js-test.log 2>&1 || {
+wait "$js_test_pid" || {
   cat build/js-test.log >&2
   die "the javascript tests failed"
 }
-
-build_lambdas || die "cannot build the lambdas"
 
 wait "$database_pid" || {
   cat build/terraform-database.log >&2
@@ -137,7 +148,8 @@ select_workspace database ||
 
 echo "Applying terraform/database."
 
-terraform -chdir=terraform/database apply -input=false -auto-approve ||
+terraform -chdir=terraform/database apply -input=false -auto-approve \
+  -parallelism=30 ||
   die "cannot apply terraform/database"
 
 echo "Migrating the database."
@@ -147,11 +159,18 @@ select_workspace app || die "cannot select the terraform/app workspace"
 
 echo "Applying terraform/app."
 
-terraform -chdir=terraform/app apply -input=false -auto-approve ||
+terraform -chdir=terraform/app apply -input=false -auto-approve \
+  -parallelism=30 ||
   die "cannot apply terraform/app"
+
+app_outputs=$(terraform -chdir=terraform/app output -json) ||
+  die "cannot read the terraform/app outputs"
 
 clear_cache || die "cannot clear the CloudFront cache"
 
-./.github/workflows/smoke.sh || die "the smoke test failed"
+site_url=$(printf '%s' "$app_outputs" | jq -re .site_url.value) ||
+  die "cannot read the site_url output"
+
+./.github/workflows/smoke.sh "$site_url" || die "the smoke test failed"
 
 report_deployment
