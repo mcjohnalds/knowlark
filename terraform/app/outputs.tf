@@ -1,5 +1,5 @@
 output "distribution_id" {
-  value = one(aws_cloudfront_distribution.main[*].id)
+  value = one(module.cdn[*].distribution_id)
 }
 
 output "from_email_address" {
@@ -35,7 +35,11 @@ output "test_bucket" {
 }
 
 output "test_cluster_endpoint" {
-  value = local.test_dsql
+  value = format(
+    "%s.dsql.%s.on.aws",
+    aws_dsql_cluster.test.identifier,
+    data.aws_region.current.region,
+  )
 }
 
 output "test_email_address" {
