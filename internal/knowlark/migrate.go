@@ -41,14 +41,6 @@ func MigrateDSQL(
 	m := &dsqlMigrator{pool: pool, log: log, opts: opts}
 	ms := []dsqlMigration{
 		// Old migrations removed after compaction.
-		{version: 12, run: m.runMigration12},
-		{version: 13, run: m.runMigration13},
-		{version: 14, run: m.runMigration14},
-		{version: 15, run: m.runMigration15},
-		{version: 16, run: m.runMigration16},
-		{version: 17, run: m.runMigration17},
-		{version: 18, run: m.runMigration18},
-		{version: 19, run: m.runMigration19},
 		{version: 20, run: m.runMigration20},
 	}
 	var applied []int
@@ -89,12 +81,13 @@ type indexJob struct {
 	id   string
 }
 
-func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
+func (m *dsqlMigrator) runMigration20(ctx context.Context) error {
 	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
 		CREATE TABLE IF NOT EXISTS users (
 			id            uuid        NOT NULL,
 			email_address text        NOT NULL,
 			created_at    timestamptz NOT NULL,
+			test          boolean,
 			PRIMARY KEY (id),
 			UNIQUE (email_address)
 		)
@@ -146,6 +139,7 @@ func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
 			name       text        NOT NULL,
 			content    text        NOT NULL,
 			exhausted  boolean     NOT NULL,
+			deleted    boolean,
 			PRIMARY KEY (id),
 			UNIQUE (user_id, name)
 		)
@@ -165,7 +159,42 @@ func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
 			created_at timestamptz NOT NULL,
 			question   text        NOT NULL,
 			correct    boolean     NOT NULL,
+			answer     text,
 			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS issues (
+			id         uuid        NOT NULL,
+			user_id    uuid        NOT NULL,
+			created_at timestamptz NOT NULL,
+			content    text        NOT NULL,
+			PRIMARY KEY (id)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS spent_challenges (
+			id         uuid        NOT NULL,
+			nonce      text        NOT NULL,
+			expires_at timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (nonce)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS one_time_password_sends (
+			id            uuid        NOT NULL,
+			email_address text        NOT NULL,
+			sends         integer     NOT NULL,
+			expires_at    timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (email_address)
+		)
+	`, `
+		CREATE TABLE IF NOT EXISTS email_sends (
+			id            uuid        NOT NULL,
+			email_address text        NOT NULL,
+			count         integer     NOT NULL,
+			expires_at    timestamptz NOT NULL,
+			PRIMARY KEY (id),
+			UNIQUE (email_address)
 		)
 	`})
 	if err != nil {
@@ -179,142 +208,19 @@ func (m *dsqlMigrator) runMigration12(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return m.startIndex(
+	err = m.startIndex(
 		ctx, "attempts_concept_id_idx", "attempts (concept_id)")
-}
-
-func (m *dsqlMigrator) runMigration13(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
-		"ALTER TABLE attempts ADD COLUMN IF NOT EXISTS answer text",
-	})
 	if err != nil {
-		return fmt.Errorf("add the answer column: %w", err)
+		return err
 	}
-	return nil
-}
-
-func (m *dsqlMigrator) runMigration14(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
-		CREATE TABLE IF NOT EXISTS issues (
-			id          uuid        NOT NULL,
-			user_id     uuid        NOT NULL,
-			created_at  timestamptz NOT NULL,
-			description text        NOT NULL,
-			PRIMARY KEY (id)
-		)
-	`})
-	if err != nil {
-		return fmt.Errorf("create the issues table: %w", err)
-	}
-	return nil
-}
-
-func (m *dsqlMigrator) runMigration15(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
-		CREATE TABLE IF NOT EXISTS spent_challenges (
-			id         uuid        NOT NULL,
-			nonce      text        NOT NULL,
-			expires_at timestamptz NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (nonce)
-		)
-	`})
-	if err != nil {
-		return fmt.Errorf("create spent_challenges: %w", err)
-	}
-	return m.startIndex(ctx,
+	err = m.startIndex(ctx,
 		"spent_challenges_expires_at_idx", "spent_challenges (expires_at)")
-}
-
-func (m *dsqlMigrator) runMigration16(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
-		CREATE TABLE IF NOT EXISTS one_time_password_sends (
-			id            uuid        NOT NULL,
-			email_address text        NOT NULL,
-			sends         integer     NOT NULL,
-			expires_at    timestamptz NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (email_address)
-		)
-	`})
 	if err != nil {
-		return fmt.Errorf("create one_time_password_sends: %w", err)
+		return err
 	}
 	return m.startIndex(ctx,
 		"one_time_password_sends_expires_at_idx",
 		"one_time_password_sends (expires_at)")
-}
-
-func (m *dsqlMigrator) runMigration17(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{`
-		CREATE TABLE IF NOT EXISTS email_sends (
-			id            uuid        NOT NULL,
-			email_address text        NOT NULL,
-			count         integer     NOT NULL,
-			expires_at    timestamptz NOT NULL,
-			PRIMARY KEY (id),
-			UNIQUE (email_address)
-		)
-	`})
-	if err != nil {
-		return fmt.Errorf("create email_sends: %w", err)
-	}
-	return nil
-}
-
-func (m *dsqlMigrator) runMigration18(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
-		"ALTER TABLE topics ADD COLUMN IF NOT EXISTS deleted boolean",
-	})
-	if err != nil {
-		return fmt.Errorf("add the deleted column: %w", err)
-	}
-	return nil
-}
-
-func (m *dsqlMigrator) runMigration19(ctx context.Context) error {
-	done, err := m.columnExists(ctx, "issues", "content")
-	if err != nil {
-		return err
-	}
-	if done {
-		return nil
-	}
-	err = executeDSQLDDLWithRetry(ctx, m.pool, []string{
-		"ALTER TABLE issues RENAME COLUMN description TO content",
-	})
-	if err != nil {
-		return fmt.Errorf("rename the description column: %w", err)
-	}
-	return nil
-}
-
-func (m *dsqlMigrator) runMigration20(ctx context.Context) error {
-	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
-		"ALTER TABLE users ADD COLUMN IF NOT EXISTS test boolean",
-	})
-	if err != nil {
-		return fmt.Errorf("add the test column: %w", err)
-	}
-	return nil
-}
-
-func (m *dsqlMigrator) columnExists(
-	ctx context.Context, table string, column string,
-) (bool, error) {
-	found, err := withDSQLTransactionResult(ctx, m.pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) (int, error) {
-		return queryExactlyOneRow[int](ctx, tx, `
-			SELECT count(*) FROM information_schema.columns
-			WHERE table_name = @table AND column_name = @column
-		`, pgx.NamedArgs{"table": table, "column": column})
-	})
-	if err != nil {
-		return false, fmt.Errorf(
-			"read the %s.%s column: %w", table, column, err)
-	}
-	return found > 0, nil
 }
 
 func (m *dsqlMigrator) startIndex(
