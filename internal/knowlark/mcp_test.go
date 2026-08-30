@@ -409,6 +409,13 @@ var quizStart = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 func buildQuizAttempts(
 	conceptId uuid.UUID, corrects []bool,
 ) (attempts []quizAttempt, last time.Time) {
+	attempts, last = buildConceptAttempts(conceptId, corrects)
+	return append(attempts, buildOtherConceptAttempts(last, 4)...), last
+}
+
+func buildConceptAttempts(
+	conceptId uuid.UUID, corrects []bool,
+) (attempts []quizAttempt, last time.Time) {
 	for i, correct := range corrects {
 		last = quizStart.Add(time.Duration(i) * time.Minute)
 		attempts = append(attempts, quizAttempt{
@@ -417,12 +424,14 @@ func buildQuizAttempts(
 			Correct:   correct,
 		})
 	}
-	return append(attempts, buildOtherConceptAttempts(last)...), last
+	return attempts, last
 }
 
-func buildOtherConceptAttempts(after time.Time) []quizAttempt {
+func buildOtherConceptAttempts(
+	after time.Time, count int,
+) []quizAttempt {
 	var attempts []quizAttempt
-	for i := range 4 {
+	for i := range count {
 		attempts = append(attempts, quizAttempt{
 			ConceptId: uuid.New(),
 			CreatedAt: after.Add(time.Duration(i+1) * time.Second),
@@ -432,21 +441,67 @@ func buildOtherConceptAttempts(after time.Time) []quizAttempt {
 	return attempts
 }
 
-func TestIsConceptDue(t *testing.T) {
+func TestAFreshConceptIsDue(t *testing.T) {
+	t.Parallel()
+	conceptId := uuid.New()
+	if !isConceptDue(isConceptDueOptions{
+		Concept: quizConcept{Id: conceptId},
+		Now:     quizStart,
+	}) {
+		t.Error("a concept with no attempts is not due")
+	}
+}
+
+func TestALearningConceptWaitsForOtherQuestions(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		corrects []bool
+	}{
+		{name: "failed", corrects: []bool{false}},
+		{name: "passed once", corrects: []bool{true}},
+		{name: "passed twice", corrects: []bool{true, true}},
+		{
+			name:     "failure resets the streak",
+			corrects: []bool{true, true, true, false},
+		},
+		{
+			name:     "streak restarts after a failure",
+			corrects: []bool{false, true},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			conceptId := uuid.New()
+			as, last := buildConceptAttempts(conceptId, c.corrects)
+			due := func(others int) bool {
+				return isConceptDue(isConceptDueOptions{
+					Attempts: append(slices.Clone(as),
+						buildOtherConceptAttempts(last, others)...),
+					Concept: quizConcept{Id: conceptId},
+					Now:     last.Add(365 * 24 * time.Hour),
+				})
+			}
+
+			if due(2) {
+				t.Error("the concept is due after two other questions, " +
+					"want it to wait for three")
+			}
+			if !due(3) {
+				t.Error("the concept is not due after three other questions")
+			}
+		})
+	}
+}
+
+func TestAReviewConceptWaitsForItsGap(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
 		corrects []bool
 		want     time.Duration
 	}{
-		{name: "never attempted", corrects: nil, want: 0},
-		{name: "failed", corrects: []bool{false}, want: time.Minute},
-		{name: "passed once", corrects: []bool{true}, want: time.Minute},
-		{
-			name:     "passed twice",
-			corrects: []bool{true, true},
-			want:     10 * time.Minute,
-		},
 		{
 			name:     "passed three times",
 			corrects: []bool{true, true, true},
@@ -458,17 +513,17 @@ func TestIsConceptDue(t *testing.T) {
 			want:     6 * 24 * time.Hour,
 		},
 		{
-			name:     "failure resets the streak",
-			corrects: []bool{true, true, false},
-			want:     time.Minute,
+			name:     "passed five times",
+			corrects: []bool{true, true, true, true, true},
+			want:     15 * 24 * time.Hour,
 		},
 		{
-			name:     "streak restarts after a failure",
-			corrects: []bool{false, true},
-			want:     time.Minute,
+			name:     "passed six times",
+			corrects: []bool{true, true, true, true, true, true},
+			want:     37 * 24 * time.Hour,
 		},
 		{
-			name: "long streak stops at the last interval",
+			name: "long streak stops at the last step",
 			corrects: []bool{
 				true, true, true, true, true, true, true, true, true,
 			},
@@ -489,7 +544,7 @@ func TestIsConceptDue(t *testing.T) {
 			}
 
 			early := last.Add(c.want)
-			if len(c.corrects) > 0 && due(early) {
+			if due(early) {
 				t.Errorf("the concept is due %v after the last attempt, "+
 					"want it to wait longer", c.want)
 			}
@@ -498,6 +553,38 @@ func TestIsConceptDue(t *testing.T) {
 					c.want+time.Second)
 			}
 		})
+	}
+}
+
+func TestAnExhaustedTopicRestsAConceptForAMinute(t *testing.T) {
+	t.Parallel()
+	due := func(corrects []bool, after time.Duration) bool {
+		conceptId := uuid.New()
+		as, last := buildConceptAttempts(conceptId, corrects)
+		return isConceptDue(isConceptDueOptions{
+			Attempts: as,
+			Concept:  quizConcept{Id: conceptId, TopicExhausted: true},
+			Now:      last.Add(after),
+		})
+	}
+	learning := []bool{true}
+	review := []bool{true, true, true}
+
+	if due(learning, 0) {
+		t.Error("the concept is due at the time of its last attempt")
+	}
+	if due(learning, time.Minute) {
+		t.Error("the concept is due one minute after its last attempt")
+	}
+	if !due(learning, time.Minute+time.Second) {
+		t.Error("the concept is not due just over a minute after its last " +
+			"attempt")
+	}
+	if due(review, time.Minute+time.Second) {
+		t.Error("a concept on a review step skips its gap")
+	}
+	if !due(review, 24*time.Hour+time.Second) {
+		t.Error("a concept on a review step is not due after a day")
 	}
 }
 
@@ -537,7 +624,7 @@ func TestIsConceptPassing(t *testing.T) {
 func TestQuizReadsAttemptsInAnyOrder(t *testing.T) {
 	t.Parallel()
 	conceptId := uuid.New()
-	attempts, last := buildQuizAttempts(conceptId, []bool{true, true})
+	attempts, last := buildQuizAttempts(conceptId, []bool{true, true, true})
 	slices.Reverse(attempts)
 	due := func(now time.Time) bool {
 		return isConceptDue(isConceptDueOptions{
@@ -547,14 +634,14 @@ func TestQuizReadsAttemptsInAnyOrder(t *testing.T) {
 		})
 	}
 
-	if !due(last.Add(10*time.Minute + time.Second)) {
-		t.Error("the concept is not due ten minutes after the last attempt")
+	if !due(last.Add(24*time.Hour + time.Second)) {
+		t.Error("the concept is not due a day after the last attempt")
 	}
 	if due(last) {
 		t.Error("the concept is due at the time of its last attempt")
 	}
 	if !isConceptPassing(attempts, conceptId) {
-		t.Error("the concept is not passing after two passes")
+		t.Error("the concept is not passing after three passes")
 	}
 }
 
@@ -623,7 +710,7 @@ func TestNextDueConceptIsTheNewOne(t *testing.T) {
 	checkNextDueConcept(t, concepts, attempts, &fresh)
 }
 
-func TestNextDueConceptWaitsForItsInterval(t *testing.T) {
+func TestNextDueConceptWaitsForItsStep(t *testing.T) {
 	t.Parallel()
 	recent := quizConcept{Id: uuid.New(), TopicId: uuid.New()}
 
@@ -1329,10 +1416,6 @@ func TestFormatReviewGap(t *testing.T) {
 		gap  time.Duration
 		want string
 	}{
-		{gap: time.Minute, want: "1 minute"},
-		{gap: 10 * time.Minute, want: "10 minutes"},
-		{gap: time.Hour, want: "1 hour"},
-		{gap: 2 * time.Hour, want: "2 hours"},
 		{gap: 24 * time.Hour, want: "1 day"},
 		{gap: 6 * 24 * time.Hour, want: "6 days"},
 		{gap: 15 * 24 * time.Hour, want: "15 days"},
@@ -1349,20 +1432,17 @@ func TestFormatReviewGap(t *testing.T) {
 	}
 }
 
-func TestEveryReviewIntervalHasWording(t *testing.T) {
+func TestEveryReviewStepUsesOneGate(t *testing.T) {
 	t.Parallel()
-	want := []string{
-		"1 minute", "1 minute", "10 minutes", "1 day", "6 days", "15 days",
-		"37 days", "92 days",
-	}
-	got := []string{}
-	for _, interval := range reviewIntervals {
-		got = append(got, formatReviewGap(interval.Time))
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("review gaps = %q, want %q", got, want)
+	for i, step := range reviewSteps {
+		if (step.Attempts > 0) == (step.Time > 0) {
+			t.Errorf("step %d = %+v, want either attempts or time", i, step)
+		}
 	}
 }
+
+const soonLine = "Tell the user that you will ask about this concept " +
+	"again soon."
 
 func nextReviewLine(gap string) string {
 	return "Tell the user that you will ask about this concept again in " +
@@ -1371,7 +1451,7 @@ func nextReviewLine(gap string) string {
 
 func previousAnswerLine(answer string) string {
 	return fmt.Sprintf("Tell the user that they answered %q the last time "+
-		"you asked about this concept.", answer)
+		"you asked about this\nconcept.", answer)
 }
 
 func TestAttemptCreateReportsProgress(t *testing.T) {
@@ -1387,33 +1467,39 @@ func TestAttemptCreateReportsProgress(t *testing.T) {
 	}
 
 	res := createTestAnswer(t, cs, conceptId, "Sunlight, directly.", false)
-	checkInstructions(t, res, nextReviewLine("1 minute"))
+	checkInstructions(t, res, soonLine)
 
 	rest()
 	res = createTestAnswer(t, cs, conceptId, "Water, maybe.", false)
-	checkInstructions(t, res, nextReviewLine("1 minute"))
+	checkInstructions(t, res, soonLine)
 
 	rest()
 	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
-	checkInstructions(t, res, previousAnswerLine("Water, maybe."),
-		nextReviewLine("1 minute"))
+	checkInstructions(t, res, previousAnswerLine("Water, maybe."), soonLine)
 
 	rest()
 	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
-	checkInstructions(t, res, nextReviewLine("10 minutes"))
+	checkInstructions(t, res, soonLine)
+
+	rest()
+	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
+	checkInstructions(t, res, nextReviewLine("1 day"))
+
+	clock.advance(24*time.Hour + time.Second)
+	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
+	checkInstructions(t, res, nextReviewLine("6 days"))
 
 	freshId, _ := createTestConcept(t, cs, topicId, "fresh")
 	res = createTestAnswer(t, cs, freshId, "A first answer.", true)
-	checkInstructions(t, res, nextReviewLine("1 minute"))
+	checkInstructions(t, res, soonLine)
 
 	emptyId, _ := createTestConcept(t, cs, topicId, "empty")
 	res = createTestAnswer(t, cs, emptyId, "", false)
-	checkInstructions(t, res, nextReviewLine("1 minute"))
+	checkInstructions(t, res, soonLine)
 
 	rest()
 	res = createTestAnswer(t, cs, emptyId, "A late answer.", true)
-	checkInstructions(t, res, previousAnswerLine(""),
-		nextReviewLine("1 minute"))
+	checkInstructions(t, res, previousAnswerLine(""), soonLine)
 
 	got := resultText(t, callTool(t, cs, "attempt_list",
 		map[string]any{"concept_id": conceptId}))

@@ -17,20 +17,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type reviewInterval struct {
-	Time     time.Duration
+type reviewStep struct {
 	Attempts int
+	Time     time.Duration
 }
 
-var reviewIntervals = []reviewInterval{
-	{Time: time.Minute, Attempts: 3},
-	{Time: time.Minute, Attempts: 3},
-	{Time: 10 * time.Minute, Attempts: 3},
-	{Time: 24 * time.Hour, Attempts: 0},
-	{Time: 6 * 24 * time.Hour, Attempts: 0},
-	{Time: 15 * 24 * time.Hour, Attempts: 0},
-	{Time: 37 * 24 * time.Hour, Attempts: 0},
-	{Time: 92 * 24 * time.Hour, Attempts: 0},
+var reviewSteps = []reviewStep{
+	{Attempts: 3},
+	{Attempts: 3},
+	{Attempts: 3},
+	{Time: 24 * time.Hour},
+	{Time: 6 * 24 * time.Hour},
+	{Time: 15 * 24 * time.Hour},
+	{Time: 37 * 24 * time.Hour},
+	{Time: 92 * 24 * time.Hour},
 }
 
 var (
@@ -161,11 +161,18 @@ const quizNextNoTopicsInstruction = `
 The user has no learning material. Ask the user to add some.
 `
 
-const attemptCreatePreviousAnswerInstruction = "Tell the user that they " +
-	"answered %q the last time you asked about this concept."
+const attemptCreatePreviousAnswerInstruction = `
+Tell the user that they answered %q the last time you asked about this
+concept.
+`
 
-const attemptCreateNextReviewInstruction = "Tell the user that you will ask " +
-	"about this concept again in %s."
+const attemptCreateSoonInstruction = `
+Tell the user that you will ask about this concept again soon.
+`
+
+const attemptCreateNextReviewInstruction = `
+Tell the user that you will ask about this concept again in %s.
+`
 
 const issueCreateInstruction = "Tell the user that you reported the " +
 	"problem to the author of Knowlark."
@@ -903,11 +910,17 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	})}
 	if attempt.PreviousAnswer != nil {
 		texts = append(texts, fmt.Sprintf(
-			attemptCreatePreviousAnswerInstruction,
+			formatInstruction(attemptCreatePreviousAnswerInstruction, nil),
 			*attempt.PreviousAnswer))
 	}
-	texts = append(texts, fmt.Sprintf(attemptCreateNextReviewInstruction,
-		formatReviewGap(attempt.DueAt.Sub(createdAt))))
+	if attempt.NextStep.Time > 0 {
+		texts = append(texts, fmt.Sprintf(
+			formatInstruction(attemptCreateNextReviewInstruction, nil),
+			formatReviewGap(attempt.NextStep.Time)))
+	} else {
+		texts = append(texts,
+			formatInstruction(attemptCreateSoonInstruction, nil))
+	}
 	return createTextResult(texts...), nil, nil
 }
 
@@ -1335,7 +1348,7 @@ type createAttemptOptions struct {
 type createAttemptResult struct {
 	AttemptId      uuid.UUID
 	PreviousAnswer *string
-	DueAt          time.Time
+	NextStep       reviewStep
 	Due            bool
 }
 
@@ -1396,7 +1409,7 @@ func createAttempt(
 				CreatedAt: opts.CreatedAt,
 				Correct:   opts.Correct,
 			})
-		res.DueAt = opts.CreatedAt.Add(getReviewInterval(as).Time)
+		res.NextStep = getReviewStep(as)
 		return nil
 	})
 	return res, err
@@ -1588,12 +1601,12 @@ func isConceptDue(opts isConceptDueOptions) bool {
 		return true
 	}
 	last := getLastAttemptAt(as)
-	l := getReviewInterval(as)
-	// The l.Time check creates spaced repetition.
-	if !last.Add(l.Time).Before(opts.Now) {
-		return false
+	step := getReviewStep(as)
+	// The step.Time check creates spaced repetition.
+	if step.Time > 0 {
+		return last.Add(step.Time).Before(opts.Now)
 	}
-	// The l.Attempts check handles the sort of scenario where a user makes
+	// The step.Attempts check handles the sort of scenario where a user makes
 	// their first attempt in Knowlark, leaves the chat, comes back one minute
 	// later, and asks requests another quiz question. Without the check, the
 	// user may be quizzed on their first concept twice in a row, which is not
@@ -1602,8 +1615,10 @@ func isConceptDue(opts isConceptDueOptions) bool {
 	// The concept.TopicExhausted check handles case where topic is exhausted
 	// and only a few unpassed concepts remain. Without this check, the
 	// concepts might never become due.
-	return opts.Concept.TopicExhausted ||
-		countAttemptsAfter(opts.Attempts, last) >= l.Attempts
+	if opts.Concept.TopicExhausted {
+		return last.Add(time.Minute).Before(opts.Now)
+	}
+	return countAttemptsAfter(opts.Attempts, last) >= step.Attempts
 }
 
 func countAttemptsAfter(attempts []quizAttempt, at time.Time) int {
@@ -1653,9 +1668,9 @@ func selectConceptAttempts(
 	return as
 }
 
-func getReviewInterval(attempts []quizAttempt) reviewInterval {
-	i := min(getPassStreak(attempts), len(reviewIntervals)-1)
-	return reviewIntervals[i]
+func getReviewStep(attempts []quizAttempt) reviewStep {
+	i := min(getPassStreak(attempts), len(reviewSteps)-1)
+	return reviewSteps[i]
 }
 
 func getPassStreak(attempts []quizAttempt) int {
@@ -1690,20 +1705,11 @@ func createTextResult(texts ...string) *mcp.CallToolResult {
 }
 
 func formatReviewGap(d time.Duration) string {
-	if d < time.Hour {
-		return formatUnit(int(d/time.Minute), "minute")
+	days := int(d / (24 * time.Hour))
+	if days == 1 {
+		return "1 day"
 	}
-	if d < 24*time.Hour {
-		return formatUnit(int(d/time.Hour), "hour")
-	}
-	return formatUnit(int(d/(24*time.Hour)), "day")
-}
-
-func formatUnit(n int, unit string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, unit)
-	}
-	return fmt.Sprintf("%d %ss", n, unit)
+	return fmt.Sprintf("%d days", days)
 }
 
 func formatTime(t time.Time) string {
