@@ -893,6 +893,10 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
 	addLog(ctx, "attempt_id", attempt.AttemptId.String())
+	// If the model attempts a due concept then the model did not follow
+	// instructions. We'll allow it so we don't break the user's experience but
+	// we'll log the issue.
+	addLog(ctx, "concept_due", attempt.Due)
 	texts := []string{marshalJSON(attemptCreateOut{
 		AttemptId: attempt.AttemptId.String(),
 		CreatedAt: formatTime(createdAt),
@@ -1332,6 +1336,7 @@ type createAttemptResult struct {
 	AttemptId      uuid.UUID
 	PreviousAnswer *string
 	DueAt          time.Time
+	Due            bool
 }
 
 func createAttempt(
@@ -1350,13 +1355,11 @@ func createAttempt(
 		if err != nil {
 			return fmt.Errorf("select concepts: %w", err)
 		}
-		if !isConceptDue(isConceptDueOptions{
+		res.Due = isConceptDue(isConceptDueOptions{
 			Attempts: attempts,
 			Concept:  selectConcept(concepts, opts.ConceptId),
 			Now:      opts.CreatedAt,
-		}) {
-			return errors.New("concept is not due")
-		}
+		})
 		previous, err := selectLastAttempt(ctx, tx, opts.ConceptId)
 		if err != nil {
 			return fmt.Errorf("select last attempt: %w", err)

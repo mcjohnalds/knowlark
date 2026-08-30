@@ -1299,30 +1299,28 @@ func TestShortenText(t *testing.T) {
 	}
 }
 
-func TestAttemptCreateRejectsAnEarlyAttempt(t *testing.T) {
+func TestAttemptCreateLogsAnEarlyAttempt(t *testing.T) {
 	t.Parallel()
-	cs, clock := connectTestMCP(t)
+	s := newTestSite(t)
+	cs := s.connectMCP(s.signIn().accessToken, testClientInfo)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
-	createTestAttempt(t, cs, conceptId, true)
 
-	early := toolCase{
-		tool: "attempt_create",
-		args: map[string]any{
-			"concept_id": conceptId,
-			"question":   "q",
-			"answer":     "a",
-			"correct":    true,
-		},
-		want: "concept is not due",
+	createTestAttempt(t, cs, conceptId, true)
+	checkLogField(t, s.logs.lastLine(t), "concept_due", "true")
+
+	createTestAttempt(t, cs, conceptId, true)
+	checkLogField(t, s.logs.lastLine(t), "concept_due", "false")
+
+	got := resultText(t, callTool(t, cs, "attempt_list",
+		map[string]any{"concept_id": conceptId}))
+	var list attemptListOut
+	if err := json.Unmarshal([]byte(got), &list); err != nil {
+		t.Fatalf("attempt list = %s: %v", got, err)
 	}
-	expectToolError(t, cs, early)
-
-	clock.advance(time.Minute + time.Second)
-	expectToolError(t, cs, early)
-
-	attemptOtherConcepts(t, cs, topicId, 3)
-	createTestAttempt(t, cs, conceptId, true)
+	if len(list.Attempts) != 2 {
+		t.Errorf("attempt count = %d, want 2", len(list.Attempts))
+	}
 }
 
 func TestFormatReviewGap(t *testing.T) {
