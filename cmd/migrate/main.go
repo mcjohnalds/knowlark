@@ -24,7 +24,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	err = knowlark.MigrateDSQL(ctx, pool, log, knowlark.MigrateDSQLOptions{})
+	opts := knowlark.MigrateDSQLOptions{
+		EnableIndexes: os.Getenv("ENABLE_DSQL_INDEXES") == "true",
+	}
+
+	err = knowlark.MigrateDSQL(ctx, pool, log, opts)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

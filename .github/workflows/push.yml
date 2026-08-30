@@ -64,6 +64,7 @@ jobs:
 
       - run: ./.github/workflows/app.sh
         env:
+          ENABLE_DSQL_INDEXES: ${{ github.ref_name == 'main' }}
           TF_VAR_domain: ${{ github.ref_name }}.sandbox.knowlark.com
           TF_VAR_zone_name: sandbox.knowlark.com
           TF_VAR_enable_api_gateway_domain: ${{ github.ref_name != 'main' }}
@@ -86,6 +87,7 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         run: ./.github/workflows/app.sh
         env:
+          ENABLE_DSQL_INDEXES: true
           TF_VAR_domain: knowlark.com
           TF_VAR_zone_name: knowlark.com
           TF_VAR_enable_api_gateway_domain: false

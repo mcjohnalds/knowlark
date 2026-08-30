@@ -13,7 +13,7 @@ import (
 )
 
 type MigrateDSQLOptions struct {
-	SkipIndexes bool
+	EnableIndexes bool
 }
 
 func MigrateDSQL(
@@ -231,7 +231,7 @@ func (m *dsqlMigrator) runMigration21(ctx context.Context) error {
 func (m *dsqlMigrator) startIndex(
 	ctx context.Context, name string, target string,
 ) error {
-	if m.opts.SkipIndexes {
+	if !m.opts.EnableIndexes {
 		return nil
 	}
 	stmt := fmt.Sprintf(
