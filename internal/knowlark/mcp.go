@@ -96,11 +96,13 @@ Call ~issue_create~ whenever something goes wrong, whatever the cause. Include
 the user's exact words if the user said something.
 `
 
-const instructionDueConcept = `
+const quizNextDueConceptInstruction = `
 The concept ~$concept~ is due. Call ~topic_get($topic_get_args)~ and
 ~attempt_list($attempt_list_args)~. Ask the user a question that tests the
 concept from a different angle than the questions you already asked.
 
+# Question Guidelines
+
 Never ask a double-barreled question.
 
 Bad: "How does the filter work, and where does it run?"
@@ -108,22 +110,36 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 `
 
-const instructionNewConcept = `
+const quizNextNewConceptInstruction = `
 Nothing is due. Call ~topic_get($topic_args)~ and
 ~concept_list($topic_args)~.
 
-If two or more passing concepts relate to each other, and no concept covers
-that relation, write it as an integrative concept.
+If you can think of a new integrative concept that satisfies the guidelines,
+call ~concept_create~. Set ~integrated_concept_ids~ to the integrated passing
+concepts. Ask the user a question about the concept.
 
-Otherwise, if the content holds a knowledge component that no concept covers,
-write it as an atomic concept.
+Otherwise, if you can think of a new atomic concept that satisfies the
+guidelines, call ~concept_create~. Set ~integrated_concept_ids~ to an empty
+list. Ask the user a question about the concept.
 
 Otherwise, call ~topic_update~ for the topic with the exhausted flag set, call
 ~quiz_next~ again, and stop here.
 
-Call ~concept_create~ with the concept you wrote, then ask the user a question
-about it. Set ~integrated_concept_ids~ to concepts that the new concept
-integrates. For an atomic concept, set it to an empty list.
+# Concept Guidelines
+
+A concept must:
+
+- Be part of the topic content.
+- Not be covered by an existing concept for the topic.
+- Be something the user wants to learn.
+
+The user likely does not want to learn meta information about a topic.
+
+Bad: "The article has three sections."
+
+Good: "A hash join builds a hash table on the smaller input."
+
+# Question Guidelines
 
 Never ask a double-barreled question.
 
@@ -132,22 +148,22 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 `
 
-const instructionResting = `
+const quizNextRestingInstruction = `
 Nothing is due and every topic is exhausted. Tell the user to take a break or
 add new learning material.
 `
 
-const instructionNoTopics = `
+const quizNextNoTopicsInstruction = `
 The user has no learning material. Ask the user to add some.
 `
 
-const instructionPreviousAnswer = "Tell the user that they answered %q the " +
-	"last time you asked about this concept."
+const attemptCreatePreviousAnswerInstruction = "Tell the user that they " +
+	"answered %q the last time you asked about this concept."
 
-const instructionNextReview = "Tell the user that you will ask about this " +
-	"concept again in %s."
+const attemptCreateNextReviewInstruction = "Tell the user that you will ask " +
+	"about this concept again in %s."
 
-const instructionIssueCreated = "Tell the user that you reported the " +
+const issueCreateInstruction = "Tell the user that you reported the " +
 	"problem to the author of Knowlark."
 
 func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
@@ -483,7 +499,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 		addLog(ctx, "quiz_instructions", "due_concept")
 		addLog(ctx, "topic_id", next.TopicId.String())
 		addLog(ctx, "concept_id", next.Id.String())
-		return createTextResult(formatInstruction(instructionDueConcept,
+		return createTextResult(formatInstruction(quizNextDueConceptInstruction,
 			map[string]any{
 				"$concept": map[string]any{
 					"id":   next.Id,
@@ -500,14 +516,14 @@ func (m *mcpServer) handleQuizNextToolCall(
 	if len(state.Topics) == 0 {
 		addLog(ctx, "quiz_instructions", "no_topics")
 		return createTextResult(
-			formatInstruction(instructionNoTopics, nil)), nil, nil
+			formatInstruction(quizNextNoTopicsInstruction, nil)), nil, nil
 	}
 	for _, t := range state.Topics {
 		if !t.Exhausted {
 			addLog(ctx, "quiz_instructions", "new_concept")
 			addLog(ctx, "topic_id", t.Id.String())
 			return createTextResult(formatInstruction(
-				instructionNewConcept, map[string]any{
+				quizNextNewConceptInstruction, map[string]any{
 					"$topic_args": map[string]any{"topic_id": t.Id},
 				},
 			)), nil, nil
@@ -515,7 +531,7 @@ func (m *mcpServer) handleQuizNextToolCall(
 	}
 	addLog(ctx, "quiz_instructions", "resting")
 	return createTextResult(
-		formatInstruction(instructionResting, nil)), nil, nil
+		formatInstruction(quizNextRestingInstruction, nil)), nil, nil
 }
 
 type topicListIn struct {
@@ -834,9 +850,10 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	})}
 	if attempt.PreviousAnswer != nil {
 		texts = append(texts, fmt.Sprintf(
-			instructionPreviousAnswer, *attempt.PreviousAnswer))
+			attemptCreatePreviousAnswerInstruction,
+			*attempt.PreviousAnswer))
 	}
-	texts = append(texts, fmt.Sprintf(instructionNextReview,
+	texts = append(texts, fmt.Sprintf(attemptCreateNextReviewInstruction,
 		formatReviewGap(attempt.DueAt.Sub(createdAt))))
 	return createTextResult(texts...), nil, nil
 }
@@ -937,7 +954,7 @@ func (m *mcpServer) handleIssueCreateToolCall(
 		return nil, nil, fmt.Errorf("create issue: %w", err)
 	}
 	addLog(ctx, "issue_id", issueId.String())
-	return createTextResult(instructionIssueCreated), nil, nil
+	return createTextResult(issueCreateInstruction), nil, nil
 }
 
 type topicRow struct {
