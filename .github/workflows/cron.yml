@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - run: cat roles.env >>"$GITHUB_ENV"
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.15.8
@@ -29,7 +31,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
+          role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
           aws-region: us-west-2
 
       - run: ./.github/workflows/cron.sh

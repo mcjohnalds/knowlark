@@ -3,6 +3,9 @@ set -o pipefail
 
 cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
+. ./roles.env || die "cannot read roles.env"
+
+export TF_VAR_sandbox_ci_role=$SANDBOX_CI_ROLE
 
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 

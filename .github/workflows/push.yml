@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - run: cat roles.env >>"$GITHUB_ENV"
+
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
@@ -49,7 +51,7 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::551062417974:role/knowlark-ci
+          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
           aws-region: us-west-2
 
       - if: github.ref == 'refs/heads/main'
@@ -57,7 +59,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::409334765708:role/knowlark-ci
+          role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
           aws-region: us-west-2
 
       - run: ./.github/workflows/app.sh
@@ -78,7 +80,7 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::551062417974:role/knowlark-ci
+          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
           aws-region: us-west-2
 
       - if: github.ref == 'refs/heads/main'

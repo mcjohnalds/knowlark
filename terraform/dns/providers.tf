@@ -10,7 +10,7 @@ provider "aws" {
   alias = "sandbox"
 
   assume_role {
-    role_arn = "arn:aws:iam::409334765708:role/knowlark-ci"
+    role_arn = var.sandbox_ci_role
   }
 
   default_tags {
