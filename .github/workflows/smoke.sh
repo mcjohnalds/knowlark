@@ -41,6 +41,7 @@ echo "Checking $base_url."
 
 check "$base_url" / 200
 check "$base_url" /sign-in 200
+check "$base_url" /health 200
 check "$base_url" /no-such-page 404
 
 check "$base_url" /mcp 401 \

@@ -55,6 +55,12 @@ func renderErrorPage(
 	})
 }
 
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", privateCacheControl)
+	w.Write([]byte("ok\n"))
+}
+
 func handleAuthorPhoto(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("Cache-Control", assetCacheControl)

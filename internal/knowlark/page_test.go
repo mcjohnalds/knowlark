@@ -226,3 +226,19 @@ func TestUnknownPageIsNotIndexed(t *testing.T) {
 		t.Errorf("the not found page does not contain %s", url)
 	}
 }
+
+func TestHealthIsNotCached(t *testing.T) {
+	t.Parallel()
+	res := httptest.NewRecorder()
+	handleHealth(res, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	if got := res.Header().Get("Cache-Control"); got != privateCacheControl {
+		t.Errorf("Cache-Control = %q, want %q", got, privateCacheControl)
+	}
+	if res.Body.String() != "ok\n" {
+		t.Errorf("body = %q, want %q", res.Body.String(), "ok\n")
+	}
+}

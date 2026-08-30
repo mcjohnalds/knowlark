@@ -53,6 +53,10 @@ AWS_PROFILE=sandbox ./dev.sh 8080
 
 This is mostly for UI work.
 
+## Monitoring
+
+UptimeRobot polls `GET /health`.
+
 ## Ops
 
 The ops Lambda runs admin commands:
