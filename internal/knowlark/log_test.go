@@ -266,12 +266,7 @@ func TestATestUserLogsTheTestField(t *testing.T) {
 
 	checkLogField(t, s.logs.lastLine(t), "test", "true")
 
-	if _, err := s.connectMCP(access).CallTool(
-		context.Background(),
-		&mcp.CallToolParams{Name: "topic_list"},
-	); err != nil {
-		t.Fatal(err)
-	}
+	callTool(t, s.connectMCP(access, testClientInfo), "topic_list", nil)
 
 	line := s.logs.lastLine(t)
 	checkLogField(t, line, "request_path", "/mcp")
