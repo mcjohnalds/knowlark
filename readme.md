@@ -13,7 +13,6 @@ learning to study efficiently.
 - TFLint 0.64 or later.
 - jq.
 - AWS CLI.
-- GitHub CLI.
 - agent-browser.
 - Inkscape 1.4 or later.
 - curl.
@@ -70,17 +69,6 @@ If you edit `internal/site/lark.svg`, regenerate the icons:
 ./icons.sh
 ```
 
-## Merge
-
-Merge the current branch into main:
-
-```
-./merge.sh "commit message"
-```
-
-The script waits for CI on the branch. If CI does not pass, the script stops and
-main does not change.
-
 ## Lint
 
 ```
@@ -104,6 +92,5 @@ Follow steps in `./agent-e2e-test.md`.
 - Do not copy implementation code from Foo into TestFoo.
 - Name every field in a struct literal.
 - Do not run tests locally.
-- Only `./merge.sh` can merge a branch into main.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.
 - Do not manually deploy or run migrations. Only GitHub actions can do that.
