@@ -7,6 +7,11 @@ variable "enable_api_gateway_domain" {
   default = false
 }
 
+variable "enable_bucket_expiry" {
+  type    = bool
+  default = false
+}
+
 variable "enable_cdn" {
   type    = bool
   default = false

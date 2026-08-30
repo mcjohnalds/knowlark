@@ -2,6 +2,10 @@ variable "api_id" {
   type = string
 }
 
+variable "certificate_arn" {
+  type = string
+}
+
 variable "domain" {
   type = string
 }

@@ -157,6 +157,8 @@ resource "aws_s3_bucket_public_access_block" "build" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "build" {
+  count = var.enable_bucket_expiry ? 1 : 0
+
   bucket = aws_s3_bucket.build.id
 
   rule {

@@ -118,6 +118,8 @@ resource "aws_s3_bucket_public_access_block" "test" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "test" {
+  count = var.enable_bucket_expiry ? 1 : 0
+
   bucket = aws_s3_bucket.test.id
 
   rule {
