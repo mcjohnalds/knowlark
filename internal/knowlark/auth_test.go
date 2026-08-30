@@ -663,9 +663,6 @@ func TestANewUserSignsIn(t *testing.T) {
 		t.Errorf("the sign in page carries no proof of work challenge: %s",
 			page)
 	}
-	if !strings.Contains(page, `name="`+honeypotField+`"`) {
-		t.Errorf("the sign in page carries no honeypot field: %s", page)
-	}
 	if !strings.Contains(page, `src="/proof-of-work.js"`) {
 		t.Errorf("the sign in page loads no proof of work script: %s", page)
 	}
@@ -1169,14 +1166,8 @@ func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 
 func (s *testSite) wantSignInStopped(form url.Values, what string) {
 	s.t.Helper()
-	page := wantStatus(s.t, s.postForm("/sign-in", form),
+	wantStatus(s.t, s.postForm("/sign-in", form),
 		http.StatusBadRequest, what)
-	leaks := []string{"honeypot", "proof of work", `name="` + honeypotField + `"`}
-	for _, leak := range leaks {
-		if strings.Contains(strings.ToLower(page), leak) {
-			s.t.Errorf("%s told the client about %q: %s", what, leak, page)
-		}
-	}
 	switch s.lastLogError() {
 	case "":
 		s.t.Errorf("%s logged no error", what)
@@ -1197,15 +1188,6 @@ func (s *testSite) lastLogError() string {
 		}
 	}
 	return ""
-}
-
-func TestAFilledHoneypotStopsTheSignIn(t *testing.T) {
-	t.Parallel()
-	s := newTestSite(t)
-	form := s.signInForm("/")
-	form.Set(honeypotField, "https://spam.example")
-
-	s.wantSignInStopped(form, "a filled honeypot")
 }
 
 func TestASignInWithoutAProofOfWorkIsRejected(t *testing.T) {

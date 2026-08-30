@@ -57,7 +57,6 @@ const (
 
 	proofOfWorkLifetime   = 10 * time.Minute
 	proofOfWorkBits       = 16
-	honeypotField         = "website"
 	signInRejectedMessage = "Something went wrong. Try again."
 )
 
@@ -605,15 +604,6 @@ func (a *authServer) handleSendOneTimePassword(
 	w http.ResponseWriter, r *http.Request,
 ) {
 	next := cleanNextPath(r.FormValue("next"))
-	if r.FormValue(honeypotField) != "" {
-		addLog(r.Context(), "error", "the honeypot field is filled")
-		renderErrorPage(w, r, renderErrorPageOptions{
-			baseURL: a.cfg.baseURL,
-			status:  http.StatusBadRequest,
-			message: signInRejectedMessage,
-		})
-		return
-	}
 	if err := a.checkProofOfWork(r); err != nil {
 		addLog(r.Context(), "error", err.Error())
 		renderErrorPage(w, r, renderErrorPageOptions{
