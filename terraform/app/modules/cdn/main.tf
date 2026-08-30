@@ -35,28 +35,8 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewerExceptHostHeader"
 }
 
-resource "aws_cloudfront_cache_policy" "main" {
-  name        = "${var.name}-main"
-  min_ttl     = 0
-  default_ttl = 0
-  max_ttl     = 0
-
-  parameters_in_cache_key_and_forwarded_to_origin {
-    enable_accept_encoding_brotli = true
-    enable_accept_encoding_gzip   = true
-
-    cookies_config {
-      cookie_behavior = "none"
-    }
-
-    headers_config {
-      header_behavior = "none"
-    }
-
-    query_strings_config {
-      query_string_behavior = "none"
-    }
-  }
+data "aws_cloudfront_cache_policy" "disabled" {
+  name = "Managed-CachingDisabled"
 }
 
 resource "aws_cloudfront_distribution" "main" {
@@ -82,7 +62,7 @@ resource "aws_cloudfront_distribution" "main" {
     target_origin_id       = "function"
     viewer_protocol_policy = "redirect-to-https"
     cached_methods         = ["GET", "HEAD"]
-    cache_policy_id        = aws_cloudfront_cache_policy.main.id
+    cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
     compress               = true
 
     allowed_methods = [
