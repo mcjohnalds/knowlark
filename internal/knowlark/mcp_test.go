@@ -357,6 +357,14 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			want: "list concepts",
 		},
 		{
+			tool: "concept_update",
+			args: map[string]any{
+				"concept_id": conceptId,
+				"rejected":   true,
+			},
+			want: "update concept",
+		},
+		{
 			tool: "concept_delete",
 			args: map[string]any{"concept_id": conceptId},
 			want: "delete concept",
@@ -1101,6 +1109,55 @@ func TestQuizNextRestsRecentConcepts(t *testing.T) {
 	if got := quizNext(t, cs); !strings.Contains(
 		got, "every topic is exhausted") {
 		t.Fatalf("quiz next = %q, want the user told to rest", got)
+	}
+}
+
+func TestQuizNextSkipsRejectedConcepts(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+	conceptId, createdAt := createTestConcept(t, cs, topicId, "n")
+
+	due := fmt.Sprintf(`attempt_list({"concept_id":%q})`, conceptId)
+	if got := quizNext(t, cs); !strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want a question on concept %s",
+			got, conceptId)
+	}
+
+	if got := resultText(t, callTool(t, cs, "concept_update", map[string]any{
+		"concept_id": conceptId,
+		"rejected":   true,
+	})); got != "Updated concept." {
+		t.Fatalf("concept update = %q", got)
+	}
+
+	newConcept := fmt.Sprintf(`concept_list({"topic_id":%q})`, topicId)
+	if got := quizNext(t, cs); !strings.Contains(got, newConcept) {
+		t.Fatalf("quiz next = %q, want the rejected concept %s skipped",
+			got, conceptId)
+	}
+
+	callTool(t, cs, "concept_update",
+		map[string]any{"concept_id": conceptId})
+
+	want := marshalJSON(conceptListOut{Concepts: []conceptOut{{
+		ConceptId: conceptId,
+		CreatedAt: createdAt,
+		Name:      "n",
+		Passing:   false,
+		Rejected:  true,
+	}}})
+	if got := resultText(t, callTool(t, cs, "concept_list",
+		map[string]any{"topic_id": topicId})); got != want {
+		t.Fatalf("concept list = %s, want %s", got, want)
+	}
+
+	callTool(t, cs, "concept_update", map[string]any{
+		"concept_id": conceptId,
+		"rejected":   false,
+	})
+	if got := quizNext(t, cs); !strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want concept %s back", got, conceptId)
 	}
 }
 

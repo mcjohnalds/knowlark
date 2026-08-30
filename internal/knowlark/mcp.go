@@ -80,6 +80,10 @@ You can add learning material to Knowlark or ask quiz questions.
 Mark only what the question asked. Never mark an answer incorrect for facts the
 question did not require. If the answer misses a key detail, mark it incorrect.
 
+If the user does not like a concept, call ~concept_update~ with ~rejected~ set
+to true. Then call ~quiz_next~ again. The concept will never come up again in a
+quiz.
+
 # Topics
 
 When the user wants to add learning material to Knowlark, use ~topic_list~,
@@ -295,6 +299,18 @@ func newMCPServer(
 			Required: []string{"topic_id"},
 		},
 	}, m.handleConceptListToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "concept_update",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"concept_id": {Type: "string", MaxLength: &uuidLength},
+				"rejected":   {Type: "boolean"},
+			},
+			Required: []string{"concept_id"},
+		},
+	}, m.handleConceptUpdateToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "concept_delete",
@@ -747,6 +763,7 @@ type conceptOut struct {
 	CreatedAt string `json:"created_at"`
 	Name      string `json:"name"`
 	Passing   bool   `json:"passing"`
+	Rejected  bool   `json:"rejected"`
 }
 
 type conceptListOut struct {
@@ -776,11 +793,43 @@ func (m *mcpServer) handleConceptListToolCall(
 			CreatedAt: formatTime(c.CreatedAt),
 			Name:      c.Name,
 			Passing:   c.Passing,
+			Rejected:  c.Rejected,
 		})
 	}
 	return createTextResult(
 		marshalJSON(conceptListOut{Concepts: out}),
 	), nil, nil
+}
+
+type conceptUpdateIn struct {
+	ConceptId string `json:"concept_id"`
+	Rejected  *bool  `json:"rejected,omitempty"`
+}
+
+func (m *mcpServer) handleConceptUpdateToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
+) (*mcp.CallToolResult, any, error) {
+	addLog(ctx, "concept_id", in.ConceptId)
+	if in.Rejected != nil {
+		addLog(ctx, "rejected", *in.Rejected)
+	}
+	userId, err := getToolUserId(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	conceptId, err := uuid.Parse(in.ConceptId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse concept id: %w", err)
+	}
+	err = updateConcept(ctx, m.pool, updateConceptOptions{
+		UserId:    userId,
+		ConceptId: conceptId,
+		Rejected:  in.Rejected,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("update concept: %w", err)
+	}
+	return createTextResult("Updated concept."), nil, nil
 }
 
 type conceptDeleteIn struct {
@@ -1133,6 +1182,7 @@ type conceptRow struct {
 	Id        uuid.UUID
 	CreatedAt time.Time
 	Name      string
+	Rejected  bool
 }
 
 type listConceptsResult struct {
@@ -1140,6 +1190,7 @@ type listConceptsResult struct {
 	CreatedAt time.Time
 	Name      string
 	Passing   bool
+	Rejected  bool
 }
 
 func listConcepts(
@@ -1152,7 +1203,10 @@ func listConcepts(
 			return nil, fmt.Errorf("check topic exists: %w", err)
 		}
 		concepts, err := queryStructs[conceptRow](ctx, tx, `
-			SELECT id, created_at, name FROM concepts
+			SELECT
+				id, created_at, name,
+				coalesce(rejected, false) AS rejected
+			FROM concepts
 			WHERE topic_id = @topic_id
 			ORDER BY id
 		`, pgx.NamedArgs{"topic_id": topicId})
@@ -1170,6 +1224,7 @@ func listConcepts(
 				CreatedAt: c.CreatedAt,
 				Name:      c.Name,
 				Passing:   isConceptPassing(attempts, c.Id),
+				Rejected:  c.Rejected,
 			})
 		}
 		return out, nil
@@ -1186,6 +1241,34 @@ func selectTopicAttempts(
 		WHERE c.topic_id = @topic_id
 		ORDER BY a.created_at, a.id
 	`, pgx.NamedArgs{"topic_id": topicId})
+}
+
+type updateConceptOptions struct {
+	UserId    uuid.UUID
+	ConceptId uuid.UUID
+	Rejected  *bool
+}
+
+func updateConcept(
+	ctx context.Context, pool *pgxpool.Pool, opts updateConceptOptions,
+) error {
+	return withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		err := checkConceptExists(ctx, tx, opts.UserId, opts.ConceptId)
+		if err != nil {
+			return fmt.Errorf("check concept exists: %w", err)
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE concepts
+			SET rejected = coalesce(@rejected, rejected, false)
+			WHERE id = @concept_id
+		`, pgx.NamedArgs{
+			"rejected":   opts.Rejected,
+			"concept_id": opts.ConceptId,
+		})
+		return err
+	})
 }
 
 func deleteConcept(
@@ -1439,6 +1522,7 @@ func selectQuizConcepts(
 		FROM concepts c
 		JOIN topics t ON t.id = c.topic_id
 		WHERE t.user_id = @user_id AND NOT coalesce(t.deleted, false)
+			AND NOT coalesce(c.rejected, false)
 		ORDER BY c.id
 	`, pgx.NamedArgs{"user_id": userId})
 }
