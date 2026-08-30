@@ -31,10 +31,6 @@ resource "aws_acm_certificate_validation" "main" {
   validation_record_fqdns = [aws_route53_record.certificate.fqdn]
 }
 
-data "aws_cloudfront_cache_policy" "disabled" {
-  name = "Managed-CachingDisabled"
-}
-
 data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewerExceptHostHeader"
 }
@@ -43,18 +39,14 @@ resource "aws_cloudfront_cache_policy" "main" {
   name        = "${var.name}-main"
   min_ttl     = 0
   default_ttl = 0
-  max_ttl     = 31536000
+  max_ttl     = 0
 
   parameters_in_cache_key_and_forwarded_to_origin {
     enable_accept_encoding_brotli = true
     enable_accept_encoding_gzip   = true
 
     cookies_config {
-      cookie_behavior = "whitelist"
-
-      cookies {
-        items = ["__Host-knowlark-session"]
-      }
+      cookie_behavior = "none"
     }
 
     headers_config {
@@ -62,7 +54,7 @@ resource "aws_cloudfront_cache_policy" "main" {
     }
 
     query_strings_config {
-      query_string_behavior = "all"
+      query_string_behavior = "none"
     }
   }
 }
@@ -84,23 +76,6 @@ resource "aws_cloudfront_distribution" "main" {
       origin_protocol_policy = "https-only"
       origin_ssl_protocols   = ["TLSv1.2"]
     }
-  }
-
-  ordered_cache_behavior {
-    path_pattern           = "/mcp"
-    target_origin_id       = "function"
-    viewer_protocol_policy = "redirect-to-https"
-    cached_methods         = ["GET", "HEAD"]
-    cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
-    compress               = true
-
-    allowed_methods = [
-      "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE",
-    ]
-
-    origin_request_policy_id = (
-      data.aws_cloudfront_origin_request_policy.all_viewer.id
-    )
   }
 
   default_cache_behavior {

@@ -86,40 +86,15 @@ func TestAssetsAreServed(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	cases := []struct {
-		path         string
-		contentType  string
-		cacheControl string
+		path        string
+		contentType string
 	}{
-		{
-			path:         "/author-photo.webp",
-			contentType:  "image/webp",
-			cacheControl: assetCacheControl,
-		},
-		{
-			path:         "/inter.woff2",
-			contentType:  "font/woff2",
-			cacheControl: fontCacheControl,
-		},
-		{
-			path:         "/favicon.ico",
-			contentType:  "image/x-icon",
-			cacheControl: assetCacheControl,
-		},
-		{
-			path:         "/icon.svg",
-			contentType:  "image/svg+xml",
-			cacheControl: assetCacheControl,
-		},
-		{
-			path:         "/og-image.png",
-			contentType:  "image/png",
-			cacheControl: assetCacheControl,
-		},
-		{
-			path:         "/apple-touch-icon.png",
-			contentType:  "image/png",
-			cacheControl: assetCacheControl,
-		},
+		{path: "/author-photo.webp", contentType: "image/webp"},
+		{path: "/inter.woff2", contentType: "font/woff2"},
+		{path: "/favicon.ico", contentType: "image/x-icon"},
+		{path: "/icon.svg", contentType: "image/svg+xml"},
+		{path: "/og-image.png", contentType: "image/png"},
+		{path: "/apple-touch-icon.png", contentType: "image/png"},
 	}
 	for _, c := range cases {
 		t.Run(c.path, func(t *testing.T) {
@@ -127,7 +102,7 @@ func TestAssetsAreServed(t *testing.T) {
 			what := "GET " + c.path
 			body := wantStatus(t, res, http.StatusOK, what)
 			checkHeader(t, res, what, "Content-Type", c.contentType)
-			checkHeader(t, res, what, "Cache-Control", c.cacheControl)
+			checkHeader(t, res, what, "Cache-Control", "no-store")
 			if len(body) == 0 {
 				t.Error("the asset is empty")
 			}
@@ -227,16 +202,13 @@ func TestUnknownPageIsNotIndexed(t *testing.T) {
 	}
 }
 
-func TestHealthIsNotCached(t *testing.T) {
+func TestHealthIsServed(t *testing.T) {
 	t.Parallel()
 	res := httptest.NewRecorder()
 	handleHealth(res, httptest.NewRequest(http.MethodGet, "/health", nil))
 
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
-	}
-	if got := res.Header().Get("Cache-Control"); got != privateCacheControl {
-		t.Errorf("Cache-Control = %q, want %q", got, privateCacheControl)
 	}
 	if res.Body.String() != "ok\n" {
 		t.Errorf("body = %q, want %q", res.Body.String(), "ok\n")

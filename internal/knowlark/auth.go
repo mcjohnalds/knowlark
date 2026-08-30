@@ -464,7 +464,6 @@ func (a *authServer) handleConsent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authServer) handleToken(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	switch r.FormValue("grant_type") {
 	case "authorization_code":
 		a.exchangeAuthorizationCode(w, r)
@@ -861,9 +860,8 @@ func (a *authServer) renderEmailAddressPage(
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: privateCacheControl,
-		page:         page,
+		status: http.StatusOK,
+		page:   page,
 	})
 }
 
@@ -902,9 +900,8 @@ func (a *authServer) renderOneTimePasswordPage(
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       opts.status,
-		cacheControl: privateCacheControl,
-		page:         page,
+		status: opts.status,
+		page:   page,
 	})
 }
 
@@ -929,9 +926,8 @@ func (a *authServer) renderAccountPage(
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: privateCacheControl,
-		page:         page,
+		status: http.StatusOK,
+		page:   page,
 	})
 }
 
@@ -976,9 +972,8 @@ func (a *authServer) renderConsentPage(
 		return
 	}
 	writePage(w, writePageOptions{
-		status:       http.StatusOK,
-		cacheControl: privateCacheControl,
-		page:         page,
+		status: http.StatusOK,
+		page:   page,
 	})
 }
 

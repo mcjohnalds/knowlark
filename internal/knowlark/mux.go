@@ -70,8 +70,15 @@ func NewMux(
 		handler = withNoIndexHeaderMiddleware(handler)
 	}
 	return withLogRequestMiddleware(
-		log, withSecurityHeadersMiddleware(handler),
+		log, withSecurityHeadersMiddleware(withNoStoreMiddleware(handler)),
 	)
+}
+
+func withNoStoreMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func withNoIndexHeaderMiddleware(next http.Handler) http.Handler {
@@ -115,7 +122,6 @@ func withCorsMiddleware(next http.Handler) http.Handler {
 			"Access-Control-Expose-Headers",
 			"Mcp-Session-Id, WWW-Authenticate",
 		)
-		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

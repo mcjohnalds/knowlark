@@ -41,7 +41,6 @@ func checkCorsHeaders(t *testing.T, res *http.Response, what string) {
 			"Mcp-Protocol-Version, Last-Event-Id")
 	checkHeader(t, res, what, "Access-Control-Expose-Headers",
 		"Mcp-Session-Id, WWW-Authenticate")
-	checkHeader(t, res, what, "Access-Control-Max-Age", "86400")
 }
 
 func TestPreflightNeedsNoToken(t *testing.T) {

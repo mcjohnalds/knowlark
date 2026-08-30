@@ -48,22 +48,6 @@ migrate_database() {
   ) go run ./cmd/migrate
 }
 
-clear_cache() {
-  id=$(printf '%s' "$app_outputs" | jq -r '.distribution_id.value // empty') ||
-    return 1
-  if [ -z "$id" ]; then
-    echo "No CloudFront distribution to clear."
-    return 0
-  fi
-  invalidation=$(
-    aws cloudfront create-invalidation --distribution-id "$id" \
-      --paths "/*" --query Invalidation.Id --output text
-  ) || return 1
-  echo "Clearing the CloudFront cache with $invalidation."
-  aws cloudfront wait invalidation-completed --distribution-id "$id" \
-    --id "$invalidation"
-}
-
 report_deployment() {
   outputs=$app_outputs
   mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
@@ -165,8 +149,6 @@ terraform -chdir=terraform/app apply -input=false -auto-approve \
 
 app_outputs=$(terraform -chdir=terraform/app output -json) ||
   die "cannot read the terraform/app outputs"
-
-clear_cache || die "cannot clear the CloudFront cache"
 
 site_url=$(printf '%s' "$app_outputs" | jq -re .site_url.value) ||
   die "cannot read the site_url output"
