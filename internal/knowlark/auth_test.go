@@ -24,7 +24,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type fakeMailer struct {
@@ -507,76 +506,6 @@ func (s *testSite) refresh(refreshToken, clientId string) *http.Response {
 	return s.postForm("/token", form)
 }
 
-func (s *testSite) connectMCP(accessToken string) *mcp.ClientSession {
-	s.t.Helper()
-	return s.connectMCPWithHeader(http.Header{
-		"Authorization": {"Bearer " + accessToken},
-	})
-}
-
-func (s *testSite) connectMCPWithHeader(
-	header http.Header,
-) *mcp.ClientSession {
-	s.t.Helper()
-	c := *s.browser
-	c.Jar = nil
-	c.CheckRedirect = nil
-	c.Transport = headerTransport{
-		header: header,
-		next:   s.browser.Transport,
-	}
-	impl := &mcp.Implementation{Name: "test", Version: "v0.0.1"}
-	cs, err := mcp.NewClient(impl, nil).
-		Connect(context.Background(), &mcp.StreamableClientTransport{
-			Endpoint:             s.url + "/mcp",
-			HTTPClient:           &c,
-			DisableStandaloneSSE: true,
-		}, nil)
-	if err != nil {
-		s.t.Fatalf("connect: %v", err)
-	}
-	s.t.Cleanup(func() { cs.Close() })
-	return cs
-}
-
-func (s *testSite) postMCP(accessToken string) *http.Response {
-	s.t.Helper()
-	header := http.Header{}
-	if accessToken != "" {
-		header.Set("Authorization", "Bearer "+accessToken)
-	}
-	return s.postMCPWithHeader(header)
-}
-
-func (s *testSite) postMCPWithHeader(header http.Header) *http.Response {
-	s.t.Helper()
-	c := *s.browser
-	c.Transport = headerTransport{
-		header: header,
-		next:   s.browser.Transport,
-	}
-	res, err := c.Post(
-		s.url+"/mcp", "application/json", strings.NewReader(`{}`),
-	)
-	if err != nil {
-		s.t.Fatalf("POST /mcp: %v", err)
-	}
-	return res
-}
-
-type headerTransport struct {
-	header http.Header
-	next   http.RoundTripper
-}
-
-func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	for name, values := range h.header {
-		r.Header[name] = values
-	}
-	return h.next.RoundTrip(r)
-}
-
 type signInResult struct {
 	clientId     string
 	accessToken  string
@@ -618,7 +547,7 @@ func TestMCPNeedsAToken(t *testing.T) {
 func TestTheAccessTokenPicksTheUser(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
-	cs := s.connectMCP(s.signIn().accessToken)
+	cs := s.connectMCP(s.signIn().accessToken, testClientInfo)
 
 	topicId, _ := createTestTopic(t, cs, "n", "c")
 	if n := countRows(t, "topics", "user_id", s.userId()); n != 1 {
@@ -1686,7 +1615,7 @@ func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	access := s.signIn().accessToken
-	callTool(t, s.connectMCP(access), "topic_list", nil)
+	callTool(t, s.connectMCP(access, testClientInfo), "topic_list", nil)
 
 	s.clock.advance(accessTokenLifetime + time.Second)
 	wantStatus(t, s.postMCP(access),
@@ -1745,7 +1674,8 @@ func TestADeletedUserLosesAccess(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	signedIn := s.signIn()
-	callTool(t, s.connectMCP(signedIn.accessToken), "topic_list", nil)
+	callTool(t, s.connectMCP(signedIn.accessToken, testClientInfo),
+		"topic_list", nil)
 
 	userId, err := uuid.Parse(s.userId())
 	if err != nil {

@@ -46,6 +46,8 @@ var (
 
 const maxToolErrorLength = 200
 
+const maxLogFieldLength = 100
+
 const initializeInstructions = `
 Knowlark is an MCP server that lets people use spaced repetition and mastery
 learning to study efficiently.
@@ -360,6 +362,7 @@ func withLogMethodMiddleware() mcp.Middleware {
 			if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
 				addLog(ctx, "mcp_tool", p.Name)
 			}
+			addClientLog(ctx, req)
 			res, err := next(ctx, method, req)
 			ctr, isCall := res.(*mcp.CallToolResult)
 			if err != nil {
@@ -370,6 +373,35 @@ func withLogMethodMiddleware() mcp.Middleware {
 			return res, err
 		}
 	}
+}
+
+func addClientLog(ctx context.Context, req mcp.Request) {
+	info, version := readClientInfo(req)
+	if version != "" {
+		addLog(ctx, "mcp_protocol_version",
+			shortenText(version, maxLogFieldLength))
+	}
+	if info != nil {
+		addLog(ctx, "mcp_client_name",
+			shortenText(info.Name, maxLogFieldLength))
+		addLog(ctx, "mcp_client_version",
+			shortenText(info.Version, maxLogFieldLength))
+	}
+}
+
+type clientRequest interface {
+	ClientInfo() *mcp.Implementation
+	ProtocolVersion() string
+}
+
+func readClientInfo(req mcp.Request) (*mcp.Implementation, string) {
+	if p, ok := req.GetParams().(*mcp.InitializeParams); ok {
+		return p.ClientInfo, p.ProtocolVersion
+	}
+	if r, ok := req.(clientRequest); ok {
+		return r.ClientInfo(), r.ProtocolVersion()
+	}
+	return nil, ""
 }
 
 func getFirstTextResult(res *mcp.CallToolResult) string {
@@ -393,7 +425,7 @@ func withShortToolErrorMiddleware(maxLength int) mcp.Middleware {
 			}
 			for _, c := range ctr.Content {
 				if t, ok := c.(*mcp.TextContent); ok {
-					t.Text = shortenToolError(t.Text, maxLength)
+					t.Text = shortenText(t.Text, maxLength)
 				}
 			}
 			return res, err
@@ -401,7 +433,7 @@ func withShortToolErrorMiddleware(maxLength int) mcp.Middleware {
 	}
 }
 
-func shortenToolError(text string, maxLength int) string {
+func shortenText(text string, maxLength int) string {
 	runes := []rune(text)
 	if len(runes) <= maxLength {
 		return text

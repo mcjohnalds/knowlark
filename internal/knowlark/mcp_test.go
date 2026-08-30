@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,72 @@ func connectTestMCPWithErrorLength(
 		ss.Close()
 	})
 	return cs, clock
+}
+
+var testClientInfo = &mcp.Implementation{Name: "test", Version: "v0.0.1"}
+
+func (s *testSite) connectMCP(
+	accessToken string, impl *mcp.Implementation,
+) *mcp.ClientSession {
+	s.t.Helper()
+	c := *s.browser
+	c.Jar = nil
+	c.CheckRedirect = nil
+	c.Transport = headerTransport{
+		header: http.Header{"Authorization": {"Bearer " + accessToken}},
+		next:   s.browser.Transport,
+	}
+	cs, err := mcp.NewClient(impl, nil).
+		Connect(context.Background(), &mcp.StreamableClientTransport{
+			Endpoint:             s.url + "/mcp",
+			HTTPClient:           &c,
+			DisableStandaloneSSE: true,
+		}, nil)
+	if err != nil {
+		s.t.Fatalf("connect: %v", err)
+	}
+	s.t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func (s *testSite) postMCP(accessToken string) *http.Response {
+	s.t.Helper()
+	return s.postMCPBody(accessToken, `{}`)
+}
+
+func (s *testSite) postMCPBody(accessToken, body string) *http.Response {
+	s.t.Helper()
+	header := http.Header{
+		"Accept": {"application/json, text/event-stream"},
+	}
+	if accessToken != "" {
+		header.Set("Authorization", "Bearer "+accessToken)
+	}
+	c := *s.browser
+	c.Transport = headerTransport{
+		header: header,
+		next:   s.browser.Transport,
+	}
+	res, err := c.Post(
+		s.url+"/mcp", "application/json", strings.NewReader(body),
+	)
+	if err != nil {
+		s.t.Fatalf("POST /mcp: %v", err)
+	}
+	return res
+}
+
+type headerTransport struct {
+	header http.Header
+	next   http.RoundTripper
+}
+
+func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for name, values := range h.header {
+		r.Header[name] = values
+	}
+	return h.next.RoundTrip(r)
 }
 
 func callTool(
@@ -1117,7 +1184,7 @@ func TestAnOversizedArgumentGivesAShortError(t *testing.T) {
 	}
 }
 
-func TestShortenToolError(t *testing.T) {
+func TestShortenText(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		text      string
@@ -1132,9 +1199,9 @@ func TestShortenToolError(t *testing.T) {
 		{"héllo wörld", 5, "héllo..."},
 	}
 	for _, c := range cases {
-		got := shortenToolError(c.text, c.maxLength)
+		got := shortenText(c.text, c.maxLength)
 		if got != c.want {
-			t.Errorf("shortenToolError(%q, %d) = %q, want %q",
+			t.Errorf("shortenText(%q, %d) = %q, want %q",
 				c.text, c.maxLength, got, c.want)
 		}
 	}

@@ -169,12 +169,63 @@ func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
 	}
 }
 
+func TestEveryCallLogsTheClient(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	cs := s.connectMCP(s.signIn().accessToken,
+		&mcp.Implementation{Name: "claude-code", Version: "1.2.3"})
+	callTool(t, cs, "topic_list", nil)
+
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "mcp_tool", "topic_list")
+	checkLogField(t, line, "mcp_client_name", "claude-code")
+	checkLogField(t, line, "mcp_client_version", "1.2.3")
+	if logField(line, "mcp_protocol_version") == "<missing>" {
+		t.Errorf("want a protocol version, got %v", line)
+	}
+}
+
+func TestAnOversizedClientIsShortened(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	long := strings.Repeat("x", maxLogFieldLength+1)
+	cs := s.connectMCP(s.signIn().accessToken,
+		&mcp.Implementation{Name: long, Version: long})
+	callTool(t, cs, "topic_list", nil)
+
+	want := strings.Repeat("x", maxLogFieldLength) + "..."
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "mcp_client_name", want)
+	checkLogField(t, line, "mcp_client_version", want)
+}
+
+func TestALegacyInitializeLogsTheClient(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	wantStatus(t, s.postMCPBody(s.signIn().accessToken, `{
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "initialize",
+		"params": {
+			"protocolVersion": "2025-11-25",
+			"capabilities": {},
+			"clientInfo": {"name": "cursor", "version": "0.9"}
+		}
+	}`), http.StatusOK, "POST /mcp")
+
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "mcp_method", "initialize")
+	checkLogField(t, line, "mcp_client_name", "cursor")
+	checkLogField(t, line, "mcp_client_version", "0.9")
+	checkLogField(t, line, "mcp_protocol_version", "2025-11-25")
+}
+
 func TestToolErrorLogs(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	access := s.signIn().accessToken
 
-	if _, err := s.connectMCP(access).CallTool(
+	if _, err := s.connectMCP(access, testClientInfo).CallTool(
 		context.Background(),
 		&mcp.CallToolParams{
 			Name:      "topic_get",
