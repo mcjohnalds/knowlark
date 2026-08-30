@@ -186,13 +186,10 @@ func (a *authServer) withAuthenticateMiddleware(
 			next.ServeHTTP(w, r)
 			return
 		}
-		err := withDSQLTransaction(r.Context(), a.pool, func(
+		test, err := withDSQLTransactionResult(r.Context(), a.pool, func(
 			ctx context.Context, tx pgx.Tx,
-		) error {
-			_, err := queryExactlyOneRow[int](ctx, tx,
-				"SELECT 1 FROM users WHERE id = @user_id",
-				pgx.NamedArgs{"user_id": c.userId})
-			return err
+		) (bool, error) {
+			return readUserTest(ctx, tx, c.userId)
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			next.ServeHTTP(w, r)
@@ -208,6 +205,7 @@ func (a *authServer) withAuthenticateMiddleware(
 			return
 		}
 		addLog(r.Context(), "request_user_id", c.userId.String())
+		addLog(r.Context(), "test", test)
 		next.ServeHTTP(w, r.WithContext(
 			context.WithValue(r.Context(), credentialKey{}, c),
 		))
@@ -503,6 +501,7 @@ func (a *authServer) exchangeAuthorizationCode(
 	}
 	a.issueTokens(r.Context(), w, issueTokensOptions{
 		user:  grant.UserId,
+		test:  grant.Test,
 		grant: grant.GrantId,
 	})
 }
@@ -535,6 +534,7 @@ func (a *authServer) exchangeRefreshToken(
 	}
 	a.issueTokens(r.Context(), w, issueTokensOptions{
 		user:     grant.UserId,
+		test:     grant.Test,
 		grant:    grantId,
 		rotation: grant.Rotation,
 	})
@@ -563,6 +563,7 @@ func (a *authServer) failUnavailable(
 
 type issueTokensOptions struct {
 	user     uuid.UUID
+	test     bool
 	grant    uuid.UUID
 	rotation int
 }
@@ -571,6 +572,7 @@ func (a *authServer) issueTokens(
 	ctx context.Context, w http.ResponseWriter, opts issueTokensOptions,
 ) {
 	addLog(ctx, "user_id", opts.user.String())
+	addLog(ctx, "test", opts.test)
 	access := a.signClaims(&claims{
 		Typ: "access",
 		Aud: a.resource(),
@@ -809,6 +811,7 @@ func (a *authServer) startSession(
 		return
 	}
 	addLog(r.Context(), "user_id", user.String())
+	addLog(r.Context(), "test", isTestEmailAddress(emailAddress))
 
 	http.SetCookie(w, &http.Cookie{
 		Name: nonceCookieName, Value: "", Path: "/", MaxAge: -1,
@@ -1417,17 +1420,47 @@ func ensureUser(
 		}
 		userId = uuid.New()
 		_, err = tx.Exec(ctx, `
-			INSERT INTO users (id, email_address, created_at)
-			VALUES (@id, @email_address, now())
+			INSERT INTO users (id, email_address, created_at, test)
+			VALUES (@id, @email_address, now(), @test)
 		`, pgx.NamedArgs{
 			"id":            userId,
 			"email_address": emailAddress,
+			"test":          isTestEmailAddress(emailAddress),
 		})
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("insert user: %w", err)
 		}
 		return userId, nil
 	})
+}
+
+var testEmailDomains = []string{"adowen.com", "knowlark.com"}
+
+func isTestEmailAddress(emailAddress string) bool {
+	at := strings.LastIndex(emailAddress, "@")
+	if at < 0 {
+		return false
+	}
+	domain := strings.ToLower(emailAddress[at+1:])
+	for _, testDomain := range testEmailDomains {
+		if domain == testDomain ||
+			strings.HasSuffix(domain, "."+testDomain) {
+			return true
+		}
+	}
+	return false
+}
+
+func readUserTest(
+	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
+) (bool, error) {
+	test, err := queryExactlyOneRow[bool](ctx, tx, `
+		SELECT coalesce(test, false) FROM users WHERE id = @user_id
+	`, pgx.NamedArgs{"user_id": userId})
+	if err != nil {
+		return false, fmt.Errorf("read the user test flag: %w", err)
+	}
+	return test, nil
 }
 
 func readEmailAddress(
@@ -1691,6 +1724,7 @@ type redeemAuthorizationCodeResult struct {
 	Redeemed bool
 	GrantId  uuid.UUID
 	UserId   uuid.UUID
+	Test     bool
 }
 
 func redeemAuthorizationCode(
@@ -1751,10 +1785,15 @@ func redeemAuthorizationCode(
 		if err != nil {
 			return zero, fmt.Errorf("insert the refresh grant: %w", err)
 		}
+		test, err := readUserTest(ctx, tx, code.UserId)
+		if err != nil {
+			return zero, err
+		}
 		return redeemAuthorizationCodeResult{
 			Redeemed: true,
 			GrantId:  code.GrantId,
 			UserId:   code.UserId,
+			Test:     test,
 		}, nil
 	})
 	if err != nil {
@@ -1769,6 +1808,7 @@ func redeemAuthorizationCode(
 type rotateRefreshGrantResult struct {
 	Rotated  bool
 	UserId   uuid.UUID
+	Test     bool
 	Rotation int
 }
 
@@ -1804,9 +1844,14 @@ func rotateRefreshGrant(
 			return zero, fmt.Errorf("rotate the refresh grant: %w", err)
 		}
 		if err == nil && (opts.ClientId == "" || opts.ClientId == row.ClientId) {
+			test, err := readUserTest(ctx, tx, row.UserId)
+			if err != nil {
+				return zero, err
+			}
 			return rotateRefreshGrantResult{
 				Rotated:  true,
 				UserId:   row.UserId,
+				Test:     test,
 				Rotation: row.Rotation,
 			}, nil
 		}

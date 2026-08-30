@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-lambda-go/lambdacontext"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -244,4 +245,36 @@ func TestToolErrorLogs(t *testing.T) {
 	checkLogField(t, line, "error",
 		"parse topic id: invalid UUID length: 7")
 	checkLogField(t, line, "request_status", "200")
+	checkLogField(t, line, "test", "false")
+}
+
+func TestTokenLogsWhetherTheUserIsATestUser(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.signIn()
+
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "request_path", "/token")
+	checkLogField(t, line, "test", "false")
+}
+
+func TestATestUserLogsTheTestField(t *testing.T) {
+	t.Parallel()
+	s := newTestSite(t)
+	s.emailAddress = uuid.NewString() + "@adowen.com"
+	access := s.signIn().accessToken
+
+	checkLogField(t, s.logs.lastLine(t), "test", "true")
+
+	if _, err := s.connectMCP(access).CallTool(
+		context.Background(),
+		&mcp.CallToolParams{Name: "topic_list"},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	line := s.logs.lastLine(t)
+	checkLogField(t, line, "request_path", "/mcp")
+	checkLogField(t, line, "request_user_id", s.userId())
+	checkLogField(t, line, "test", "true")
 }

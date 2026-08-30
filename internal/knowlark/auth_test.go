@@ -1066,6 +1066,34 @@ func TestCheckEmailAddress(t *testing.T) {
 	}
 }
 
+func TestIsTestEmailAddress(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		address string
+		test    bool
+	}{
+		{address: "someone@adowen.com", test: true},
+		{address: "someone@knowlark.com", test: true},
+		{address: "someone@mail.adowen.com", test: true},
+		{address: "someone@a.b.knowlark.com", test: true},
+		{address: "Someone@Adowen.Com", test: true},
+		{address: "someone@example.com", test: false},
+		{address: "someone@notadowen.com", test: false},
+		{address: "adowen.com@example.com", test: false},
+		{address: "someone@adowen.com.example", test: false},
+		{address: "nope", test: false},
+	}
+	for _, c := range cases {
+		t.Run(c.address, func(t *testing.T) {
+			t.Parallel()
+			if got := isTestEmailAddress(c.address); got != c.test {
+				t.Errorf("isTestEmailAddress(%q) = %v, want %v",
+					c.address, got, c.test)
+			}
+		})
+	}
+}
+
 func TestAnAddressThatIsNotAnAddressGetsNothing(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)

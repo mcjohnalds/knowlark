@@ -49,6 +49,7 @@ func MigrateDSQL(
 		{version: 17, run: m.runMigration17},
 		{version: 18, run: m.runMigration18},
 		{version: 19, run: m.runMigration19},
+		{version: 20, run: m.runMigration20},
 	}
 	var applied []int
 	for _, mig := range ms {
@@ -284,6 +285,16 @@ func (m *dsqlMigrator) runMigration19(ctx context.Context) error {
 	})
 	if err != nil {
 		return fmt.Errorf("rename the description column: %w", err)
+	}
+	return nil
+}
+
+func (m *dsqlMigrator) runMigration20(ctx context.Context) error {
+	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
+		"ALTER TABLE users ADD COLUMN IF NOT EXISTS test boolean",
+	})
+	if err != nil {
+		return fmt.Errorf("add the test column: %w", err)
 	}
 	return nil
 }
