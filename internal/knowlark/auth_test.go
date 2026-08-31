@@ -1643,7 +1643,7 @@ func TestExpiredAccessTokenIsRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestSite(t)
 	access := s.signIn().accessToken
-	callTool(t, s.connectMCP(access, testClientInfo), "topic_list", nil)
+	callTool(t, s.connectMCP(access, testClientInfo), "list_topics", nil)
 
 	s.clock.advance(accessTokenLifetime + time.Second)
 	wantStatus(t, s.postMCP(access),
@@ -1703,7 +1703,7 @@ func TestADeletedUserLosesAccess(t *testing.T) {
 	s := newTestSite(t)
 	signedIn := s.signIn()
 	callTool(t, s.connectMCP(signedIn.accessToken, testClientInfo),
-		"topic_list", nil)
+		"list_topics", nil)
 
 	userId, err := uuid.Parse(s.userId())
 	if err != nil {

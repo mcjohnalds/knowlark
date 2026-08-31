@@ -68,26 +68,26 @@ You can add learning material to Knowlark or ask quiz questions.
 
 # How to quiz the user
 
-- Call ~quiz_next~. Follow the instructions.
+- Call ~start_quiz~. Follow the instructions.
 - After the user answers, tell the user if they were correct, and explain what
   they got wrong.
-- Call ~attempt_create~.
+- Call ~create_attempt~.
 - If the user disputes the mark and they are wrong, push back. If they are
-  right, or if they persist for another turn, call ~attempt_update~.
+  right, or if they persist for another turn, call ~update_attempt~.
 - Ask the user if they would like another quiz question. If they do, call
-  ~quiz_next~ again.
+  ~start_quiz~ again.
 
 Mark only what the question asked. Never mark an answer incorrect for facts the
 question did not require. If the answer misses a key detail, mark it incorrect.
 
-If the user does not like a concept, call ~concept_update~ with ~rejected~ set
-to true. Then call ~quiz_next~ again. The concept will never come up again in a
+If the user does not like a concept, call ~update_concept~ with ~rejected~ set
+to true. Then call ~start_quiz~ again. The concept will never come up again in a
 quiz.
 
 # Topics
 
-When the user wants to add learning material to Knowlark, use ~topic_list~,
-~topic_get~, ~topic_create~, and ~topic_update~.
+When the user wants to add learning material to Knowlark, use ~list_topics~,
+~get_topic~, ~create_topic~, and ~update_topic~.
 
 # Reporting
 
@@ -96,13 +96,13 @@ line.
 
 # Issues
 
-Call ~issue_create~ whenever something goes wrong, whatever the cause. Include
+Call ~create_issue~ whenever something goes wrong, whatever the cause. Include
 the user's exact words if the user said something.
 `
 
-const quizNextDueConceptInstruction = `
-The concept ~$concept~ is due. Call ~topic_get($topic_get_args)~ and
-~attempt_list($attempt_list_args)~. Ask the user a question that tests the
+const startQuizDueConceptInstruction = `
+The concept ~$concept~ is due. Call ~get_topic($get_topic_args)~ and
+~list_attempts($list_attempts_args)~. Ask the user a question that tests the
 concept from a different angle than the questions you already asked.
 
 # Question Guidelines
@@ -114,20 +114,20 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 `
 
-const quizNextNewConceptInstruction = `
-Nothing is due. Call ~topic_get($topic_args)~ and
-~concept_list($topic_args)~.
+const startQuizNewConceptInstruction = `
+Nothing is due. Call ~get_topic($topic_args)~ and
+~list_concepts($topic_args)~.
 
 If you can think of a new integrative concept that satisfies the guidelines,
-call ~concept_create~. Set ~integrated_concept_ids~ to the integrated passing
+call ~create_concept~. Set ~integrated_concept_ids~ to the integrated passing
 concepts. Ask the user a question about the concept.
 
 Otherwise, if you can think of a new atomic concept that satisfies the
-guidelines, call ~concept_create~. Set ~integrated_concept_ids~ to an empty
+guidelines, call ~create_concept~. Set ~integrated_concept_ids~ to an empty
 list. Ask the user a question about the concept.
 
-Otherwise, call ~topic_update~ for the topic with the exhausted flag set, call
-~quiz_next~ again, and stop here.
+Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
+~start_quiz~ again, and stop here.
 
 # Concept Guidelines
 
@@ -152,29 +152,29 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 `
 
-const quizNextRestingInstruction = `
+const startQuizRestingInstruction = `
 Nothing is due and every topic is exhausted. Tell the user to take a break or
 add new learning material.
 `
 
-const quizNextNoTopicsInstruction = `
+const startQuizNoTopicsInstruction = `
 The user has no learning material. Ask the user to add some.
 `
 
-const attemptCreatePreviousAnswerInstruction = `
+const createAttemptPreviousAnswerInstruction = `
 Tell the user that they answered %q the last time you asked about this
 concept.
 `
 
-const attemptCreateSoonInstruction = `
+const createAttemptSoonInstruction = `
 Tell the user that you will ask about this concept again soon.
 `
 
-const attemptCreateNextReviewInstruction = `
+const createAttemptNextReviewInstruction = `
 Tell the user that you will ask about this concept again in %s.
 `
 
-const issueCreateInstruction = "Tell the user that you reported the " +
+const createIssueInstruction = "Tell the user that you reported the " +
 	"problem to the author of Knowlark."
 
 func mcpHandler(pool *pgxpool.Pool, clk clock) http.Handler {
@@ -207,22 +207,22 @@ func newMCPServer(
 		withShortToolErrorMiddleware(maxErrorLength))
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "quiz_next",
+		Name:        "start_quiz",
 		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, m.handleQuizNextToolCall)
+	}, m.handleStartQuizToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_list",
+		Name: "list_topics",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"deleted": {Type: "boolean"},
 			},
 		},
-	}, m.handleTopicListToolCall)
+	}, m.handleListTopicsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_get",
+		Name: "get_topic",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -230,10 +230,10 @@ func newMCPServer(
 			},
 			Required: []string{"topic_id"},
 		},
-	}, m.handleTopicGetToolCall)
+	}, m.handleGetTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_create",
+		Name: "create_topic",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -248,10 +248,10 @@ func newMCPServer(
 			},
 			Required: []string{"name", "content"},
 		},
-	}, m.handleTopicCreateToolCall)
+	}, m.handleCreateTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "topic_update",
+		Name: "update_topic",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -269,10 +269,10 @@ func newMCPServer(
 			},
 			Required: []string{"topic_id"},
 		},
-	}, m.handleTopicUpdateToolCall)
+	}, m.handleUpdateTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_create",
+		Name: "create_concept",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -294,10 +294,10 @@ func newMCPServer(
 				"topic_id", "name", "integrated_concept_ids",
 			},
 		},
-	}, m.handleConceptCreateToolCall)
+	}, m.handleCreateConceptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_list",
+		Name: "list_concepts",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -305,10 +305,10 @@ func newMCPServer(
 			},
 			Required: []string{"topic_id"},
 		},
-	}, m.handleConceptListToolCall)
+	}, m.handleListConceptsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_update",
+		Name: "update_concept",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -317,10 +317,10 @@ func newMCPServer(
 			},
 			Required: []string{"concept_id"},
 		},
-	}, m.handleConceptUpdateToolCall)
+	}, m.handleUpdateConceptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "concept_delete",
+		Name: "delete_concept",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -328,10 +328,10 @@ func newMCPServer(
 			},
 			Required: []string{"concept_id"},
 		},
-	}, m.handleConceptDeleteToolCall)
+	}, m.handleDeleteConceptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "attempt_create",
+		Name: "create_attempt",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -350,10 +350,10 @@ func newMCPServer(
 				"concept_id", "question", "answer", "correct",
 			},
 		},
-	}, m.handleAttemptCreateToolCall)
+	}, m.handleCreateAttemptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "attempt_list",
+		Name: "list_attempts",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -361,10 +361,10 @@ func newMCPServer(
 			},
 			Required: []string{"concept_id"},
 		},
-	}, m.handleAttemptListToolCall)
+	}, m.handleListAttemptsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "attempt_update",
+		Name: "update_attempt",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -373,10 +373,10 @@ func newMCPServer(
 			},
 			Required: []string{"attempt_id", "correct"},
 		},
-	}, m.handleAttemptUpdateToolCall)
+	}, m.handleUpdateAttemptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "issue_create",
+		Name: "create_issue",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -387,7 +387,7 @@ func newMCPServer(
 			},
 			Required: []string{"content"},
 		},
-	}, m.handleIssueCreateToolCall)
+	}, m.handleCreateIssueToolCall)
 
 	return server
 }
@@ -480,10 +480,10 @@ func shortenText(text string, maxLength int) string {
 	return string(runes[:maxLength]) + "..."
 }
 
-type quizNextIn struct{}
+type startQuizIn struct{}
 
-func (m *mcpServer) handleQuizNextToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, _ quizNextIn,
+func (m *mcpServer) handleStartQuizToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, _ startQuizIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(ctx)
 	if err != nil {
@@ -522,16 +522,16 @@ func (m *mcpServer) handleQuizNextToolCall(
 		addLog(ctx, "quiz_instructions", "due_concept")
 		addLog(ctx, "topic_id", next.TopicId.String())
 		addLog(ctx, "concept_id", next.Id.String())
-		return createTextResult(formatInstruction(quizNextDueConceptInstruction,
+		return createTextResult(formatInstruction(startQuizDueConceptInstruction,
 			map[string]any{
 				"$concept": map[string]any{
 					"id":   next.Id,
 					"name": next.Name,
 				},
-				"$topic_get_args": map[string]any{
+				"$get_topic_args": map[string]any{
 					"topic_id": next.TopicId,
 				},
-				"$attempt_list_args": map[string]any{
+				"$list_attempts_args": map[string]any{
 					"concept_id": next.Id,
 				},
 			})), nil, nil
@@ -539,14 +539,14 @@ func (m *mcpServer) handleQuizNextToolCall(
 	if len(state.Topics) == 0 {
 		addLog(ctx, "quiz_instructions", "no_topics")
 		return createTextResult(
-			formatInstruction(quizNextNoTopicsInstruction, nil)), nil, nil
+			formatInstruction(startQuizNoTopicsInstruction, nil)), nil, nil
 	}
 	for _, t := range state.Topics {
 		if !t.Exhausted {
 			addLog(ctx, "quiz_instructions", "new_concept")
 			addLog(ctx, "topic_id", t.Id.String())
 			return createTextResult(formatInstruction(
-				quizNextNewConceptInstruction, map[string]any{
+				startQuizNewConceptInstruction, map[string]any{
 					"$topic_args": map[string]any{"topic_id": t.Id},
 				},
 			)), nil, nil
@@ -554,25 +554,25 @@ func (m *mcpServer) handleQuizNextToolCall(
 	}
 	addLog(ctx, "quiz_instructions", "resting")
 	return createTextResult(
-		formatInstruction(quizNextRestingInstruction, nil)), nil, nil
+		formatInstruction(startQuizRestingInstruction, nil)), nil, nil
 }
 
-type topicListIn struct {
+type listTopicsIn struct {
 	Deleted *bool `json:"deleted,omitempty"`
 }
 
-type topicListOutTopic struct {
+type listTopicsOutTopic struct {
 	TopicId   string `json:"topic_id"`
 	CreatedAt string `json:"created_at"`
 	Name      string `json:"name"`
 }
 
-type topicListOut struct {
-	Topics []topicListOutTopic `json:"topics"`
+type listTopicsOut struct {
+	Topics []listTopicsOutTopic `json:"topics"`
 }
 
-func (m *mcpServer) handleTopicListToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in topicListIn,
+func (m *mcpServer) handleListTopicsToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in listTopicsIn,
 ) (*mcp.CallToolResult, any, error) {
 	deleted := in.Deleted != nil && *in.Deleted
 	userId, err := getToolUserId(ctx)
@@ -583,24 +583,24 @@ func (m *mcpServer) handleTopicListToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("list topics: %w", err)
 	}
-	out := []topicListOutTopic{}
+	out := []listTopicsOutTopic{}
 	for _, t := range topics {
-		out = append(out, topicListOutTopic{
+		out = append(out, listTopicsOutTopic{
 			TopicId:   t.Id.String(),
 			CreatedAt: formatTime(t.CreatedAt),
 			Name:      t.Name,
 		})
 	}
 	return createTextResult(
-		marshalJSON(topicListOut{Topics: out}),
+		marshalJSON(listTopicsOut{Topics: out}),
 	), nil, nil
 }
 
-type topicGetIn struct {
+type getTopicIn struct {
 	TopicId string `json:"topic_id"`
 }
 
-type topicGetOut struct {
+type getTopicOut struct {
 	TopicId   string `json:"topic_id"`
 	CreatedAt string `json:"created_at"`
 	Name      string `json:"name"`
@@ -609,8 +609,8 @@ type topicGetOut struct {
 	Deleted   bool   `json:"deleted"`
 }
 
-func (m *mcpServer) handleTopicGetToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in topicGetIn,
+func (m *mcpServer) handleGetTopicToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in getTopicIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
 	userId, err := getToolUserId(ctx)
@@ -625,7 +625,7 @@ func (m *mcpServer) handleTopicGetToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get topic: %w", err)
 	}
-	return createTextResult(marshalJSON(topicGetOut{
+	return createTextResult(marshalJSON(getTopicOut{
 		TopicId:   topicId.String(),
 		CreatedAt: formatTime(topic.CreatedAt),
 		Name:      topic.Name,
@@ -635,18 +635,18 @@ func (m *mcpServer) handleTopicGetToolCall(
 	})), nil, nil
 }
 
-type topicCreateIn struct {
+type createTopicIn struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
 }
 
-type topicCreateOut struct {
+type createTopicOut struct {
 	TopicId   string `json:"topic_id"`
 	CreatedAt string `json:"created_at"`
 }
 
-func (m *mcpServer) handleTopicCreateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in topicCreateIn,
+func (m *mcpServer) handleCreateTopicToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in createTopicIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(ctx)
 	if err != nil {
@@ -665,14 +665,14 @@ func (m *mcpServer) handleTopicCreateToolCall(
 	addLog(ctx, "topic_id", topicId.String())
 	return createTextResult(
 		"Created topic.",
-		marshalJSON(topicCreateOut{
+		marshalJSON(createTopicOut{
 			TopicId:   topicId.String(),
 			CreatedAt: formatTime(createdAt),
 		}),
 	), nil, nil
 }
 
-type topicUpdateIn struct {
+type updateTopicIn struct {
 	TopicId   string  `json:"topic_id"`
 	Name      *string `json:"name,omitempty"`
 	Content   *string `json:"content,omitempty"`
@@ -680,8 +680,8 @@ type topicUpdateIn struct {
 	Deleted   *bool   `json:"deleted,omitempty"`
 }
 
-func (m *mcpServer) handleTopicUpdateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in topicUpdateIn,
+func (m *mcpServer) handleUpdateTopicToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in updateTopicIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
 	if in.Exhausted != nil {
@@ -712,19 +712,19 @@ func (m *mcpServer) handleTopicUpdateToolCall(
 	return createTextResult("Updated topic."), nil, nil
 }
 
-type conceptCreateIn struct {
+type createConceptIn struct {
 	TopicId              string   `json:"topic_id"`
 	Name                 string   `json:"name"`
 	IntegratedConceptIds []string `json:"integrated_concept_ids"`
 }
 
-type conceptCreateOut struct {
+type createConceptOut struct {
 	ConceptId string `json:"concept_id"`
 	CreatedAt string `json:"created_at"`
 }
 
-func (m *mcpServer) handleConceptCreateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in conceptCreateIn,
+func (m *mcpServer) handleCreateConceptToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in createConceptIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
 	// integrated_concept_ids looks redundant but we use it for analytics.
@@ -755,13 +755,13 @@ func (m *mcpServer) handleConceptCreateToolCall(
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
 	addLog(ctx, "concept_id", conceptId.String())
-	return createTextResult(marshalJSON(conceptCreateOut{
+	return createTextResult(marshalJSON(createConceptOut{
 		ConceptId: conceptId.String(),
 		CreatedAt: formatTime(createdAt),
 	})), nil, nil
 }
 
-type conceptListIn struct {
+type listConceptsIn struct {
 	TopicId string `json:"topic_id"`
 }
 
@@ -773,12 +773,12 @@ type conceptOut struct {
 	Rejected  bool   `json:"rejected"`
 }
 
-type conceptListOut struct {
+type listConceptsOut struct {
 	Concepts []conceptOut `json:"concepts"`
 }
 
-func (m *mcpServer) handleConceptListToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in conceptListIn,
+func (m *mcpServer) handleListConceptsToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in listConceptsIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "topic_id", in.TopicId)
 	userId, err := getToolUserId(ctx)
@@ -804,17 +804,17 @@ func (m *mcpServer) handleConceptListToolCall(
 		})
 	}
 	return createTextResult(
-		marshalJSON(conceptListOut{Concepts: out}),
+		marshalJSON(listConceptsOut{Concepts: out}),
 	), nil, nil
 }
 
-type conceptUpdateIn struct {
+type updateConceptIn struct {
 	ConceptId string `json:"concept_id"`
 	Rejected  *bool  `json:"rejected,omitempty"`
 }
 
-func (m *mcpServer) handleConceptUpdateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in conceptUpdateIn,
+func (m *mcpServer) handleUpdateConceptToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in updateConceptIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "concept_id", in.ConceptId)
 	if in.Rejected != nil {
@@ -839,12 +839,12 @@ func (m *mcpServer) handleConceptUpdateToolCall(
 	return createTextResult("Updated concept."), nil, nil
 }
 
-type conceptDeleteIn struct {
+type deleteConceptIn struct {
 	ConceptId string `json:"concept_id"`
 }
 
-func (m *mcpServer) handleConceptDeleteToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in conceptDeleteIn,
+func (m *mcpServer) handleDeleteConceptToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in deleteConceptIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "concept_id", in.ConceptId)
 	userId, err := getToolUserId(ctx)
@@ -862,20 +862,20 @@ func (m *mcpServer) handleConceptDeleteToolCall(
 	return createTextResult("Deleted."), nil, nil
 }
 
-type attemptCreateIn struct {
+type createAttemptIn struct {
 	ConceptId string `json:"concept_id"`
 	Question  string `json:"question"`
 	Answer    string `json:"answer"`
 	Correct   bool   `json:"correct"`
 }
 
-type attemptCreateOut struct {
+type createAttemptOut struct {
 	AttemptId string `json:"attempt_id"`
 	CreatedAt string `json:"created_at"`
 }
 
-func (m *mcpServer) handleAttemptCreateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in attemptCreateIn,
+func (m *mcpServer) handleCreateAttemptToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in createAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "concept_id", in.ConceptId)
 	addLog(ctx, "correct", in.Correct)
@@ -904,27 +904,27 @@ func (m *mcpServer) handleAttemptCreateToolCall(
 	// instructions. We'll allow it so we don't break the user's experience but
 	// we'll log the issue.
 	addLog(ctx, "concept_due", attempt.Due)
-	texts := []string{marshalJSON(attemptCreateOut{
+	texts := []string{marshalJSON(createAttemptOut{
 		AttemptId: attempt.AttemptId.String(),
 		CreatedAt: formatTime(createdAt),
 	})}
 	if attempt.PreviousAnswer != nil {
 		texts = append(texts, fmt.Sprintf(
-			formatInstruction(attemptCreatePreviousAnswerInstruction, nil),
+			formatInstruction(createAttemptPreviousAnswerInstruction, nil),
 			*attempt.PreviousAnswer))
 	}
 	if attempt.NextStep.Time > 0 {
 		texts = append(texts, fmt.Sprintf(
-			formatInstruction(attemptCreateNextReviewInstruction, nil),
+			formatInstruction(createAttemptNextReviewInstruction, nil),
 			formatReviewGap(attempt.NextStep.Time)))
 	} else {
 		texts = append(texts,
-			formatInstruction(attemptCreateSoonInstruction, nil))
+			formatInstruction(createAttemptSoonInstruction, nil))
 	}
 	return createTextResult(texts...), nil, nil
 }
 
-type attemptListIn struct {
+type listAttemptsIn struct {
 	ConceptId string `json:"concept_id"`
 }
 
@@ -936,12 +936,12 @@ type attemptOut struct {
 	Correct   bool   `json:"correct"`
 }
 
-type attemptListOut struct {
+type listAttemptsOut struct {
 	Attempts []attemptOut `json:"attempts"`
 }
 
-func (m *mcpServer) handleAttemptListToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in attemptListIn,
+func (m *mcpServer) handleListAttemptsToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in listAttemptsIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "concept_id", in.ConceptId)
 	userId, err := getToolUserId(ctx)
@@ -967,17 +967,17 @@ func (m *mcpServer) handleAttemptListToolCall(
 		})
 	}
 	return createTextResult(
-		marshalJSON(attemptListOut{Attempts: out}),
+		marshalJSON(listAttemptsOut{Attempts: out}),
 	), nil, nil
 }
 
-type attemptUpdateIn struct {
+type updateAttemptIn struct {
 	AttemptId string `json:"attempt_id"`
 	Correct   bool   `json:"correct"`
 }
 
-func (m *mcpServer) handleAttemptUpdateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in attemptUpdateIn,
+func (m *mcpServer) handleUpdateAttemptToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in updateAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
 	addLog(ctx, "attempt_id", in.AttemptId)
 	addLog(ctx, "correct", in.Correct)
@@ -1000,12 +1000,12 @@ func (m *mcpServer) handleAttemptUpdateToolCall(
 	return createTextResult("Updated."), nil, nil
 }
 
-type issueCreateIn struct {
+type createIssueIn struct {
 	Content string `json:"content"`
 }
 
-func (m *mcpServer) handleIssueCreateToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in issueCreateIn,
+func (m *mcpServer) handleCreateIssueToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in createIssueIn,
 ) (*mcp.CallToolResult, any, error) {
 	userId, err := getToolUserId(ctx)
 	if err != nil {
@@ -1020,7 +1020,7 @@ func (m *mcpServer) handleIssueCreateToolCall(
 		return nil, nil, fmt.Errorf("create issue: %w", err)
 	}
 	addLog(ctx, "issue_id", issueId.String())
-	return createTextResult(issueCreateInstruction), nil, nil
+	return createTextResult(createIssueInstruction), nil, nil
 }
 
 type topicRow struct {

@@ -175,10 +175,10 @@ func TestEveryCallLogsTheClient(t *testing.T) {
 	s := newTestSite(t)
 	cs := s.connectMCP(s.signIn().accessToken,
 		&mcp.Implementation{Name: "claude-code", Version: "1.2.3"})
-	callTool(t, cs, "topic_list", nil)
+	callTool(t, cs, "list_topics", nil)
 
 	line := s.logs.lastLine(t)
-	checkLogField(t, line, "mcp_tool", "topic_list")
+	checkLogField(t, line, "mcp_tool", "list_topics")
 	checkLogField(t, line, "mcp_client_name", "claude-code")
 	checkLogField(t, line, "mcp_client_version", "1.2.3")
 	if logField(line, "mcp_protocol_version") == "<missing>" {
@@ -192,7 +192,7 @@ func TestAnOversizedClientIsShortened(t *testing.T) {
 	long := strings.Repeat("x", maxLogFieldLength+1)
 	cs := s.connectMCP(s.signIn().accessToken,
 		&mcp.Implementation{Name: long, Version: long})
-	callTool(t, cs, "topic_list", nil)
+	callTool(t, cs, "list_topics", nil)
 
 	want := strings.Repeat("x", maxLogFieldLength) + "..."
 	line := s.logs.lastLine(t)
@@ -229,7 +229,7 @@ func TestToolErrorLogs(t *testing.T) {
 	if _, err := s.connectMCP(access, testClientInfo).CallTool(
 		context.Background(),
 		&mcp.CallToolParams{
-			Name:      "topic_get",
+			Name:      "get_topic",
 			Arguments: map[string]any{"topic_id": "missing"},
 		},
 	); err != nil {
@@ -240,7 +240,7 @@ func TestToolErrorLogs(t *testing.T) {
 	checkLogField(t, line, "msg", "request")
 	checkLogField(t, line, "request_path", "/mcp")
 	checkLogField(t, line, "request_user_id", s.userId())
-	checkLogField(t, line, "mcp_tool", "topic_get")
+	checkLogField(t, line, "mcp_tool", "get_topic")
 	checkLogField(t, line, "topic_id", "missing")
 	checkLogField(t, line, "error",
 		"parse topic id: invalid UUID length: 7")
@@ -266,7 +266,7 @@ func TestATestUserLogsTheTestField(t *testing.T) {
 
 	checkLogField(t, s.logs.lastLine(t), "test", "true")
 
-	callTool(t, s.connectMCP(access, testClientInfo), "topic_list", nil)
+	callTool(t, s.connectMCP(access, testClientInfo), "list_topics", nil)
 
 	line := s.logs.lastLine(t)
 	checkLogField(t, line, "request_path", "/mcp")
