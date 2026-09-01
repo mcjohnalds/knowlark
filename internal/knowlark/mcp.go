@@ -68,17 +68,7 @@ You can add learning material to Knowlark or ask quiz questions.
 
 # How to quiz the user
 
-- Call ~start_quiz~. Follow the instructions.
-- After the user answers, tell the user if they were correct, and explain what
-  they got wrong.
-- Create an attempt.
-- If the user disputes the mark and they are wrong, push back. If they are
-  right, or if they persist for another turn, call ~update_attempt~.
-- Ask the user if they would like another quiz question. If they do, call
-  ~start_quiz~ again.
-
-Mark only what the question asked. Never mark an answer incorrect for facts the
-question did not require. If the answer misses a key detail, mark it incorrect.
+Call ~start_quiz~ and follow the instructions.
 
 # Vague answers
 
@@ -114,7 +104,9 @@ the user's exact words if the user said something.
 const startQuizDueConceptInstruction = `
 The concept ~$concept~ is due. Call ~get_topic($get_topic_args)~ and
 ~list_attempts($list_attempts_args)~. Ask the user a question that tests the
-concept from a different angle than the questions you already asked.
+concept from a different angle than the questions you already asked. After the
+user answers, call ~create_attempt~. Tell the user if they were correct and
+explain what they got wrong.
 
 # Question Guidelines
 
@@ -125,23 +117,28 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 
 If the answer is too vague, ask follow up questions.
+
+# Marking Guidelines
+
+Mark only what the question asked. Never mark an answer incorrect for facts the
+question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizNewConceptInstruction = `
-Nothing is due. Call ~get_topic($topic_args)~ and
-~list_concepts($topic_args)~.
+Nothing is due. Call ~get_topic($topic_args)~ and ~list_concepts($topic_args)~.
 
 If you can think of a new integrative concept that satisfies the guidelines,
 ask the user a question about the concept. After the user answers, call
 ~create_concept~. Set ~integrated_concept_ids~ to the integrated passing
-concepts.
+concepts. Tell the user if they were correct and explain what they got wrong.
 
 Otherwise, if you can think of a new atomic concept that satisfies the
 guidelines, ask the user a question about the concept. After the user answers,
-call ~create_concept~. Set ~integrated_concept_ids~ to an empty list.
+call ~create_concept~. Set ~integrated_concept_ids~ to an empty list. Tell the
+user if they were correct and explain what they got wrong.
 
 Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
-~start_quiz~ again, and stop here.
+~start_quiz~ again.
 
 # Concept Guidelines
 
@@ -166,6 +163,11 @@ Bad: "How does the filter work, and where does it run?"
 Good: "How does the filter work?"
 
 If the answer is too vague, ask follow up questions.
+
+# Marking Guidelines
+
+Mark only what the question asked. Never mark an answer incorrect for facts the
+question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizRestingInstruction = `
@@ -178,16 +180,24 @@ The user has no learning material. Ask the user to add some.
 `
 
 const createAttemptPreviousAnswerInstruction = `
-Tell the user that they answered %q the last time you asked about this
-concept.
+Tell the user that they answered %q the last time you asked about this concept.
 `
 
-const createAttemptSoonInstruction = `
+const askAboutConceptSoonInstruction = `
 Tell the user that you will ask about this concept again soon.
 `
 
-const createAttemptNextReviewInstruction = `
+const askAboutConceptXDaysInstruction = `
 Tell the user that you will ask about this concept again in %s.
+`
+
+const disputeAttemptInstruction = `
+If the user disputes the mark and they are wrong, push back. If they are right,
+or if they persist for another turn, call ~update_attempt~.
+`
+
+const attemptNextQuestionInstruction = `
+Call ~start_quiz~ for the next question.
 `
 
 const createIssueInstruction = "Tell the user that you reported the " +
@@ -793,7 +803,9 @@ func (m *mcpServer) handleCreateConceptToolCall(
 			AttemptId: concept.AttemptId.String(),
 			CreatedAt: formatTime(createdAt),
 		}),
-		formatInstruction(createAttemptSoonInstruction, nil),
+		formatInstruction(askAboutConceptSoonInstruction, nil),
+		formatInstruction(disputeAttemptInstruction, nil),
+		formatInstruction(attemptNextQuestionInstruction, nil),
 	), nil, nil
 }
 
@@ -918,12 +930,15 @@ func (m *mcpServer) handleCreateAttemptToolCall(
 	}
 	if attempt.NextStep.Time > 0 {
 		texts = append(texts, fmt.Sprintf(
-			formatInstruction(createAttemptNextReviewInstruction, nil),
+			formatInstruction(askAboutConceptXDaysInstruction, nil),
 			formatReviewGap(attempt.NextStep.Time)))
 	} else {
 		texts = append(texts,
-			formatInstruction(createAttemptSoonInstruction, nil))
+			formatInstruction(askAboutConceptSoonInstruction, nil))
 	}
+	texts = append(texts,
+		formatInstruction(disputeAttemptInstruction, nil),
+		formatInstruction(attemptNextQuestionInstruction, nil))
 	return createTextResult(texts...), nil, nil
 }
 

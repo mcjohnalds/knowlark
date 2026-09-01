@@ -269,6 +269,9 @@ func checkInstructions(
 	if len(texts) < 2 {
 		t.Fatalf("want an instruction block, got %d blocks", len(texts))
 	}
+	want = append(want,
+		formatInstruction(disputeAttemptInstruction, nil),
+		formatInstruction(attemptNextQuestionInstruction, nil))
 	if got := texts[1:]; !slices.Equal(got, want) {
 		t.Fatalf("attempt create = %q, want %q", got, want)
 	}
@@ -1525,7 +1528,7 @@ func nextReviewLine(gap string) string {
 
 func previousAnswerLine(answer string) string {
 	return fmt.Sprintf("Tell the user that they answered %q the last time "+
-		"you asked about this\nconcept.", answer)
+		"you asked about this concept.", answer)
 }
 
 func TestCreateAttemptReportsProgress(t *testing.T) {
