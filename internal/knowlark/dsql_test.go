@@ -176,18 +176,10 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows.conceptId, err = createConcept(ctx, pool, createConceptOptions{
+	concept, err := createConcept(ctx, pool, createConceptOptions{
 		UserId:    rows.userId,
 		TopicId:   rows.topicId,
 		Name:      "concept",
-		CreatedAt: clock.Now(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = createAttempt(ctx, pool, createAttemptOptions{
-		UserId:    rows.userId,
-		ConceptId: rows.conceptId,
 		Question:  "q",
 		Answer:    "a",
 		Correct:   true,
@@ -196,6 +188,7 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rows.conceptId = concept.ConceptId
 	_, err = createIssue(ctx, pool, createIssueOptions{
 		UserId:    rows.userId,
 		Content:   "content",

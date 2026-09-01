@@ -71,7 +71,7 @@ You can add learning material to Knowlark or ask quiz questions.
 - Call ~start_quiz~. Follow the instructions.
 - After the user answers, tell the user if they were correct, and explain what
   they got wrong.
-- Call ~create_attempt~.
+- Create an attempt.
 - If the user disputes the mark and they are wrong, push back. If they are
   right, or if they persist for another turn, call ~update_attempt~.
 - Ask the user if they would like another quiz question. If they do, call
@@ -119,12 +119,13 @@ Nothing is due. Call ~get_topic($topic_args)~ and
 ~list_concepts($topic_args)~.
 
 If you can think of a new integrative concept that satisfies the guidelines,
-call ~create_concept~. Set ~integrated_concept_ids~ to the integrated passing
-concepts. Ask the user a question about the concept.
+ask the user a question about the concept. After the user answers, call
+~create_concept~. Set ~integrated_concept_ids~ to the integrated passing
+concepts.
 
 Otherwise, if you can think of a new atomic concept that satisfies the
-guidelines, call ~create_concept~. Set ~integrated_concept_ids~ to an empty
-list. Ask the user a question about the concept.
+guidelines, ask the user a question about the concept. After the user answers,
+call ~create_concept~. Set ~integrated_concept_ids~ to an empty list.
 
 Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
 ~start_quiz~ again, and stop here.
@@ -289,9 +290,24 @@ func newMCPServer(
 					},
 					MaxItems: &maxIntegratedConceptIds,
 				},
+				"attempt": {
+					Type: "object",
+					Properties: map[string]*jsonschema.Schema{
+						"question": {
+							Type:      "string",
+							MaxLength: &maxQuestionLength,
+						},
+						"answer": {
+							Type:      "string",
+							MaxLength: &maxAnswerLength,
+						},
+						"correct": {Type: "boolean"},
+					},
+					Required: []string{"question", "answer", "correct"},
+				},
 			},
 			Required: []string{
-				"topic_id", "name", "integrated_concept_ids",
+				"topic_id", "name", "integrated_concept_ids", "attempt",
 			},
 		},
 	}, m.handleCreateConceptToolCall)
@@ -712,14 +728,22 @@ func (m *mcpServer) handleUpdateTopicToolCall(
 	return createTextResult("Updated topic."), nil, nil
 }
 
+type createConceptInAttempt struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	Correct  bool   `json:"correct"`
+}
+
 type createConceptIn struct {
-	TopicId              string   `json:"topic_id"`
-	Name                 string   `json:"name"`
-	IntegratedConceptIds []string `json:"integrated_concept_ids"`
+	TopicId              string                 `json:"topic_id"`
+	Name                 string                 `json:"name"`
+	IntegratedConceptIds []string               `json:"integrated_concept_ids"`
+	Attempt              createConceptInAttempt `json:"attempt"`
 }
 
 type createConceptOut struct {
 	ConceptId string `json:"concept_id"`
+	AttemptId string `json:"attempt_id"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -729,6 +753,7 @@ func (m *mcpServer) handleCreateConceptToolCall(
 	addLog(ctx, "topic_id", in.TopicId)
 	// integrated_concept_ids looks redundant but we use it for analytics.
 	addLog(ctx, "integrated_concept_ids", in.IntegratedConceptIds)
+	addLog(ctx, "correct", in.Attempt.Correct)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -745,20 +770,28 @@ func (m *mcpServer) handleCreateConceptToolCall(
 		}
 	}
 	createdAt := m.clock.Now()
-	conceptId, err := createConcept(ctx, m.pool, createConceptOptions{
+	concept, err := createConcept(ctx, m.pool, createConceptOptions{
 		UserId:    userId,
 		TopicId:   topicId,
 		Name:      in.Name,
+		Question:  in.Attempt.Question,
+		Answer:    in.Attempt.Answer,
+		Correct:   in.Attempt.Correct,
 		CreatedAt: createdAt,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create concept: %w", err)
 	}
-	addLog(ctx, "concept_id", conceptId.String())
-	return createTextResult(marshalJSON(createConceptOut{
-		ConceptId: conceptId.String(),
-		CreatedAt: formatTime(createdAt),
-	})), nil, nil
+	addLog(ctx, "concept_id", concept.ConceptId.String())
+	addLog(ctx, "attempt_id", concept.AttemptId.String())
+	return createTextResult(
+		marshalJSON(createConceptOut{
+			ConceptId: concept.ConceptId.String(),
+			AttemptId: concept.AttemptId.String(),
+			CreatedAt: formatTime(createdAt),
+		}),
+		formatInstruction(createAttemptSoonInstruction, nil),
+	), nil, nil
 }
 
 type listConceptsIn struct {
@@ -1162,13 +1195,24 @@ type createConceptOptions struct {
 	UserId    uuid.UUID
 	TopicId   uuid.UUID
 	Name      string
+	Question  string
+	Answer    string
+	Correct   bool
 	CreatedAt time.Time
+}
+
+type createConceptResult struct {
+	ConceptId uuid.UUID
+	AttemptId uuid.UUID
 }
 
 func createConcept(
 	ctx context.Context, pool *pgxpool.Pool, opts createConceptOptions,
-) (uuid.UUID, error) {
-	conceptId := uuid.New()
+) (createConceptResult, error) {
+	res := createConceptResult{
+		ConceptId: uuid.New(),
+		AttemptId: uuid.New(),
+	}
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
@@ -1178,7 +1222,7 @@ func createConcept(
 			FROM topics
 			WHERE id = @topic_id AND user_id = @user_id
 		`, pgx.NamedArgs{
-			"id":         conceptId,
+			"id":         res.ConceptId,
 			"created_at": opts.CreatedAt,
 			"name":       opts.Name,
 			"topic_id":   opts.TopicId,
@@ -1190,9 +1234,24 @@ func createConcept(
 		if tag.RowsAffected() == 0 {
 			return errors.New("unknown topic")
 		}
-		return nil
+		_, err = tx.Exec(ctx, `
+			INSERT INTO attempts (
+				id, concept_id, created_at, question, answer, correct
+			)
+			VALUES (
+				@id, @concept_id, @created_at, @question, @answer, @correct
+			)
+		`, pgx.NamedArgs{
+			"id":         res.AttemptId,
+			"concept_id": res.ConceptId,
+			"created_at": opts.CreatedAt,
+			"question":   opts.Question,
+			"answer":     opts.Answer,
+			"correct":    opts.Correct,
+		})
+		return err
 	})
-	return conceptId, err
+	return res, err
 }
 
 type conceptRow struct {

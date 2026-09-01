@@ -218,12 +218,25 @@ func createTestConcept(
 	t *testing.T, cs *mcp.ClientSession, topicId, name string,
 ) (string, string) {
 	t.Helper()
-	res := callTool(t, cs, "create_concept", map[string]any{
+	res := createTestConceptAnswer(t, cs, topicId, name, "a0", false)
+	return resultId(t, res, "concept_id"), resultId(t, res, "created_at")
+}
+
+func createTestConceptAnswer(
+	t *testing.T, cs *mcp.ClientSession, topicId, name, answer string,
+	correct bool,
+) *mcp.CallToolResult {
+	t.Helper()
+	return callTool(t, cs, "create_concept", map[string]any{
 		"topic_id":               topicId,
 		"name":                   name,
 		"integrated_concept_ids": []string{},
+		"attempt": map[string]any{
+			"question": "q0",
+			"answer":   answer,
+			"correct":  correct,
+		},
 	})
-	return resultId(t, res, "concept_id"), resultId(t, res, "created_at")
 }
 
 func createTestAttempt(
@@ -266,8 +279,7 @@ func attemptOtherConcepts(
 ) {
 	t.Helper()
 	for range count {
-		conceptId, _ := createTestConcept(t, cs, topicId, uuid.NewString())
-		createTestAttempt(t, cs, conceptId, true)
+		createTestConcept(t, cs, topicId, uuid.NewString())
 	}
 }
 
@@ -348,6 +360,11 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 				"topic_id":               topicId,
 				"name":                   "n",
 				"integrated_concept_ids": []string{},
+				"attempt": map[string]any{
+					"question": "q",
+					"answer":   "a",
+					"correct":  true,
+				},
 			},
 			want: "create concept",
 		},
@@ -845,9 +862,72 @@ func TestConceptTools(t *testing.T) {
 			"topic_id":               topicId,
 			"name":                   "n",
 			"integrated_concept_ids": []string{conceptId, "nope"},
+			"attempt": map[string]any{
+				"question": "q",
+				"answer":   "a",
+				"correct":  true,
+			},
 		},
 		want: "parse integrated concept id",
 	})
+}
+
+func TestCreateConceptCreatesTheFirstAttempt(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+
+	res := callTool(t, cs, "create_concept", map[string]any{
+		"topic_id":               topicId,
+		"name":                   "Who pays the fee",
+		"integrated_concept_ids": []string{},
+		"attempt": map[string]any{
+			"question": "Who pays the interchange fee?",
+			"answer":   "The acquirer.",
+			"correct":  true,
+		},
+	})
+	if res.IsError {
+		t.Fatalf("concept create = %q", resultText(t, res))
+	}
+	checkInstructions(t, res, soonLine)
+
+	conceptId := resultId(t, res, "concept_id")
+	want := marshalJSON(listAttemptsOut{Attempts: []attemptOut{{
+		AttemptId: resultId(t, res, "attempt_id"),
+		CreatedAt: resultId(t, res, "created_at"),
+		Question:  "Who pays the interchange fee?",
+		Answer:    "The acquirer.",
+		Correct:   true,
+	}}})
+	if got := resultText(t, callTool(t, cs, "list_attempts",
+		map[string]any{"concept_id": conceptId})); got != want {
+		t.Fatalf("attempt list = %s, want %s", got, want)
+	}
+}
+
+func TestCreateConceptKeepsNoAttemptWhenTheTopicIsUnknown(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	question := "Who pays the fee? " + uuid.NewString()
+
+	expectToolError(t, cs, toolCase{
+		tool: "create_concept",
+		args: map[string]any{
+			"topic_id":               uuid.NewString(),
+			"name":                   "n",
+			"integrated_concept_ids": []string{},
+			"attempt": map[string]any{
+				"question": question,
+				"answer":   "a",
+				"correct":  true,
+			},
+		},
+		want: "unknown topic",
+	})
+	if n := countRows(t, "attempts", "question", question); n != 0 {
+		t.Errorf("the failed create left %d attempt rows, want 0", n)
+	}
 }
 
 func TestDuplicateNames(t *testing.T) {
@@ -867,6 +947,11 @@ func TestDuplicateNames(t *testing.T) {
 			"topic_id":               topicId,
 			"name":                   "Who pays the fee",
 			"integrated_concept_ids": []string{},
+			"attempt": map[string]any{
+				"question": "q",
+				"answer":   "a",
+				"correct":  true,
+			},
 		},
 		want: "create concept",
 	})
@@ -928,6 +1013,11 @@ func TestCreateConceptOnlyLogsIntegratedConceptIds(t *testing.T) {
 		"topic_id":               topicId,
 		"name":                   "second",
 		"integrated_concept_ids": []string{firstId, uuid.NewString()},
+		"attempt": map[string]any{
+			"question": "q",
+			"answer":   "a",
+			"correct":  true,
+		},
 	})
 	if res.IsError {
 		t.Fatalf("concept create = %q", resultText(t, res))
@@ -976,8 +1066,9 @@ func TestListConceptsReportsPassing(t *testing.T) {
 	}
 
 	if passing() {
-		t.Fatal("a concept with no attempts is passing")
+		t.Fatal("a concept is passing after a failed first attempt")
 	}
+	clock.advance(time.Minute + time.Second)
 	createTestAttempt(t, cs, conceptId, true)
 	if !passing() {
 		t.Fatal("a concept is not passing after a pass")
@@ -995,7 +1086,10 @@ func TestAttemptTools(t *testing.T) {
 	t.Parallel()
 	cs, clock := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
-	conceptId, conceptAt := createTestConcept(t, cs, topicId, "n")
+	created := createTestConceptAnswer(t, cs, topicId, "n", "a0", false)
+	conceptId := resultId(t, created, "concept_id")
+	conceptAt := resultId(t, created, "created_at")
+	clock.advance(time.Minute + time.Second)
 	failedId, failedAt := createTestAttempt(t, cs, conceptId, false)
 	clock.advance(time.Minute + time.Second)
 	attemptOtherConcepts(t, cs, topicId, 3)
@@ -1003,6 +1097,13 @@ func TestAttemptTools(t *testing.T) {
 	exhaustTopic(t, cs, topicId)
 
 	want := marshalJSON(listAttemptsOut{Attempts: []attemptOut{
+		{
+			AttemptId: resultId(t, created, "attempt_id"),
+			CreatedAt: conceptAt,
+			Question:  "q0",
+			Answer:    "a0",
+			Correct:   false,
+		},
 		{
 			AttemptId: failedId,
 			CreatedAt: failedAt,
@@ -1121,7 +1222,7 @@ func TestDeleteConceptRemovesAttempts(t *testing.T) {
 	cs, _ := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
-	attemptId, _ := createTestAttempt(t, cs, conceptId, true)
+	createTestAttempt(t, cs, conceptId, true)
 
 	if got := resultText(t, callTool(t, cs, "delete_concept",
 		map[string]any{"concept_id": conceptId})); got != "Deleted." {
@@ -1133,7 +1234,7 @@ func TestDeleteConceptRemovesAttempts(t *testing.T) {
 	if got != want {
 		t.Errorf("concept list = %s, want no concepts", got)
 	}
-	if n := countRows(t, "attempts", "id", attemptId); n != 0 {
+	if n := countRows(t, "attempts", "concept_id", conceptId); n != 0 {
 		t.Errorf("the concept left %d attempt rows", n)
 	}
 
@@ -1162,6 +1263,12 @@ func TestStartQuiz(t *testing.T) {
 
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
 	due := fmt.Sprintf(`list_attempts({"concept_id":%q})`, conceptId)
+	if got := startQuiz(t, cs); strings.Contains(got, due) {
+		t.Fatalf("quiz next = %q, want concept %s to rest", got, conceptId)
+	}
+
+	clock.advance(time.Minute + time.Second)
+	attemptOtherConcepts(t, cs, topicId, 3)
 	if got := startQuiz(t, cs); !strings.Contains(got, due) {
 		t.Fatalf("quiz next = %q, want a question on concept %s",
 			got, conceptId)
@@ -1202,7 +1309,6 @@ func TestStartQuizRestsRecentConcepts(t *testing.T) {
 	cs, _ := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
-	createTestAttempt(t, cs, conceptId, false)
 
 	newConcept := fmt.Sprintf(`list_concepts({"topic_id":%q})`, topicId)
 	if got := startQuiz(t, cs); !strings.Contains(got, newConcept) {
@@ -1222,7 +1328,6 @@ func TestStartQuizQuizzesTheOnlyConceptOfAnExhaustedTopic(t *testing.T) {
 	cs, clock := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
-	createTestAttempt(t, cs, conceptId, true)
 	exhaustTopic(t, cs, topicId)
 
 	clock.advance(time.Minute + time.Second)
@@ -1236,9 +1341,11 @@ func TestStartQuizQuizzesTheOnlyConceptOfAnExhaustedTopic(t *testing.T) {
 
 func TestStartQuizSkipsRejectedConcepts(t *testing.T) {
 	t.Parallel()
-	cs, _ := connectTestMCP(t)
+	cs, clock := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	conceptId, createdAt := createTestConcept(t, cs, topicId, "n")
+	clock.advance(time.Minute + time.Second)
+	attemptOtherConcepts(t, cs, topicId, 3)
 
 	due := fmt.Sprintf(`list_attempts({"concept_id":%q})`, conceptId)
 	if got := startQuiz(t, cs); !strings.Contains(got, due) {
@@ -1262,15 +1369,16 @@ func TestStartQuizSkipsRejectedConcepts(t *testing.T) {
 	callTool(t, cs, "update_concept",
 		map[string]any{"concept_id": conceptId})
 
-	want := marshalJSON(listConceptsOut{Concepts: []conceptOut{{
+	want := marshalJSON(conceptOut{
 		ConceptId: conceptId,
 		CreatedAt: createdAt,
 		Name:      "n",
 		Passing:   false,
 		Rejected:  true,
-	}}})
-	if got := resultText(t, callTool(t, cs, "list_concepts",
-		map[string]any{"topic_id": topicId})); got != want {
+	})
+	got := resultText(t, callTool(t, cs, "list_concepts",
+		map[string]any{"topic_id": topicId}))
+	if !strings.Contains(got, want) {
 		t.Fatalf("concept list = %s, want %s", got, want)
 	}
 
@@ -1394,10 +1502,12 @@ func TestCreateAttemptLogsAnEarlyAttempt(t *testing.T) {
 	conceptId, _ := createTestConcept(t, cs, topicId, "n")
 
 	createTestAttempt(t, cs, conceptId, true)
-	checkLogField(t, s.logs.lastLine(t), "concept_due", "true")
-
-	createTestAttempt(t, cs, conceptId, true)
 	checkLogField(t, s.logs.lastLine(t), "concept_due", "false")
+
+	s.clock.advance(time.Minute + time.Second)
+	attemptOtherConcepts(t, cs, topicId, 3)
+	createTestAttempt(t, cs, conceptId, true)
+	checkLogField(t, s.logs.lastLine(t), "concept_due", "true")
 
 	got := resultText(t, callTool(t, cs, "list_attempts",
 		map[string]any{"concept_id": conceptId}))
@@ -1405,8 +1515,8 @@ func TestCreateAttemptLogsAnEarlyAttempt(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &list); err != nil {
 		t.Fatalf("attempt list = %s: %v", got, err)
 	}
-	if len(list.Attempts) != 2 {
-		t.Errorf("attempt count = %d, want 2", len(list.Attempts))
+	if len(list.Attempts) != 3 {
+		t.Errorf("attempt count = %d, want 3", len(list.Attempts))
 	}
 }
 
@@ -1466,6 +1576,7 @@ func TestCreateAttemptReportsProgress(t *testing.T) {
 		attemptOtherConcepts(t, cs, topicId, 3)
 	}
 
+	rest()
 	res := createTestAnswer(t, cs, conceptId, "Sunlight, directly.", false)
 	checkInstructions(t, res, soonLine)
 
@@ -1489,13 +1600,13 @@ func TestCreateAttemptReportsProgress(t *testing.T) {
 	res = createTestAnswer(t, cs, conceptId, "ATP and NADPH.", true)
 	checkInstructions(t, res, nextReviewLine("6 days"))
 
-	freshId, _ := createTestConcept(t, cs, topicId, "fresh")
-	res = createTestAnswer(t, cs, freshId, "A first answer.", true)
+	res = createTestConceptAnswer(
+		t, cs, topicId, "fresh", "A first answer.", true)
 	checkInstructions(t, res, soonLine)
 
-	emptyId, _ := createTestConcept(t, cs, topicId, "empty")
-	res = createTestAnswer(t, cs, emptyId, "", false)
+	res = createTestConceptAnswer(t, cs, topicId, "empty", "", false)
 	checkInstructions(t, res, soonLine)
+	emptyId := resultId(t, res, "concept_id")
 
 	rest()
 	res = createTestAnswer(t, cs, emptyId, "A late answer.", true)
@@ -1528,6 +1639,19 @@ func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 	})
 	if !res.IsError {
 		t.Error("attempt create took a number for correct")
+	}
+	res = callTool(t, cs, "create_concept", map[string]any{
+		"topic_id":               topicId,
+		"name":                   "other",
+		"integrated_concept_ids": []string{},
+		"attempt": map[string]any{
+			"question": "q",
+			"answer":   "a",
+			"correct":  90,
+		},
+	})
+	if !res.IsError {
+		t.Error("concept create took a number for correct")
 	}
 	res = callTool(t, cs, "update_attempt", map[string]any{
 		"attempt_id": attemptId,
