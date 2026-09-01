@@ -43,7 +43,7 @@ func MigrateDSQL(
 		// Old migrations removed after compaction.
 		{version: 20, run: m.runMigration20},
 		{version: 21, run: m.runMigration21},
-		{version: 22, run: m.runMigration22},
+		{version: 23, run: m.runMigration23},
 	}
 	var applied []int
 	for _, mig := range ms {
@@ -151,7 +151,6 @@ func (m *dsqlMigrator) runMigration20(ctx context.Context) error {
 			topic_id   uuid        NOT NULL,
 			created_at timestamptz NOT NULL,
 			name       text        NOT NULL,
-			rejected   boolean,
 			PRIMARY KEY (id),
 			UNIQUE (topic_id, name)
 		)
@@ -230,12 +229,12 @@ func (m *dsqlMigrator) runMigration21(ctx context.Context) error {
 	return nil
 }
 
-func (m *dsqlMigrator) runMigration22(ctx context.Context) error {
+func (m *dsqlMigrator) runMigration23(ctx context.Context) error {
 	err := executeDSQLDDLWithRetry(ctx, m.pool, []string{
-		"ALTER TABLE concepts ADD COLUMN IF NOT EXISTS rejected boolean",
+		"ALTER TABLE concepts DROP COLUMN IF EXISTS rejected",
 	})
 	if err != nil {
-		return fmt.Errorf("add the rejected column: %w", err)
+		return fmt.Errorf("drop the rejected column: %w", err)
 	}
 	return nil
 }

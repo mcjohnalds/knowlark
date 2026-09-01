@@ -374,14 +374,6 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			want: "list concepts",
 		},
 		{
-			tool: "update_concept",
-			args: map[string]any{
-				"concept_id": conceptId,
-				"rejected":   true,
-			},
-			want: "update concept",
-		},
-		{
 			tool: "delete_concept",
 			args: map[string]any{"concept_id": conceptId},
 			want: "delete concept",
@@ -1339,11 +1331,11 @@ func TestStartQuizQuizzesTheOnlyConceptOfAnExhaustedTopic(t *testing.T) {
 	createTestAttempt(t, cs, conceptId, true)
 }
 
-func TestStartQuizSkipsRejectedConcepts(t *testing.T) {
+func TestStartQuizSkipsDeletedConcepts(t *testing.T) {
 	t.Parallel()
 	cs, clock := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
-	conceptId, createdAt := createTestConcept(t, cs, topicId, "n")
+	conceptId, _ := createTestConcept(t, cs, topicId, "n")
 	clock.advance(time.Minute + time.Second)
 	attemptOtherConcepts(t, cs, topicId, 3)
 
@@ -1353,41 +1345,13 @@ func TestStartQuizSkipsRejectedConcepts(t *testing.T) {
 			got, conceptId)
 	}
 
-	if got := resultText(t, callTool(t, cs, "update_concept", map[string]any{
-		"concept_id": conceptId,
-		"rejected":   true,
-	})); got != "Updated concept." {
-		t.Fatalf("concept update = %q", got)
-	}
+	callTool(t, cs, "delete_concept",
+		map[string]any{"concept_id": conceptId})
 
 	newConcept := fmt.Sprintf(`list_concepts({"topic_id":%q})`, topicId)
 	if got := startQuiz(t, cs); !strings.Contains(got, newConcept) {
-		t.Fatalf("quiz next = %q, want the rejected concept %s skipped",
+		t.Fatalf("quiz next = %q, want the deleted concept %s skipped",
 			got, conceptId)
-	}
-
-	callTool(t, cs, "update_concept",
-		map[string]any{"concept_id": conceptId})
-
-	want := marshalJSON(conceptOut{
-		ConceptId: conceptId,
-		CreatedAt: createdAt,
-		Name:      "n",
-		Passing:   false,
-		Rejected:  true,
-	})
-	got := resultText(t, callTool(t, cs, "list_concepts",
-		map[string]any{"topic_id": topicId}))
-	if !strings.Contains(got, want) {
-		t.Fatalf("concept list = %s, want %s", got, want)
-	}
-
-	callTool(t, cs, "update_concept", map[string]any{
-		"concept_id": conceptId,
-		"rejected":   false,
-	})
-	if got := startQuiz(t, cs); !strings.Contains(got, due) {
-		t.Fatalf("quiz next = %q, want concept %s back", got, conceptId)
 	}
 }
 
