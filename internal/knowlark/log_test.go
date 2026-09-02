@@ -230,7 +230,7 @@ func TestToolErrorLogs(t *testing.T) {
 		context.Background(),
 		&mcp.CallToolParams{
 			Name:      "get_topic",
-			Arguments: map[string]any{"topic_id": "missing"},
+			Arguments: map[string]any{"id": "missing"},
 		},
 	); err != nil {
 		t.Fatal(err)

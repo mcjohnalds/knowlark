@@ -254,9 +254,9 @@ func newMCPServer(
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string", MaxLength: &uuidLength},
+				"id": {Type: "string", MaxLength: &uuidLength},
 			},
-			Required: []string{"topic_id"},
+			Required: []string{"id"},
 		},
 	}, m.handleGetTopicToolCall)
 
@@ -566,7 +566,7 @@ func (m *mcpServer) handleStartQuizToolCall(
 					"id":   next.Id,
 					"name": next.Name,
 				},
-				"$get_topic_args": map[string]any{"topic_id": topicId},
+				"$get_topic_args": map[string]any{"id": topicId},
 				"$list_attempts_args": map[string]any{
 					"concept_id": next.Id,
 				},
@@ -578,7 +578,7 @@ func (m *mcpServer) handleStartQuizToolCall(
 		return createTextResult(formatInstruction(
 			startQuizNewConceptInstruction,
 			map[string]any{
-				"$get_topic_args":     map[string]any{"topic_id": topicId},
+				"$get_topic_args":     map[string]any{"id": topicId},
 				"$list_concepts_args": map[string]any{"topic_id": topicId},
 				"$start_quiz_args":    map[string]any{"topic_id": topicId},
 			},
@@ -629,7 +629,7 @@ func (m *mcpServer) handleListTopicsToolCall(
 }
 
 type getTopicIn struct {
-	TopicId string `json:"topic_id"`
+	Id string `json:"id"`
 }
 
 type getTopicOut struct {
@@ -644,12 +644,12 @@ type getTopicOut struct {
 func (m *mcpServer) handleGetTopicToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in getTopicIn,
 ) (*mcp.CallToolResult, any, error) {
-	addLog(ctx, "topic_id", in.TopicId)
+	addLog(ctx, "topic_id", in.Id)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	topicId, err := uuid.Parse(in.TopicId)
+	topicId, err := uuid.Parse(in.Id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}

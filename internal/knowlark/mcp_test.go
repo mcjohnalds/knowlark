@@ -312,7 +312,7 @@ func getTestTopic(
 ) string {
 	t.Helper()
 	return resultText(t, callTool(t, cs, "get_topic",
-		map[string]any{"topic_id": topicId}))
+		map[string]any{"id": topicId}))
 }
 
 func exhaustTopic(t *testing.T, cs *mcp.ClientSession, topicId string) {
@@ -352,7 +352,7 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 		},
 		{
 			tool: "get_topic",
-			args: map[string]any{"topic_id": topicId},
+			args: map[string]any{"id": topicId},
 			want: "get topic",
 		},
 		{
