@@ -230,15 +230,15 @@ func createTestConceptAnswer(
 	correct bool,
 ) *mcp.CallToolResult {
 	t.Helper()
-	return callTool(t, cs, "create_concept", map[string]any{
-		"topic_id":               topicId,
-		"name":                   name,
-		"integrated_concept_ids": []string{},
-		"attempt": map[string]any{
-			"question": "q0",
-			"answer":   answer,
-			"correct":  correct,
+	return callTool(t, cs, "create_attempt", map[string]any{
+		"new_concept": map[string]any{
+			"topic_id":               topicId,
+			"name":                   name,
+			"integrated_concept_ids": []string{},
 		},
+		"question": "q0",
+		"answer":   answer,
+		"correct":  correct,
 	})
 }
 
@@ -369,18 +369,18 @@ func unknownIdCases(topicId, conceptId, attemptId string) []toolCase {
 			want: "update topic",
 		},
 		{
-			tool: "create_concept",
+			tool: "create_attempt",
 			args: map[string]any{
-				"topic_id":               topicId,
-				"name":                   "n",
-				"integrated_concept_ids": []string{},
-				"attempt": map[string]any{
-					"question": "q",
-					"answer":   "a",
-					"correct":  true,
+				"new_concept": map[string]any{
+					"topic_id":               topicId,
+					"name":                   "n",
+					"integrated_concept_ids": []string{},
 				},
+				"question": "q",
+				"answer":   "a",
+				"correct":  true,
 			},
-			want: "create concept",
+			want: "create attempt",
 		},
 		{
 			tool: "list_concepts",
@@ -862,35 +862,35 @@ func TestConceptTools(t *testing.T) {
 	}
 
 	expectToolError(t, cs, toolCase{
-		tool: "create_concept",
+		tool: "create_attempt",
 		args: map[string]any{
-			"topic_id":               topicId,
-			"name":                   "n",
-			"integrated_concept_ids": []string{conceptId, "nope"},
-			"attempt": map[string]any{
-				"question": "q",
-				"answer":   "a",
-				"correct":  true,
+			"new_concept": map[string]any{
+				"topic_id":               topicId,
+				"name":                   "n",
+				"integrated_concept_ids": []string{conceptId, "nope"},
 			},
+			"question": "q",
+			"answer":   "a",
+			"correct":  true,
 		},
 		want: "parse integrated concept id",
 	})
 }
 
-func TestCreateConceptCreatesTheFirstAttempt(t *testing.T) {
+func TestCreateAttemptCreatesAConcept(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 
-	res := callTool(t, cs, "create_concept", map[string]any{
-		"topic_id":               topicId,
-		"name":                   "Who pays the fee",
-		"integrated_concept_ids": []string{},
-		"attempt": map[string]any{
-			"question": "Who pays the interchange fee?",
-			"answer":   "The acquirer.",
-			"correct":  true,
+	res := callTool(t, cs, "create_attempt", map[string]any{
+		"new_concept": map[string]any{
+			"topic_id":               topicId,
+			"name":                   "Who pays the fee",
+			"integrated_concept_ids": []string{},
 		},
+		"question": "Who pays the interchange fee?",
+		"answer":   "The acquirer.",
+		"correct":  true,
 	})
 	if res.IsError {
 		t.Fatalf("concept create = %q", resultText(t, res))
@@ -911,22 +911,59 @@ func TestCreateConceptCreatesTheFirstAttempt(t *testing.T) {
 	}
 }
 
-func TestCreateConceptKeepsNoAttemptWhenTheTopicIsUnknown(t *testing.T) {
+func TestCreateAttemptNeedsOneConcept(t *testing.T) {
+	t.Parallel()
+	cs, _ := connectTestMCP(t)
+	topicId, _ := createTestTopic(t, cs, "t", "c")
+	conceptId, _ := createTestConcept(t, cs, topicId, "n")
+	newConcept := map[string]any{
+		"topic_id":               topicId,
+		"name":                   "other",
+		"integrated_concept_ids": []string{},
+	}
+	want := "pass either concept_id or new_concept"
+
+	expectToolError(t, cs, toolCase{
+		tool: "create_attempt",
+		args: map[string]any{
+			"question": "q",
+			"answer":   "a",
+			"correct":  true,
+		},
+		want: want,
+	})
+	expectToolError(t, cs, toolCase{
+		tool: "create_attempt",
+		args: map[string]any{
+			"concept_id":  conceptId,
+			"new_concept": newConcept,
+			"question":    "q",
+			"answer":      "a",
+			"correct":     true,
+		},
+		want: want,
+	})
+	if n := countRows(t, "concepts", "topic_id", topicId); n != 1 {
+		t.Errorf("the topic has %d concepts, want 1", n)
+	}
+}
+
+func TestCreateAttemptKeepsNoRowsWhenTheTopicIsUnknown(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
 	question := "Who pays the fee? " + uuid.NewString()
 
 	expectToolError(t, cs, toolCase{
-		tool: "create_concept",
+		tool: "create_attempt",
 		args: map[string]any{
-			"topic_id":               uuid.NewString(),
-			"name":                   "n",
-			"integrated_concept_ids": []string{},
-			"attempt": map[string]any{
-				"question": question,
-				"answer":   "a",
-				"correct":  true,
+			"new_concept": map[string]any{
+				"topic_id":               uuid.NewString(),
+				"name":                   "n",
+				"integrated_concept_ids": []string{},
 			},
+			"question": question,
+			"answer":   "a",
+			"correct":  true,
 		},
 		want: "unknown topic",
 	})
@@ -947,18 +984,18 @@ func TestDuplicateNames(t *testing.T) {
 		want: "create topic",
 	})
 	expectToolError(t, cs, toolCase{
-		tool: "create_concept",
+		tool: "create_attempt",
 		args: map[string]any{
-			"topic_id":               topicId,
-			"name":                   "Who pays the fee",
-			"integrated_concept_ids": []string{},
-			"attempt": map[string]any{
-				"question": "q",
-				"answer":   "a",
-				"correct":  true,
+			"new_concept": map[string]any{
+				"topic_id":               topicId,
+				"name":                   "Who pays the fee",
+				"integrated_concept_ids": []string{},
 			},
+			"question": "q",
+			"answer":   "a",
+			"correct":  true,
 		},
-		want: "create concept",
+		want: "create attempt",
 	})
 
 	other, _ := connectTestMCP(t)
@@ -1008,21 +1045,21 @@ func TestUpdateTopicRejectsADuplicateName(t *testing.T) {
 	}
 }
 
-func TestCreateConceptOnlyLogsIntegratedConceptIds(t *testing.T) {
+func TestCreateAttemptOnlyLogsIntegratedConceptIds(t *testing.T) {
 	t.Parallel()
 	cs, _ := connectTestMCP(t)
 	topicId, _ := createTestTopic(t, cs, "t", "c")
 	firstId, _ := createTestConcept(t, cs, topicId, "first")
 
-	res := callTool(t, cs, "create_concept", map[string]any{
-		"topic_id":               topicId,
-		"name":                   "second",
-		"integrated_concept_ids": []string{firstId, uuid.NewString()},
-		"attempt": map[string]any{
-			"question": "q",
-			"answer":   "a",
-			"correct":  true,
+	res := callTool(t, cs, "create_attempt", map[string]any{
+		"new_concept": map[string]any{
+			"topic_id":               topicId,
+			"name":                   "second",
+			"integrated_concept_ids": []string{firstId, uuid.NewString()},
 		},
+		"question": "q",
+		"answer":   "a",
+		"correct":  true,
 	})
 	if res.IsError {
 		t.Fatalf("concept create = %q", resultText(t, res))
@@ -1601,15 +1638,15 @@ func TestAttemptRejectsNonBooleanMark(t *testing.T) {
 	if !res.IsError {
 		t.Error("attempt create took a number for correct")
 	}
-	res = callTool(t, cs, "create_concept", map[string]any{
-		"topic_id":               topicId,
-		"name":                   "other",
-		"integrated_concept_ids": []string{},
-		"attempt": map[string]any{
-			"question": "q",
-			"answer":   "a",
-			"correct":  90,
+	res = callTool(t, cs, "create_attempt", map[string]any{
+		"new_concept": map[string]any{
+			"topic_id":               topicId,
+			"name":                   "other",
+			"integrated_concept_ids": []string{},
 		},
+		"question": "q",
+		"answer":   "a",
+		"correct":  90,
 	})
 	if !res.IsError {
 		t.Error("concept create took a number for correct")

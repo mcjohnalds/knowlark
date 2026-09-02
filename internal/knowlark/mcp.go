@@ -105,8 +105,8 @@ const startQuizDueConceptInstruction = `
 The concept ~$concept~ is due. Call ~get_topic($get_topic_args)~ and
 ~list_attempts($list_attempts_args)~. Ask the user a question that tests the
 concept from a different angle than the questions you already asked. After the
-user answers, call ~create_attempt~. Tell the user if they were correct and
-explain what they got wrong.
+user answers, call ~create_attempt~ with ~concept_id~. Tell the user if they
+were correct and explain what they got wrong.
 
 # Question Guidelines
 
@@ -130,13 +130,14 @@ Nothing is due for this topic. Call ~get_topic($get_topic_args)~ and
 
 If you can think of a new integrative concept that satisfies the guidelines,
 ask the user a question about the concept. After the user answers, call
-~create_concept~. Set ~integrated_concept_ids~ to the integrated passing
-concepts. Tell the user if they were correct and explain what they got wrong.
+~create_attempt~ with ~new_concept~. Set ~integrated_concept_ids~ to the
+integrated passing concepts. Tell the user if they were correct and explain
+what they got wrong.
 
 Otherwise, if you can think of a new atomic concept that satisfies the
 guidelines, ask the user a question about the concept. After the user answers,
-call ~create_concept~. Set ~integrated_concept_ids~ to an empty list. Tell the
-user if they were correct and explain what they got wrong.
+call ~create_attempt~ with ~new_concept~. Set ~integrated_concept_ids~ to an
+empty list. Tell the user if they were correct and explain what they got wrong.
 
 Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
 ~start_quiz($start_quiz_args)~ again.
@@ -302,46 +303,6 @@ func newMCPServer(
 	}, m.handleUpdateTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "create_concept",
-		InputSchema: &jsonschema.Schema{
-			Type: "object",
-			Properties: map[string]*jsonschema.Schema{
-				"topic_id": {Type: "string", MaxLength: &uuidLength},
-				"name": {
-					Type:      "string",
-					MaxLength: &maxConceptNameLength,
-				},
-				"integrated_concept_ids": {
-					Type: "array",
-					Items: &jsonschema.Schema{
-						Type:      "string",
-						MaxLength: &uuidLength,
-					},
-					MaxItems: &maxIntegratedConceptIds,
-				},
-				"attempt": {
-					Type: "object",
-					Properties: map[string]*jsonschema.Schema{
-						"question": {
-							Type:      "string",
-							MaxLength: &maxQuestionLength,
-						},
-						"answer": {
-							Type:      "string",
-							MaxLength: &maxAnswerLength,
-						},
-						"correct": {Type: "boolean"},
-					},
-					Required: []string{"question", "answer", "correct"},
-				},
-			},
-			Required: []string{
-				"topic_id", "name", "integrated_concept_ids", "attempt",
-			},
-		},
-	}, m.handleCreateConceptToolCall)
-
-	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_concepts",
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
@@ -366,9 +327,34 @@ func newMCPServer(
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "create_attempt",
 		InputSchema: &jsonschema.Schema{
-			Type: "object",
+			Type:        "object",
+			Description: "Pass either `concept_id` or `new_concept`.",
 			Properties: map[string]*jsonschema.Schema{
 				"concept_id": {Type: "string", MaxLength: &uuidLength},
+				"new_concept": {
+					Type: "object",
+					Properties: map[string]*jsonschema.Schema{
+						"topic_id": {
+							Type:      "string",
+							MaxLength: &uuidLength,
+						},
+						"name": {
+							Type:      "string",
+							MaxLength: &maxConceptNameLength,
+						},
+						"integrated_concept_ids": {
+							Type: "array",
+							Items: &jsonschema.Schema{
+								Type:      "string",
+								MaxLength: &uuidLength,
+							},
+							MaxItems: &maxIntegratedConceptIds,
+						},
+					},
+					Required: []string{
+						"topic_id", "name", "integrated_concept_ids",
+					},
+				},
 				"question": {
 					Type:      "string",
 					MaxLength: &maxQuestionLength,
@@ -379,9 +365,7 @@ func newMCPServer(
 				},
 				"correct": {Type: "boolean"},
 			},
-			Required: []string{
-				"concept_id", "question", "answer", "correct",
-			},
+			Required: []string{"question", "answer", "correct"},
 		},
 	}, m.handleCreateAttemptToolCall)
 
@@ -742,76 +726,6 @@ func (m *mcpServer) handleUpdateTopicToolCall(
 	return createTextResult("Updated topic."), nil, nil
 }
 
-type createConceptInAttempt struct {
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
-	Correct  bool   `json:"correct"`
-}
-
-type createConceptIn struct {
-	TopicId              string                 `json:"topic_id"`
-	Name                 string                 `json:"name"`
-	IntegratedConceptIds []string               `json:"integrated_concept_ids"`
-	Attempt              createConceptInAttempt `json:"attempt"`
-}
-
-type createConceptOut struct {
-	ConceptId string `json:"concept_id"`
-	AttemptId string `json:"attempt_id"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (m *mcpServer) handleCreateConceptToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, in createConceptIn,
-) (*mcp.CallToolResult, any, error) {
-	addLog(ctx, "topic_id", in.TopicId)
-	// integrated_concept_ids looks redundant but we use it for analytics.
-	addLog(ctx, "integrated_concept_ids", in.IntegratedConceptIds)
-	addLog(ctx, "correct", in.Attempt.Correct)
-	userId, err := getToolUserId(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	topicId, err := uuid.Parse(in.TopicId)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse topic id: %w", err)
-	}
-	for _, id := range in.IntegratedConceptIds {
-		if _, err := uuid.Parse(id); err != nil {
-			return nil, nil, fmt.Errorf(
-				"parse integrated concept id: %w", err,
-			)
-		}
-	}
-	createdAt := m.clock.Now()
-	concept, err := createConcept(ctx, m.pool, createConceptOptions{
-		UserId:    userId,
-		TopicId:   topicId,
-		Name:      in.Name,
-		Question:  in.Attempt.Question,
-		Answer:    in.Attempt.Answer,
-		Correct:   in.Attempt.Correct,
-		CreatedAt: createdAt,
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("create concept: %w", err)
-	}
-	addLog(ctx, "concept_id", concept.ConceptId.String())
-	addLog(ctx, "attempt_id", concept.AttemptId.String())
-	return createTextResult(
-		marshalJSON(createConceptOut{
-			ConceptId: concept.ConceptId.String(),
-			AttemptId: concept.AttemptId.String(),
-			CreatedAt: formatTime(createdAt),
-		}),
-		formatInstruction(askAboutConceptSoonInstruction, nil),
-		formatInstruction(disputeAttemptInstruction, nil),
-		formatInstruction(attemptNextQuestionInstruction, map[string]any{
-			"$start_quiz_args": map[string]any{"topic_id": topicId},
-		}),
-	), nil, nil
-}
-
 type listConceptsIn struct {
 	TopicId string `json:"topic_id"`
 }
@@ -880,61 +794,148 @@ func (m *mcpServer) handleDeleteConceptToolCall(
 	return createTextResult("Deleted."), nil, nil
 }
 
+type createAttemptInNewConcept struct {
+	TopicId              string   `json:"topic_id"`
+	Name                 string   `json:"name"`
+	IntegratedConceptIds []string `json:"integrated_concept_ids"`
+}
+
 type createAttemptIn struct {
-	ConceptId string `json:"concept_id"`
-	Question  string `json:"question"`
-	Answer    string `json:"answer"`
-	Correct   bool   `json:"correct"`
+	ConceptId  *string                    `json:"concept_id,omitempty"`
+	NewConcept *createAttemptInNewConcept `json:"new_concept,omitempty"`
+	Question   string                     `json:"question"`
+	Answer     string                     `json:"answer"`
+	Correct    bool                       `json:"correct"`
 }
 
 type createAttemptOut struct {
 	AttemptId string `json:"attempt_id"`
+	ConceptId string `json:"concept_id"`
 	CreatedAt string `json:"created_at"`
 }
 
 func (m *mcpServer) handleCreateAttemptToolCall(
 	ctx context.Context, req *mcp.CallToolRequest, in createAttemptIn,
 ) (*mcp.CallToolResult, any, error) {
-	addLog(ctx, "concept_id", in.ConceptId)
 	addLog(ctx, "correct", in.Correct)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	conceptId, err := uuid.Parse(in.ConceptId)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse concept id: %w", err)
+	if (in.ConceptId == nil) == (in.NewConcept == nil) {
+		return nil, nil, errors.New("pass either concept_id or new_concept")
+	}
+	var conceptId, topicId uuid.UUID
+	if in.ConceptId != nil {
+		addLog(ctx, "concept_id", *in.ConceptId)
+		conceptId, err = uuid.Parse(*in.ConceptId)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse concept id: %w", err)
+		}
+	} else {
+		addLog(ctx, "topic_id", in.NewConcept.TopicId)
+		// integrated_concept_ids looks redundant but we use it for analytics.
+		addLog(ctx, "integrated_concept_ids",
+			in.NewConcept.IntegratedConceptIds)
+		topicId, err = uuid.Parse(in.NewConcept.TopicId)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse topic id: %w", err)
+		}
+		for _, id := range in.NewConcept.IntegratedConceptIds {
+			if _, err := uuid.Parse(id); err != nil {
+				return nil, nil, fmt.Errorf(
+					"parse integrated concept id: %w", err)
+			}
+		}
 	}
 	createdAt := m.clock.Now()
-	attempt, err := createAttempt(ctx, m.pool, createAttemptOptions{
-		UserId:    userId,
-		ConceptId: conceptId,
-		Question:  in.Question,
-		Answer:    in.Answer,
-		Correct:   in.Correct,
-		CreatedAt: createdAt,
+	attemptId := uuid.New()
+	var previousAnswer *string
+	var nextStep reviewStep
+	var due bool
+	err = withDSQLTransaction(ctx, m.pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		previousAnswer = nil
+		if in.NewConcept != nil {
+			conceptId = uuid.New()
+			err := insertConcept(ctx, tx, insertConceptOptions{
+				UserId:    userId,
+				TopicId:   topicId,
+				ConceptId: conceptId,
+				Name:      in.NewConcept.Name,
+				CreatedAt: createdAt,
+			})
+			if err != nil {
+				return fmt.Errorf("insert concept: %w", err)
+			}
+		}
+		topic, err := selectConceptTopic(ctx, tx, userId, conceptId)
+		if err != nil {
+			return fmt.Errorf("select topic: %w", err)
+		}
+		topicId = topic.Id
+		attempts, err := selectQuizAttempts(ctx, tx, userId, topicId)
+		if err != nil {
+			return fmt.Errorf("select attempts: %w", err)
+		}
+		due = isConceptDue(isConceptDueOptions{
+			Attempts:       attempts,
+			ConceptId:      conceptId,
+			TopicExhausted: topic.Exhausted,
+			Now:            createdAt,
+		})
+		previous, err := selectLastAttempt(ctx, tx, conceptId)
+		if err != nil {
+			return fmt.Errorf("select last attempt: %w", err)
+		}
+		err = insertAttempt(ctx, tx, insertAttemptOptions{
+			UserId:    userId,
+			ConceptId: conceptId,
+			AttemptId: attemptId,
+			Question:  in.Question,
+			Answer:    in.Answer,
+			Correct:   in.Correct,
+			CreatedAt: createdAt,
+		})
+		if err != nil {
+			return fmt.Errorf("insert attempt: %w", err)
+		}
+		if in.Correct && previous != nil && !previous.Correct {
+			previousAnswer = &previous.Answer
+		}
+		nextStep = getReviewStep(append(
+			selectConceptAttempts(attempts, conceptId),
+			quizAttempt{
+				ConceptId: conceptId,
+				CreatedAt: createdAt,
+				Correct:   in.Correct,
+			}))
+		return nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create attempt: %w", err)
 	}
-	addLog(ctx, "attempt_id", attempt.AttemptId.String())
+	addLog(ctx, "attempt_id", attemptId.String())
+	addLog(ctx, "concept_id", conceptId.String())
 	// If the model attempts a due concept then the model did not follow
 	// instructions. We'll allow it so we don't break the user's experience but
 	// we'll log the issue.
-	addLog(ctx, "concept_due", attempt.Due)
+	addLog(ctx, "concept_due", due)
 	texts := []string{marshalJSON(createAttemptOut{
-		AttemptId: attempt.AttemptId.String(),
+		AttemptId: attemptId.String(),
+		ConceptId: conceptId.String(),
 		CreatedAt: formatTime(createdAt),
 	})}
-	if attempt.PreviousAnswer != nil {
+	if previousAnswer != nil {
 		texts = append(texts, fmt.Sprintf(
 			formatInstruction(createAttemptPreviousAnswerInstruction, nil),
-			*attempt.PreviousAnswer))
+			*previousAnswer))
 	}
-	if attempt.NextStep.Time > 0 {
+	if nextStep.Time > 0 {
 		texts = append(texts, fmt.Sprintf(
 			formatInstruction(askAboutConceptXDaysInstruction, nil),
-			formatReviewGap(attempt.NextStep.Time)))
+			formatReviewGap(nextStep.Time)))
 	} else {
 		texts = append(texts,
 			formatInstruction(askAboutConceptSoonInstruction, nil))
@@ -942,9 +943,80 @@ func (m *mcpServer) handleCreateAttemptToolCall(
 	texts = append(texts,
 		formatInstruction(disputeAttemptInstruction, nil),
 		formatInstruction(attemptNextQuestionInstruction, map[string]any{
-			"$start_quiz_args": map[string]any{"topic_id": attempt.TopicId},
+			"$start_quiz_args": map[string]any{"topic_id": topicId},
 		}))
 	return createTextResult(texts...), nil, nil
+}
+
+type insertConceptOptions struct {
+	UserId    uuid.UUID
+	TopicId   uuid.UUID
+	ConceptId uuid.UUID
+	Name      string
+	CreatedAt time.Time
+}
+
+func insertConcept(
+	ctx context.Context, tx pgx.Tx, opts insertConceptOptions,
+) error {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO concepts (id, topic_id, created_at, name)
+		SELECT @id, id, @created_at, @name
+		FROM topics
+		WHERE id = @topic_id AND user_id = @user_id
+	`, pgx.NamedArgs{
+		"id":         opts.ConceptId,
+		"topic_id":   opts.TopicId,
+		"user_id":    opts.UserId,
+		"created_at": opts.CreatedAt,
+		"name":       opts.Name,
+	})
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("unknown topic")
+	}
+	return nil
+}
+
+type insertAttemptOptions struct {
+	UserId    uuid.UUID
+	ConceptId uuid.UUID
+	AttemptId uuid.UUID
+	Question  string
+	Answer    string
+	Correct   bool
+	CreatedAt time.Time
+}
+
+func insertAttempt(
+	ctx context.Context, tx pgx.Tx, opts insertAttemptOptions,
+) error {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO attempts (
+			id, concept_id, created_at, question, answer, correct
+		)
+		SELECT @id, c.id, @created_at, @question, @answer, @correct
+		FROM concepts c
+		JOIN topics t ON t.id = c.topic_id
+		WHERE c.id = @concept_id AND t.user_id = @user_id
+	`, pgx.NamedArgs{
+		"id":         opts.AttemptId,
+		"concept_id": opts.ConceptId,
+		"user_id":    opts.UserId,
+		"created_at": opts.CreatedAt,
+		"question":   opts.Question,
+		"answer":     opts.Answer,
+		"correct":    opts.Correct,
+	})
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("unknown concept")
+	}
+	return nil
 }
 
 type listAttemptsIn struct {
@@ -1198,69 +1270,6 @@ func checkTopicExists(
 	return err
 }
 
-type createConceptOptions struct {
-	UserId    uuid.UUID
-	TopicId   uuid.UUID
-	Name      string
-	Question  string
-	Answer    string
-	Correct   bool
-	CreatedAt time.Time
-}
-
-type createConceptResult struct {
-	ConceptId uuid.UUID
-	AttemptId uuid.UUID
-}
-
-func createConcept(
-	ctx context.Context, pool *pgxpool.Pool, opts createConceptOptions,
-) (createConceptResult, error) {
-	res := createConceptResult{
-		ConceptId: uuid.New(),
-		AttemptId: uuid.New(),
-	}
-	err := withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO concepts (id, topic_id, created_at, name)
-			SELECT @id, id, @created_at, @name
-			FROM topics
-			WHERE id = @topic_id AND user_id = @user_id
-		`, pgx.NamedArgs{
-			"id":         res.ConceptId,
-			"created_at": opts.CreatedAt,
-			"name":       opts.Name,
-			"topic_id":   opts.TopicId,
-			"user_id":    opts.UserId,
-		})
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errors.New("unknown topic")
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO attempts (
-				id, concept_id, created_at, question, answer, correct
-			)
-			VALUES (
-				@id, @concept_id, @created_at, @question, @answer, @correct
-			)
-		`, pgx.NamedArgs{
-			"id":         res.AttemptId,
-			"concept_id": res.ConceptId,
-			"created_at": opts.CreatedAt,
-			"question":   opts.Question,
-			"answer":     opts.Answer,
-			"correct":    opts.Correct,
-		})
-		return err
-	})
-	return res, err
-}
-
 type conceptRow struct {
 	Id        uuid.UUID
 	CreatedAt time.Time
@@ -1369,88 +1378,6 @@ func checkConceptExists(
 		"user_id":    userId,
 	})
 	return err
-}
-
-type createAttemptOptions struct {
-	UserId    uuid.UUID
-	ConceptId uuid.UUID
-	Question  string
-	Answer    string
-	Correct   bool
-	CreatedAt time.Time
-}
-
-type createAttemptResult struct {
-	AttemptId      uuid.UUID
-	TopicId        uuid.UUID
-	PreviousAnswer *string
-	NextStep       reviewStep
-	Due            bool
-}
-
-func createAttempt(
-	ctx context.Context, pool *pgxpool.Pool, opts createAttemptOptions,
-) (createAttemptResult, error) {
-	res := createAttemptResult{AttemptId: uuid.New()}
-	err := withDSQLTransaction(ctx, pool, func(
-		ctx context.Context, tx pgx.Tx,
-	) error {
-		res.PreviousAnswer = nil
-		topic, err := selectConceptTopic(ctx, tx, opts.UserId, opts.ConceptId)
-		if err != nil {
-			return fmt.Errorf("select topic: %w", err)
-		}
-		res.TopicId = topic.Id
-		attempts, err := selectQuizAttempts(ctx, tx, opts.UserId, topic.Id)
-		if err != nil {
-			return fmt.Errorf("select attempts: %w", err)
-		}
-		res.Due = isConceptDue(isConceptDueOptions{
-			Attempts:       attempts,
-			ConceptId:      opts.ConceptId,
-			TopicExhausted: topic.Exhausted,
-			Now:            opts.CreatedAt,
-		})
-		previous, err := selectLastAttempt(ctx, tx, opts.ConceptId)
-		if err != nil {
-			return fmt.Errorf("select last attempt: %w", err)
-		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO attempts (
-				id, concept_id, created_at, question, answer, correct
-			)
-			SELECT @id, c.id, @created_at, @question, @answer, @correct
-			FROM concepts c
-			JOIN topics t ON t.id = c.topic_id
-			WHERE c.id = @concept_id AND t.user_id = @user_id
-		`, pgx.NamedArgs{
-			"id":         res.AttemptId,
-			"concept_id": opts.ConceptId,
-			"user_id":    opts.UserId,
-			"created_at": opts.CreatedAt,
-			"question":   opts.Question,
-			"answer":     opts.Answer,
-			"correct":    opts.Correct,
-		})
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errors.New("unknown concept")
-		}
-		if opts.Correct && previous != nil && !previous.Correct {
-			res.PreviousAnswer = &previous.Answer
-		}
-		as := append(selectConceptAttempts(attempts, opts.ConceptId),
-			quizAttempt{
-				ConceptId: opts.ConceptId,
-				CreatedAt: opts.CreatedAt,
-				Correct:   opts.Correct,
-			})
-		res.NextStep = getReviewStep(as)
-		return nil
-	})
-	return res, err
 }
 
 type selectLastAttemptResult struct {

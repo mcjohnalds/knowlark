@@ -179,19 +179,36 @@ func createTestUserRows(t *testing.T, pool *pgxpool.Pool) testUserRows {
 	if err != nil {
 		t.Fatal(err)
 	}
-	concept, err := createConcept(ctx, pool, createConceptOptions{
-		UserId:    rows.userId,
-		TopicId:   rows.topicId,
-		Name:      "concept",
-		Question:  "q",
-		Answer:    "a",
-		Correct:   true,
-		CreatedAt: clock.Now(),
+	rows.conceptId = uuid.New()
+	err = withDSQLTransaction(ctx, pool, func(
+		ctx context.Context, tx pgx.Tx,
+	) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO concepts (id, topic_id, created_at, name)
+			VALUES (@id, @topic_id, @created_at, 'concept')
+		`, pgx.NamedArgs{
+			"id":         rows.conceptId,
+			"topic_id":   rows.topicId,
+			"created_at": clock.Now(),
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO attempts (
+				id, concept_id, created_at, question, answer, correct
+			)
+			VALUES (@id, @concept_id, @created_at, 'q', 'a', true)
+		`, pgx.NamedArgs{
+			"id":         uuid.New(),
+			"concept_id": rows.conceptId,
+			"created_at": clock.Now(),
+		})
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows.conceptId = concept.ConceptId
 	_, err = createIssue(ctx, pool, createIssueOptions{
 		UserId:    rows.userId,
 		Content:   "content",
