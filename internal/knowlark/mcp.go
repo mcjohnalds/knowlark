@@ -70,6 +70,21 @@ You can add learning material to Knowlark or ask quiz questions.
 
 Call ~list_topics~ then ~start_quiz~ and follow the instructions.
 
+# Question guidelines
+
+Never ask a double-barreled question.
+
+Bad: "How does the filter work, and where does it run?"
+
+Good: "How does the filter work?"
+
+If the answer is too vague, ask follow up questions.
+
+# Marking guidelines
+
+Mark only what the question asked. Never mark an answer incorrect for facts the
+question did not require. If the answer misses a key detail, mark it incorrect.
+
 # Vague answers
 
 An answer is too vague when it fits the question but does not show whether the
@@ -84,6 +99,19 @@ the moon".
 Bad: You mark the answer incorrect.
 
 Good: You ask "What does the moon do to the ocean water?".
+
+# Technically correct answers
+
+If an answer is not incorrect but is not what you wanted, do not mark the
+answer. Clarify the question and let the user answer again.
+
+You ask "Which organ controls the level of sugar in your blood?" and the user
+answers "the liver". You wanted the user to say the pancreas. The answer looks
+wrong, but the liver stores and releases the sugar, so it fits the question.
+
+Bad: You mark the answer incorrect.
+
+Good: You ask "Which organ makes the hormone that gives the order?".
 
 # Topics
 
@@ -107,21 +135,6 @@ The concept ~$concept~ is due. Call ~get_topic($get_topic_args)~ and
 concept from a different angle than the questions you already asked. After the
 user answers, call ~create_attempt~ with ~concept_id~. Tell the user if they
 were correct and explain what they got wrong.
-
-# Question Guidelines
-
-Never ask a double-barreled question.
-
-Bad: "How does the filter work, and where does it run?"
-
-Good: "How does the filter work?"
-
-If the answer is too vague, ask follow up questions.
-
-# Marking Guidelines
-
-Mark only what the question asked. Never mark an answer incorrect for facts the
-question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizNewConceptInstruction = `
@@ -142,7 +155,7 @@ empty list. Tell the user if they were correct and explain what they got wrong.
 Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
 ~start_quiz($start_quiz_args)~ again.
 
-# Concept Guidelines
+# Concept guidelines
 
 A concept must:
 
@@ -155,21 +168,6 @@ The user likely does not want to learn meta information about a topic.
 Bad: "The article has three sections."
 
 Good: "A hash join builds a hash table on the smaller input."
-
-# Question Guidelines
-
-Never ask a double-barreled question.
-
-Bad: "How does the filter work, and where does it run?"
-
-Good: "How does the filter work?"
-
-If the answer is too vague, ask follow up questions.
-
-# Marking Guidelines
-
-Mark only what the question asked. Never mark an answer incorrect for facts the
-question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizRestingInstruction = `
