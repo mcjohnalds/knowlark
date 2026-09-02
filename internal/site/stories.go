@@ -147,6 +147,7 @@ func renderStoryIndex(route Route) ([]byte, error) {
 	return renderPage(storiesTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Stories — Knowlark",
+		ogTitle:     "Stories — Knowlark",
 		description: "Every page of the Knowlark site, in one list.",
 	}), storiesPage{Names: names})
 }

@@ -110,6 +110,7 @@ var (
 
 type head struct {
 	Title       string
+	OGTitle     string
 	Description string
 	URL         string
 	Image       string
@@ -131,12 +132,14 @@ type Route struct {
 type newHeadOptions struct {
 	route       Route
 	title       string
+	ogTitle     string
 	description string
 }
 
 func newHead(in newHeadOptions) head {
 	return head{
 		Title:       in.title,
+		OGTitle:     in.ogTitle,
 		Description: in.description,
 		URL:         in.route.BaseURL + in.route.Path,
 		Image:       in.route.BaseURL + "/og-image.png",
@@ -168,10 +171,12 @@ type IndexPage struct {
 
 func RenderIndex(route Route) ([]byte, error) {
 	return renderPage(indexTemplate, newHead(newHeadOptions{
-		route: route,
-		title: "Knowlark: spaced repetition study through your AI",
-		description: "Knowlark is an MCP server that lets your AI quiz " +
-			"you. It resurfaces what you learned just before you forget it.",
+		route:   route,
+		title:   "Knowlark",
+		ogTitle: "Walk into the exam knowing you'll pass",
+		description: "This MCP turns your AI into a personal tutor, " +
+			"resurfacing knowledge just before you forget. Study less. " +
+			"Remember more.",
 	}), IndexPage{
 		Prompt: "Add the MCP server " + route.BaseURL + "/mcp and help me " +
 			"start studying.",
@@ -182,6 +187,7 @@ func RenderTerms(route Route) ([]byte, error) {
 	return renderPage(termsTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Terms — Knowlark",
+		ogTitle:     "Terms — Knowlark",
 		description: "The terms of service for Knowlark.",
 	}), nil)
 }
@@ -190,6 +196,7 @@ func RenderPrivacy(route Route) ([]byte, error) {
 	return renderPage(privacyTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Privacy — Knowlark",
+		ogTitle:     "Privacy — Knowlark",
 		description: "How Knowlark collects, stores, and deletes your data.",
 	}), nil)
 }
@@ -211,6 +218,7 @@ func RenderEmailAddress(
 	return renderPage(emailAddressTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Sign in — Knowlark",
+		ogTitle:     "Sign in — Knowlark",
 		description: "Sign in to Knowlark.",
 	}), in)
 }
@@ -229,6 +237,7 @@ func RenderOneTimePassword(
 	return renderPage(oneTimePasswordTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "One-time password — Knowlark",
+		ogTitle:     "One-time password — Knowlark",
 		description: "Enter the one-time password we emailed to you.",
 	}), in)
 }
@@ -244,6 +253,7 @@ func RenderConsent(route Route, in ConsentPage) ([]byte, error) {
 	return renderSignedInPage(consentTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Authorize " + in.Client + " — Knowlark",
+		ogTitle:     "Authorize " + in.Client + " — Knowlark",
 		description: "Let an AI client use your Knowlark account.",
 	}), in)
 }
@@ -256,6 +266,7 @@ func RenderAccount(route Route, in AccountPage) ([]byte, error) {
 	return renderSignedInPage(accountTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Your account — Knowlark",
+		ogTitle:     "Your account — Knowlark",
 		description: "The email address your Knowlark account uses.",
 	}), in)
 }
@@ -268,6 +279,7 @@ func RenderError(route Route, in ErrorPage) ([]byte, error) {
 	return renderPage(errorTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Error — Knowlark",
+		ogTitle:     "Error — Knowlark",
 		description: "Knowlark could not serve this page.",
 	}), in)
 }
@@ -276,6 +288,7 @@ func RenderMascot(route Route) ([]byte, error) {
 	return renderPage(mascotTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Mascot — Knowlark",
+		ogTitle:     "Mascot — Knowlark",
 		description: "The lark that Knowlark uses as a mascot.",
 	}), nil)
 }
@@ -284,6 +297,7 @@ func RenderFavicon(route Route) ([]byte, error) {
 	return renderPage(faviconTemplate, newHead(newHeadOptions{
 		route:       route,
 		title:       "Favicon — Knowlark",
+		ogTitle:     "Favicon — Knowlark",
 		description: "The icons a browser tab and a phone home screen show.",
 	}), nil)
 }
