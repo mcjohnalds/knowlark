@@ -68,7 +68,7 @@ You can add learning material to Knowlark or ask quiz questions.
 
 # How to quiz the user
 
-Call ~start_quiz~ and follow the instructions.
+Call ~list_topics~ then ~start_quiz~ and follow the instructions.
 
 # Vague answers
 
@@ -125,7 +125,8 @@ question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizNewConceptInstruction = `
-Nothing is due. Call ~get_topic($topic_args)~ and ~list_concepts($topic_args)~.
+Nothing is due for this topic. Call ~get_topic($get_topic_args)~ and
+~list_concepts($list_concepts_args)~.
 
 If you can think of a new integrative concept that satisfies the guidelines,
 ask the user a question about the concept. After the user answers, call
@@ -138,7 +139,7 @@ call ~create_concept~. Set ~integrated_concept_ids~ to an empty list. Tell the
 user if they were correct and explain what they got wrong.
 
 Otherwise, call ~update_topic~ for the topic with the exhausted flag set, call
-~start_quiz~ again.
+~start_quiz($start_quiz_args)~ again.
 
 # Concept Guidelines
 
@@ -171,12 +172,7 @@ question did not require. If the answer misses a key detail, mark it incorrect.
 `
 
 const startQuizRestingInstruction = `
-Nothing is due and every topic is exhausted. Tell the user to take a break or
-add new learning material.
-`
-
-const startQuizNoTopicsInstruction = `
-The user has no learning material. Ask the user to add some.
+There's nothing left to study in this topic. Pick another one.
 `
 
 const createAttemptPreviousAnswerInstruction = `
@@ -197,7 +193,7 @@ or if they persist for another turn, call ~update_attempt~.
 `
 
 const attemptNextQuestionInstruction = `
-Call ~start_quiz~ for the next question.
+Call ~start_quiz($start_quiz_args)~ for the next question.
 `
 
 const createIssueInstruction = "Tell the user that you reported the " +
@@ -233,8 +229,14 @@ func newMCPServer(
 		withShortToolErrorMiddleware(maxErrorLength))
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "start_quiz",
-		InputSchema: &jsonschema.Schema{Type: "object"},
+		Name: "start_quiz",
+		InputSchema: &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"topic_id": {Type: "string", MaxLength: &uuidLength},
+			},
+			Required: []string{"topic_id"},
+		},
 	}, m.handleStartQuizToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -509,35 +511,41 @@ func shortenText(text string, maxLength int) string {
 	return string(runes[:maxLength]) + "..."
 }
 
-type startQuizIn struct{}
+type startQuizIn struct {
+	TopicId string `json:"topic_id"`
+}
 
 func (m *mcpServer) handleStartQuizToolCall(
-	ctx context.Context, req *mcp.CallToolRequest, _ startQuizIn,
+	ctx context.Context, req *mcp.CallToolRequest, in startQuizIn,
 ) (*mcp.CallToolResult, any, error) {
+	addLog(ctx, "topic_id", in.TopicId)
 	userId, err := getToolUserId(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	topicId, err := uuid.Parse(in.TopicId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse topic id: %w", err)
+	}
 	type quizState struct {
-		Topics   []topicRow
-		Concepts []quizConcept
-		Attempts []quizAttempt
+		Exhausted bool
+		Concepts  []quizConcept
+		Attempts  []quizAttempt
 	}
 
 	state, err := withDSQLTransactionResult(ctx, m.pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) (quizState, error) {
 		var state quizState
-		var err error
-		state.Topics, err = selectTopics(ctx, tx, userId, false)
+		state.Exhausted, err = isTopicExhausted(ctx, tx, userId, topicId)
 		if err != nil {
-			return quizState{}, fmt.Errorf("select topics: %w", err)
+			return quizState{}, fmt.Errorf("check topic: %w", err)
 		}
-		state.Concepts, err = selectQuizConcepts(ctx, tx, userId)
+		state.Concepts, err = selectQuizConcepts(ctx, tx, userId, topicId)
 		if err != nil {
 			return quizState{}, fmt.Errorf("select concepts: %w", err)
 		}
-		state.Attempts, err = selectQuizAttempts(ctx, tx, userId)
+		state.Attempts, err = selectQuizAttempts(ctx, tx, userId, topicId)
 		if err != nil {
 			return quizState{}, fmt.Errorf("select attempts: %w", err)
 		}
@@ -546,40 +554,35 @@ func (m *mcpServer) handleStartQuizToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
 	}
-	next := getNextDueConcept(state.Concepts, state.Attempts, m.clock.Now())
+	next := getNextDueConcept(
+		state.Concepts, state.Attempts, state.Exhausted, m.clock.Now())
 	if next != nil {
 		addLog(ctx, "quiz_instructions", "due_concept")
-		addLog(ctx, "topic_id", next.TopicId.String())
 		addLog(ctx, "concept_id", next.Id.String())
-		return createTextResult(formatInstruction(startQuizDueConceptInstruction,
+		return createTextResult(formatInstruction(
+			startQuizDueConceptInstruction,
 			map[string]any{
 				"$concept": map[string]any{
 					"id":   next.Id,
 					"name": next.Name,
 				},
-				"$get_topic_args": map[string]any{
-					"topic_id": next.TopicId,
-				},
+				"$get_topic_args": map[string]any{"topic_id": topicId},
 				"$list_attempts_args": map[string]any{
 					"concept_id": next.Id,
 				},
-			})), nil, nil
+			},
+		)), nil, nil
 	}
-	if len(state.Topics) == 0 {
-		addLog(ctx, "quiz_instructions", "no_topics")
-		return createTextResult(
-			formatInstruction(startQuizNoTopicsInstruction, nil)), nil, nil
-	}
-	for _, t := range state.Topics {
-		if !t.Exhausted {
-			addLog(ctx, "quiz_instructions", "new_concept")
-			addLog(ctx, "topic_id", t.Id.String())
-			return createTextResult(formatInstruction(
-				startQuizNewConceptInstruction, map[string]any{
-					"$topic_args": map[string]any{"topic_id": t.Id},
-				},
-			)), nil, nil
-		}
+	if !state.Exhausted {
+		addLog(ctx, "quiz_instructions", "new_concept")
+		return createTextResult(formatInstruction(
+			startQuizNewConceptInstruction,
+			map[string]any{
+				"$get_topic_args":     map[string]any{"topic_id": topicId},
+				"$list_concepts_args": map[string]any{"topic_id": topicId},
+				"$start_quiz_args":    map[string]any{"topic_id": topicId},
+			},
+		)), nil, nil
 	}
 	addLog(ctx, "quiz_instructions", "resting")
 	return createTextResult(
@@ -805,7 +808,9 @@ func (m *mcpServer) handleCreateConceptToolCall(
 		}),
 		formatInstruction(askAboutConceptSoonInstruction, nil),
 		formatInstruction(disputeAttemptInstruction, nil),
-		formatInstruction(attemptNextQuestionInstruction, nil),
+		formatInstruction(attemptNextQuestionInstruction, map[string]any{
+			"$start_quiz_args": map[string]any{"topic_id": topicId},
+		}),
 	), nil, nil
 }
 
@@ -938,7 +943,9 @@ func (m *mcpServer) handleCreateAttemptToolCall(
 	}
 	texts = append(texts,
 		formatInstruction(disputeAttemptInstruction, nil),
-		formatInstruction(attemptNextQuestionInstruction, nil))
+		formatInstruction(attemptNextQuestionInstruction, map[string]any{
+			"$start_quiz_args": map[string]any{"topic_id": attempt.TopicId},
+		}))
 	return createTextResult(texts...), nil, nil
 }
 
@@ -1056,6 +1063,15 @@ func selectTopics(
 		WHERE user_id = @user_id AND coalesce(deleted, false) = @deleted
 		ORDER BY id
 	`, pgx.NamedArgs{"user_id": userId, "deleted": deleted})
+}
+
+func isTopicExhausted(
+	ctx context.Context, tx pgx.Tx, userId, topicId uuid.UUID,
+) (bool, error) {
+	return queryExactlyOneRow[bool](ctx, tx, `
+		SELECT coalesce(exhausted, false) FROM topics
+		WHERE id = @topic_id AND user_id = @user_id
+	`, pgx.NamedArgs{"topic_id": topicId, "user_id": userId})
 }
 
 func listTopics(
@@ -1358,6 +1374,7 @@ type createAttemptOptions struct {
 
 type createAttemptResult struct {
 	AttemptId      uuid.UUID
+	TopicId        uuid.UUID
 	PreviousAnswer *string
 	NextStep       reviewStep
 	Due            bool
@@ -1371,18 +1388,20 @@ func createAttempt(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		res.PreviousAnswer = nil
-		attempts, err := selectQuizAttempts(ctx, tx, opts.UserId)
+		topic, err := selectConceptTopic(ctx, tx, opts.UserId, opts.ConceptId)
+		if err != nil {
+			return fmt.Errorf("select topic: %w", err)
+		}
+		res.TopicId = topic.Id
+		attempts, err := selectQuizAttempts(ctx, tx, opts.UserId, topic.Id)
 		if err != nil {
 			return fmt.Errorf("select attempts: %w", err)
 		}
-		concepts, err := selectQuizConcepts(ctx, tx, opts.UserId)
-		if err != nil {
-			return fmt.Errorf("select concepts: %w", err)
-		}
 		res.Due = isConceptDue(isConceptDueOptions{
-			Attempts: attempts,
-			Concept:  selectConcept(concepts, opts.ConceptId),
-			Now:      opts.CreatedAt,
+			Attempts:       attempts,
+			ConceptId:      opts.ConceptId,
+			TopicExhausted: topic.Exhausted,
+			Now:            opts.CreatedAt,
 		})
 		previous, err := selectLastAttempt(ctx, tx, opts.ConceptId)
 		if err != nil {
@@ -1538,10 +1557,8 @@ func createIssue(
 }
 
 type quizConcept struct {
-	Id             uuid.UUID
-	TopicId        uuid.UUID
-	Name           string
-	TopicExhausted bool
+	Id   uuid.UUID
+	Name string
 }
 
 type quizAttempt struct {
@@ -1551,41 +1568,53 @@ type quizAttempt struct {
 }
 
 func selectQuizConcepts(
-	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
+	ctx context.Context, tx pgx.Tx, userId, topicId uuid.UUID,
 ) ([]quizConcept, error) {
 	return queryStructs[quizConcept](ctx, tx, `
-		SELECT c.id, c.topic_id, c.name,
-			coalesce(t.exhausted, false) AS topic_exhausted
+		SELECT c.id, c.name
 		FROM concepts c
 		JOIN topics t ON t.id = c.topic_id
-		WHERE t.user_id = @user_id AND NOT coalesce(t.deleted, false)
+		WHERE t.user_id = @user_id AND c.topic_id = @topic_id
 		ORDER BY c.id
-	`, pgx.NamedArgs{"user_id": userId})
+	`, pgx.NamedArgs{"user_id": userId, "topic_id": topicId})
+}
+
+func selectConceptTopic(
+	ctx context.Context, tx pgx.Tx, userId, conceptId uuid.UUID,
+) (topicRow, error) {
+	return queryExactlyOneStruct[topicRow](ctx, tx, `
+		SELECT t.id, t.created_at, t.name, t.exhausted
+		FROM concepts c
+		JOIN topics t ON t.id = c.topic_id
+		WHERE c.id = @concept_id AND t.user_id = @user_id
+	`, pgx.NamedArgs{"user_id": userId, "concept_id": conceptId})
 }
 
 func selectQuizAttempts(
-	ctx context.Context, tx pgx.Tx, userId uuid.UUID,
+	ctx context.Context, tx pgx.Tx, userId, topicId uuid.UUID,
 ) ([]quizAttempt, error) {
 	return queryStructs[quizAttempt](ctx, tx, `
 		SELECT a.concept_id, a.created_at, a.correct
 		FROM attempts a
 		JOIN concepts c ON c.id = a.concept_id
 		JOIN topics t ON t.id = c.topic_id
-		WHERE t.user_id = @user_id
+		WHERE t.user_id = @user_id AND c.topic_id = @topic_id
 		ORDER BY a.created_at, a.id
-	`, pgx.NamedArgs{"user_id": userId})
+	`, pgx.NamedArgs{"user_id": userId, "topic_id": topicId})
 }
 
 func getNextDueConcept(
-	concepts []quizConcept, attempts []quizAttempt, now time.Time,
+	concepts []quizConcept, attempts []quizAttempt, topicExhausted bool,
+	now time.Time,
 ) *quizConcept {
 	var next *quizConcept
 	var nextLastAt time.Time
 	for i := range concepts {
 		if !isConceptDue(isConceptDueOptions{
-			Attempts: attempts,
-			Concept:  concepts[i],
-			Now:      now,
+			Attempts:       attempts,
+			ConceptId:      concepts[i].Id,
+			TopicExhausted: topicExhausted,
+			Now:            now,
 		}) {
 			continue
 		}
@@ -1600,13 +1629,14 @@ func getNextDueConcept(
 }
 
 type isConceptDueOptions struct {
-	Attempts []quizAttempt
-	Concept  quizConcept
-	Now      time.Time
+	Attempts       []quizAttempt
+	ConceptId      uuid.UUID
+	TopicExhausted bool
+	Now            time.Time
 }
 
 func isConceptDue(opts isConceptDueOptions) bool {
-	as := selectConceptAttempts(opts.Attempts, opts.Concept.Id)
+	as := selectConceptAttempts(opts.Attempts, opts.ConceptId)
 	if len(as) == 0 {
 		return true
 	}
@@ -1622,10 +1652,10 @@ func isConceptDue(opts isConceptDueOptions) bool {
 	// user may be quizzed on their first concept twice in a row, which is not
 	// a good experience.
 	//
-	// The concept.TopicExhausted check handles case where topic is exhausted
-	// and only a few unpassed concepts remain. Without this check, the
-	// concepts might never become due.
-	if opts.Concept.TopicExhausted {
+	// The TopicExhausted check handles case where topic is exhausted and only
+	// a few unpassed concepts remain. Without this check, the concepts might
+	// never become due.
+	if opts.TopicExhausted {
 		return last.Add(time.Minute).Before(opts.Now)
 	}
 	return countAttemptsAfter(opts.Attempts, last) >= step.Attempts
@@ -1653,17 +1683,6 @@ func getLastAttemptAt(attempts []quizAttempt) time.Time {
 
 func isConceptPassing(attempts []quizAttempt, conceptId uuid.UUID) bool {
 	return getPassStreak(selectConceptAttempts(attempts, conceptId)) > 0
-}
-
-func selectConcept(
-	concepts []quizConcept, conceptId uuid.UUID,
-) quizConcept {
-	for _, c := range concepts {
-		if c.Id == conceptId {
-			return c
-		}
-	}
-	return quizConcept{Id: conceptId}
 }
 
 func selectConceptAttempts(
