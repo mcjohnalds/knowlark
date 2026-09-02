@@ -1628,8 +1628,9 @@ func TestCreateIssue(t *testing.T) {
 
 	got := resultText(t, callTool(t, cs, "create_issue",
 		map[string]any{"content": content}))
-	if got != createIssueInstruction {
-		t.Fatalf("issue create = %q, want %q", got, createIssueInstruction)
+	want := formatInstruction(createIssueInstruction, nil)
+	if got != want {
+		t.Fatalf("issue create = %q, want %q", got, want)
 	}
 	if n := countRows(t, "issues", "content", content); n != 1 {
 		t.Errorf("issues holds %d rows, want 1", n)
