@@ -69,12 +69,15 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 }
 
 func dropTestTables(ctx context.Context, pool *pgxpool.Pool) error {
-	names, err := withDSQLTransactionResult(ctx, pool, func(
+	var names []string
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) ([]string, error) {
-		return queryRows[string](ctx, tx,
+	) error {
+		var err error
+		names, err = queryRows[string](ctx, tx,
 			"SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
 			nil)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("list tables: %w", err)

@@ -529,35 +529,31 @@ func (m *mcpServer) handleStartQuizToolCall(
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse topic id: %w", err)
 	}
-	type quizState struct {
-		Exhausted bool
-		Concepts  []quizConcept
-		Attempts  []quizAttempt
-	}
-
-	state, err := withDSQLTransactionResult(ctx, m.pool, func(
+	var exhausted bool
+	var concepts []quizConcept
+	var attempts []quizAttempt
+	err = withDSQLTransaction(ctx, m.pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (quizState, error) {
-		var state quizState
-		state.Exhausted, err = isTopicExhausted(ctx, tx, userId, topicId)
+	) error {
+		var err error
+		exhausted, err = isTopicExhausted(ctx, tx, userId, topicId)
 		if err != nil {
-			return quizState{}, fmt.Errorf("check topic: %w", err)
+			return fmt.Errorf("check topic: %w", err)
 		}
-		state.Concepts, err = selectQuizConcepts(ctx, tx, userId, topicId)
+		concepts, err = selectQuizConcepts(ctx, tx, userId, topicId)
 		if err != nil {
-			return quizState{}, fmt.Errorf("select concepts: %w", err)
+			return fmt.Errorf("select concepts: %w", err)
 		}
-		state.Attempts, err = selectQuizAttempts(ctx, tx, userId, topicId)
+		attempts, err = selectQuizAttempts(ctx, tx, userId, topicId)
 		if err != nil {
-			return quizState{}, fmt.Errorf("select attempts: %w", err)
+			return fmt.Errorf("select attempts: %w", err)
 		}
-		return state, nil
+		return nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get quiz state: %w", err)
 	}
-	next := getNextDueConcept(
-		state.Concepts, state.Attempts, state.Exhausted, m.clock.Now())
+	next := getNextDueConcept(concepts, attempts, exhausted, m.clock.Now())
 	if next != nil {
 		addLog(ctx, "quiz_instructions", "due_concept")
 		addLog(ctx, "concept_id", next.Id.String())
@@ -575,7 +571,7 @@ func (m *mcpServer) handleStartQuizToolCall(
 			},
 		)), nil, nil
 	}
-	if !state.Exhausted {
+	if !exhausted {
 		addLog(ctx, "quiz_instructions", "new_concept")
 		return createTextResult(formatInstruction(
 			startQuizNewConceptInstruction,
@@ -1080,11 +1076,15 @@ func isTopicExhausted(
 func listTopics(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, deleted bool,
 ) ([]topicRow, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var topics []topicRow
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) ([]topicRow, error) {
-		return selectTopics(ctx, tx, userId, deleted)
+	) error {
+		var err error
+		topics, err = selectTopics(ctx, tx, userId, deleted)
+		return err
 	})
+	return topics, err
 }
 
 type getTopicResult struct {
@@ -1098,10 +1098,12 @@ type getTopicResult struct {
 func getTopic(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) (getTopicResult, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var topic getTopicResult
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (getTopicResult, error) {
-		topic, err := queryExactlyOneStruct[getTopicResult](ctx, tx, `
+	) error {
+		var err error
+		topic, err = queryExactlyOneStruct[getTopicResult](ctx, tx, `
 			SELECT
 				created_at, name, content, exhausted,
 				coalesce(deleted, false) AS deleted
@@ -1111,8 +1113,9 @@ func getTopic(
 			"topic_id": topicId,
 			"user_id":  userId,
 		})
-		return topic, err
+		return err
 	})
+	return topic, err
 }
 
 type createTopicOptions struct {
@@ -1274,11 +1277,12 @@ type listConceptsResult struct {
 func listConcepts(
 	ctx context.Context, pool *pgxpool.Pool, userId, topicId uuid.UUID,
 ) ([]listConceptsResult, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var out []listConceptsResult
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) ([]listConceptsResult, error) {
+	) error {
 		if err := checkTopicExists(ctx, tx, userId, topicId); err != nil {
-			return nil, fmt.Errorf("check topic exists: %w", err)
+			return fmt.Errorf("check topic exists: %w", err)
 		}
 		concepts, err := queryStructs[conceptRow](ctx, tx, `
 			SELECT id, created_at, name
@@ -1287,13 +1291,13 @@ func listConcepts(
 			ORDER BY id
 		`, pgx.NamedArgs{"topic_id": topicId})
 		if err != nil {
-			return nil, fmt.Errorf("select concepts: %w", err)
+			return fmt.Errorf("select concepts: %w", err)
 		}
 		attempts, err := selectTopicAttempts(ctx, tx, topicId)
 		if err != nil {
-			return nil, fmt.Errorf("select attempts: %w", err)
+			return fmt.Errorf("select attempts: %w", err)
 		}
-		out := []listConceptsResult{}
+		out = []listConceptsResult{}
 		for _, c := range concepts {
 			out = append(out, listConceptsResult{
 				Id:        c.Id,
@@ -1302,8 +1306,9 @@ func listConcepts(
 				Passing:   isConceptPassing(attempts, c.Id),
 			})
 		}
-		return out, nil
+		return nil
 	})
+	return out, err
 }
 
 func selectTopicAttempts(
@@ -1479,14 +1484,15 @@ type listAttemptsResult struct {
 func listAttempts(
 	ctx context.Context, pool *pgxpool.Pool, userId, conceptId uuid.UUID,
 ) ([]listAttemptsResult, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var attempts []listAttemptsResult
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) ([]listAttemptsResult, error) {
+	) error {
 		err := checkConceptExists(ctx, tx, userId, conceptId)
 		if err != nil {
-			return nil, fmt.Errorf("check concept exists: %w", err)
+			return fmt.Errorf("check concept exists: %w", err)
 		}
-		attempts, err := queryStructs[listAttemptsResult](ctx, tx, `
+		attempts, err = queryStructs[listAttemptsResult](ctx, tx, `
 			SELECT
 				id, created_at, question, coalesce(answer, '') AS answer,
 				correct
@@ -1495,10 +1501,11 @@ func listAttempts(
 			ORDER BY created_at, id
 		`, pgx.NamedArgs{"concept_id": conceptId})
 		if err != nil {
-			return nil, fmt.Errorf("select attempts: %w", err)
+			return fmt.Errorf("select attempts: %w", err)
 		}
-		return attempts, nil
+		return nil
 	})
+	return attempts, err
 }
 
 type updateAttemptOptions struct {

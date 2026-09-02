@@ -307,11 +307,14 @@ func (m *dsqlMigrator) waitForIndexes(ctx context.Context) error {
 }
 
 func readDSQLVersion(ctx context.Context, pool *pgxpool.Pool) (int, error) {
-	version, err := withDSQLTransactionResult(ctx, pool, func(
+	var version int
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (int, error) {
-		return queryExactlyOneRow[int](ctx, tx,
+	) error {
+		var err error
+		version, err = queryExactlyOneRow[int](ctx, tx,
 			"SELECT version FROM schema_version WHERE id = 1", nil)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil

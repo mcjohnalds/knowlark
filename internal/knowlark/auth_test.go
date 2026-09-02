@@ -239,12 +239,15 @@ func newTestSite(t *testing.T) *testSite {
 
 func (s *testSite) userId() string {
 	s.t.Helper()
-	userId, err := withDSQLTransactionResult(
+	var userId string
+	err := withDSQLTransaction(
 		context.Background(), s.pool,
-		func(ctx context.Context, tx pgx.Tx) (string, error) {
-			return queryExactlyOneRow[string](ctx, tx,
+		func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			userId, err = queryExactlyOneRow[string](ctx, tx,
 				"SELECT id FROM users WHERE email_address = @email_address",
 				pgx.NamedArgs{"email_address": s.emailAddress})
+			return err
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ""
@@ -257,13 +260,16 @@ func (s *testSite) userId() string {
 
 func (s *testSite) countUsers() int {
 	s.t.Helper()
-	n, err := withDSQLTransactionResult(
+	var n int
+	err := withDSQLTransaction(
 		context.Background(), s.pool,
-		func(ctx context.Context, tx pgx.Tx) (int, error) {
-			return queryExactlyOneRow[int](ctx, tx,
+		func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			n, err = queryExactlyOneRow[int](ctx, tx,
 				"SELECT count(*) FROM users "+
 					"WHERE email_address = @email_address",
 				pgx.NamedArgs{"email_address": s.emailAddress})
+			return err
 		})
 	if err != nil {
 		s.t.Fatal(err)

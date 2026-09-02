@@ -193,11 +193,14 @@ func countRows(t *testing.T, table, column, value string) int {
 	t.Helper()
 	sql := fmt.Sprintf(
 		"SELECT count(*) FROM %s WHERE %s = @value", table, column)
-	n, err := withDSQLTransactionResult(
+	var n int
+	err := withDSQLTransaction(
 		context.Background(), testDSQL(t),
-		func(ctx context.Context, tx pgx.Tx) (int, error) {
-			return queryExactlyOneRow[int](ctx, tx, sql,
+		func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			n, err = queryExactlyOneRow[int](ctx, tx, sql,
 				pgx.NamedArgs{"value": value})
+			return err
 		})
 	if err != nil {
 		t.Fatal(err)

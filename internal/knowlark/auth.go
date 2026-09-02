@@ -186,10 +186,13 @@ func (a *authServer) withAuthenticateMiddleware(
 			next.ServeHTTP(w, r)
 			return
 		}
-		test, err := withDSQLTransactionResult(r.Context(), a.pool, func(
+		var test bool
+		err := withDSQLTransaction(r.Context(), a.pool, func(
 			ctx context.Context, tx pgx.Tx,
-		) (bool, error) {
-			return readUserTest(ctx, tx, c.userId)
+		) error {
+			var err error
+			test, err = readUserTest(ctx, tx, c.userId)
+			return err
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			next.ServeHTTP(w, r)
@@ -1400,18 +1403,19 @@ func (a *authServer) url(path string) string { return a.cfg.baseURL + path }
 func ensureUser(
 	ctx context.Context, pool *pgxpool.Pool, emailAddress string,
 ) (uuid.UUID, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var userId uuid.UUID
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (uuid.UUID, error) {
-		userId, err := queryExactlyOneRow[uuid.UUID](ctx, tx,
+	) error {
+		var err error
+		userId, err = queryExactlyOneRow[uuid.UUID](ctx, tx,
 			"SELECT id FROM users WHERE email_address = @email_address",
 			pgx.NamedArgs{"email_address": emailAddress})
 		if err == nil {
-			return userId, nil
+			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil,
-				fmt.Errorf("select user by email address: %w", err)
+			return fmt.Errorf("select user by email address: %w", err)
 		}
 		userId = uuid.New()
 		_, err = tx.Exec(ctx, `
@@ -1423,10 +1427,11 @@ func ensureUser(
 			"test":          isTestEmailAddress(emailAddress),
 		})
 		if err != nil {
-			return uuid.Nil, fmt.Errorf("insert user: %w", err)
+			return fmt.Errorf("insert user: %w", err)
 		}
-		return userId, nil
+		return nil
 	})
+	return userId, err
 }
 
 var testEmailDomains = []string{"adowen.com", "knowlark.com"}
@@ -1461,35 +1466,42 @@ func readUserTest(
 func readEmailAddress(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID,
 ) (string, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var emailAddress string
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (string, error) {
-		return queryExactlyOneRow[string](ctx, tx,
+	) error {
+		var err error
+		emailAddress, err = queryExactlyOneRow[string](ctx, tx,
 			"SELECT email_address FROM users WHERE id = @user_id",
 			pgx.NamedArgs{"user_id": userId})
+		return err
 	})
+	return emailAddress, err
 }
 
 func spendChallenge(
 	ctx context.Context, pool *pgxpool.Pool, nonce string,
 	expiresAt time.Time,
 ) (bool, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var spent bool
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (bool, error) {
+	) error {
+		spent = false
 		_, err := queryExactlyOneRow[int](ctx, tx,
 			"SELECT 1 FROM spent_challenges WHERE nonce = @nonce",
 			pgx.NamedArgs{"nonce": nonce})
 		if err == nil {
-			return true, nil
+			spent = true
+			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return false, fmt.Errorf("read the challenge: %w", err)
+			return fmt.Errorf("read the challenge: %w", err)
 		}
 		_, err = tx.Exec(ctx,
 			"DELETE FROM spent_challenges WHERE expires_at <= now()")
 		if err != nil {
-			return false, fmt.Errorf("drop the stale challenges: %w", err)
+			return fmt.Errorf("drop the stale challenges: %w", err)
 		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO spent_challenges (id, nonce, expires_at)
@@ -1501,25 +1513,29 @@ func spendChallenge(
 			"expires_at": expiresAt,
 		})
 		if err != nil {
-			return false, fmt.Errorf("spend the challenge: %w", err)
+			return fmt.Errorf("spend the challenge: %w", err)
 		}
-		return tag.RowsAffected() == 0, nil
+		spent = tag.RowsAffected() == 0
+		return nil
 	})
+	return spent, err
 }
 
 func reserveOneTimePasswordSend(
 	ctx context.Context, pool *pgxpool.Pool, emailAddress string,
 	now time.Time,
 ) (bool, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var allowed bool
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (bool, error) {
+	) error {
+		allowed = false
 		_, err := tx.Exec(ctx, `
 			DELETE FROM one_time_password_sends
 			WHERE email_address = @email_address AND expires_at <= @now
 		`, pgx.NamedArgs{"email_address": emailAddress, "now": now})
 		if err != nil {
-			return false, fmt.Errorf("drop the stale send count: %w", err)
+			return fmt.Errorf("drop the stale send count: %w", err)
 		}
 		sends, err := queryExactlyOneRow[int](ctx, tx, `
 			INSERT INTO one_time_password_sends (
@@ -1535,10 +1551,12 @@ func reserveOneTimePasswordSend(
 			"expires_at":    now.Add(oneTimePasswordSendWindow),
 		})
 		if err != nil {
-			return false, fmt.Errorf("count the send: %w", err)
+			return fmt.Errorf("count the send: %w", err)
 		}
-		return sends <= maxOneTimePasswordSends, nil
+		allowed = sends <= maxOneTimePasswordSends
+		return nil
 	})
+	return allowed, err
 }
 
 type reserveEmailSendOptions struct {
@@ -1550,9 +1568,11 @@ type reserveEmailSendOptions struct {
 func reserveEmailSend(
 	ctx context.Context, pool *pgxpool.Pool, opts reserveEmailSendOptions,
 ) (bool, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var allowed bool
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (bool, error) {
+	) error {
+		allowed = false
 		_, err := tx.Exec(ctx, `
 			DELETE FROM email_sends
 			WHERE email_address = @email_address AND expires_at <= @now
@@ -1561,7 +1581,7 @@ func reserveEmailSend(
 			"now":           opts.Now,
 		})
 		if err != nil {
-			return false, fmt.Errorf("drop the stale send count: %w", err)
+			return fmt.Errorf("drop the stale send count: %w", err)
 		}
 		count, err := queryExactlyOneRow[int](ctx, tx, `
 			INSERT INTO email_sends (id, email_address, count, expires_at)
@@ -1575,10 +1595,12 @@ func reserveEmailSend(
 			"expires_at":    opts.Now.Add(emailSendWindow),
 		})
 		if err != nil {
-			return false, fmt.Errorf("count the email send: %w", err)
+			return fmt.Errorf("count the email send: %w", err)
 		}
-		return count <= opts.MaxSends, nil
+		allowed = count <= opts.MaxSends
+		return nil
 	})
+	return allowed, err
 }
 
 type saveOneTimePasswordOptions struct {
@@ -1623,9 +1645,11 @@ func redeemOneTimePassword(
 		ExpiresAt time.Time
 	}
 
-	accepted, err := withDSQLTransactionResult(ctx, pool, func(
+	var accepted bool
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (bool, error) {
+	) error {
+		accepted = false
 		otp, err := queryExactlyOneStruct[oneTimePasswordRow](ctx, tx, `
 			UPDATE one_time_passwords
 			SET attempts = attempts + 1
@@ -1633,16 +1657,16 @@ func redeemOneTimePassword(
 			RETURNING hash, attempts, expires_at
 		`, pgx.NamedArgs{"email_address": opts.EmailAddress})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return nil
 		}
 		if err != nil {
-			return false, fmt.Errorf(
+			return fmt.Errorf(
 				"count the one-time password attempt: %w", err)
 		}
 
 		live := opts.Now.Before(otp.ExpiresAt) &&
 			otp.Attempts <= opts.MaxAttempts
-		accepted := live && subtle.ConstantTimeCompare(
+		accepted = live && subtle.ConstantTimeCompare(
 			[]byte(otp.Hash), []byte(opts.Hash)) == 1
 		if !live || accepted || otp.Attempts >= opts.MaxAttempts {
 			_, err = tx.Exec(ctx, `
@@ -1650,11 +1674,11 @@ func redeemOneTimePassword(
 				WHERE email_address = @email_address
 			`, pgx.NamedArgs{"email_address": opts.EmailAddress})
 			if err != nil {
-				return false,
-					fmt.Errorf("delete the one-time password: %w", err)
+				return fmt.Errorf(
+					"delete the one-time password: %w", err)
 			}
 		}
-		return accepted, nil
+		return nil
 	})
 	if err != nil {
 		return err
@@ -1731,10 +1755,11 @@ func redeemAuthorizationCode(
 		UserId  uuid.UUID
 	}
 
-	out, err := withDSQLTransactionResult(ctx, pool, func(
+	var out redeemAuthorizationCodeResult
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (redeemAuthorizationCodeResult, error) {
-		var zero redeemAuthorizationCodeResult
+	) error {
+		out = redeemAuthorizationCodeResult{}
 		code, err := queryExactlyOneStruct[authorizationCodeRow](ctx, tx, `
 			UPDATE authorization_codes
 			SET used = true
@@ -1762,13 +1787,12 @@ func redeemAuthorizationCode(
 				)
 			`, pgx.NamedArgs{"code_hash": opts.Hash})
 			if err != nil {
-				return zero, fmt.Errorf("revoke the replayed grant: %w", err)
+				return fmt.Errorf("revoke the replayed grant: %w", err)
 			}
-			return zero, nil
+			return nil
 		}
 		if err != nil {
-			return zero,
-				fmt.Errorf("mark the authorization code used: %w", err)
+			return fmt.Errorf("mark the authorization code used: %w", err)
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO refresh_grants (id, user_id, client_id, rotation)
@@ -1779,18 +1803,19 @@ func redeemAuthorizationCode(
 			"client_id": opts.ClientId,
 		})
 		if err != nil {
-			return zero, fmt.Errorf("insert the refresh grant: %w", err)
+			return fmt.Errorf("insert the refresh grant: %w", err)
 		}
 		test, err := readUserTest(ctx, tx, code.UserId)
 		if err != nil {
-			return zero, err
+			return err
 		}
-		return redeemAuthorizationCodeResult{
+		out = redeemAuthorizationCodeResult{
 			Redeemed: true,
 			GrantId:  code.GrantId,
 			UserId:   code.UserId,
 			Test:     test,
-		}, nil
+		}
+		return nil
 	})
 	if err != nil {
 		return redeemAuthorizationCodeResult{}, err
@@ -1823,10 +1848,11 @@ func rotateRefreshGrant(
 		Rotation int
 	}
 
-	out, err := withDSQLTransactionResult(ctx, pool, func(
+	var out rotateRefreshGrantResult
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (rotateRefreshGrantResult, error) {
-		var zero rotateRefreshGrantResult
+	) error {
+		out = rotateRefreshGrantResult{}
 		row, err := queryExactlyOneStruct[refreshGrantRow](ctx, tx, `
 			UPDATE refresh_grants
 			SET rotation = rotation + 1
@@ -1837,27 +1863,28 @@ func rotateRefreshGrant(
 			"rotation": opts.Rotation,
 		})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return zero, fmt.Errorf("rotate the refresh grant: %w", err)
+			return fmt.Errorf("rotate the refresh grant: %w", err)
 		}
 		if err == nil && (opts.ClientId == "" || opts.ClientId == row.ClientId) {
 			test, err := readUserTest(ctx, tx, row.UserId)
 			if err != nil {
-				return zero, err
+				return err
 			}
-			return rotateRefreshGrantResult{
+			out = rotateRefreshGrantResult{
 				Rotated:  true,
 				UserId:   row.UserId,
 				Test:     test,
 				Rotation: row.Rotation,
-			}, nil
+			}
+			return nil
 		}
 		_, err = tx.Exec(ctx,
 			"DELETE FROM refresh_grants WHERE id = @id",
 			pgx.NamedArgs{"id": opts.GrantId})
 		if err != nil {
-			return zero, fmt.Errorf("revoke the refresh grant: %w", err)
+			return fmt.Errorf("revoke the refresh grant: %w", err)
 		}
-		return zero, nil
+		return nil
 	})
 	if err != nil {
 		return rotateRefreshGrantResult{}, err
@@ -1890,9 +1917,11 @@ func authorizeClient(
 func isClientAuthorized(
 	ctx context.Context, pool *pgxpool.Pool, userId uuid.UUID, clientId string,
 ) (bool, error) {
-	return withDSQLTransactionResult(ctx, pool, func(
+	var authorized bool
+	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
-	) (bool, error) {
+	) error {
+		authorized = false
 		_, err := queryExactlyOneRow[int](ctx, tx, `
 			SELECT 1
 			FROM authorized_clients
@@ -1902,11 +1931,13 @@ func isClientAuthorized(
 			"client_id": clientId,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return nil
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
-		return true, nil
+		authorized = true
+		return nil
 	})
+	return authorized, err
 }
