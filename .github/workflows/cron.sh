@@ -6,6 +6,32 @@ cd "$(dirname "$0")/../.." || exit 1
 
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
+git fetch --no-tags --prune --depth=1 origin \
+  '+refs/heads/*:refs/remotes/origin/*' || die "cannot fetch the branches"
+
+tips=$(git for-each-ref --format='%(refname:strip=3) %(committerdate:unix)' \
+  refs/remotes/origin) || die "cannot read the branch commit dates"
+
+while read -r branch committed; do
+  if [ -z "$branch" ] || [ "$branch" = main ] || [ "$branch" = HEAD ]; then
+    continue
+  fi
+
+  stale_seconds=$((3 * 24 * 60 * 60))
+  now=$(date +%s) || die "cannot read the time"
+
+  if [ $((now - committed)) -lt "$stale_seconds" ]; then
+    continue
+  fi
+
+  echo "The $branch branch received no commit in 3 days."
+
+  git push --quiet origin --delete "$branch" ||
+    die "cannot delete the $branch branch"
+done <<EOF
+$tips
+EOF
+
 branches=$(git ls-remote --heads origin | sed -e 's|.*refs/heads/||') ||
   die "cannot list the branches"
 
