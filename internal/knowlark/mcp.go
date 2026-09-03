@@ -48,7 +48,9 @@ const maxToolErrorLength = 200
 
 const maxLogFieldLength = 100
 
-const initializeInstructions = `
+const callHelpDescription = "Call `help` before use."
+
+const helpInstructions = `
 Knowlark is an MCP server that lets people use spaced repetition and mastery
 learning to study efficiently.
 
@@ -222,16 +224,22 @@ func newMCPServer(
 		Name:    "knowlark",
 		Title:   "Knowlark",
 		Version: "0.1.0",
-	}, &mcp.ServerOptions{
-		Instructions: formatInstruction(initializeInstructions, nil),
-	})
+	}, nil)
 
 	server.AddReceivingMiddleware(
 		withLogMethodMiddleware(),
 		withShortToolErrorMiddleware(maxErrorLength))
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "start_quiz",
+		Name: "help",
+		Description: "How to use Knowlark topics to quiz, learn, " +
+			"and study.",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+	}, m.handleHelpToolCall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "start_quiz",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -242,7 +250,8 @@ func newMCPServer(
 	}, m.handleStartQuizToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "list_topics",
+		Name:        "list_topics",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -252,7 +261,8 @@ func newMCPServer(
 	}, m.handleListTopicsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "get_topic",
+		Name:        "get_topic",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -263,7 +273,8 @@ func newMCPServer(
 	}, m.handleGetTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "create_topic",
+		Name:        "create_topic",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -281,7 +292,8 @@ func newMCPServer(
 	}, m.handleCreateTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "update_topic",
+		Name:        "update_topic",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -302,7 +314,8 @@ func newMCPServer(
 	}, m.handleUpdateTopicToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "list_concepts",
+		Name:        "list_concepts",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -313,7 +326,8 @@ func newMCPServer(
 	}, m.handleListConceptsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "delete_concept",
+		Name:        "delete_concept",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -324,7 +338,8 @@ func newMCPServer(
 	}, m.handleDeleteConceptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "create_attempt",
+		Name:        "create_attempt",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type:        "object",
 			Description: "Pass either `concept_id` or `new_concept`.",
@@ -369,7 +384,8 @@ func newMCPServer(
 	}, m.handleCreateAttemptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "list_attempts",
+		Name:        "list_attempts",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -380,7 +396,8 @@ func newMCPServer(
 	}, m.handleListAttemptsToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "update_attempt",
+		Name:        "update_attempt",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -392,7 +409,8 @@ func newMCPServer(
 	}, m.handleUpdateAttemptToolCall)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "create_issue",
+		Name:        "create_issue",
+		Description: callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
@@ -494,6 +512,15 @@ func shortenText(text string, maxLength int) string {
 		return text
 	}
 	return string(runes[:maxLength]) + "..."
+}
+
+type helpIn struct{}
+
+func (m *mcpServer) handleHelpToolCall(
+	ctx context.Context, req *mcp.CallToolRequest, in helpIn,
+) (*mcp.CallToolResult, any, error) {
+	return createTextResult(
+		formatInstruction(helpInstructions, nil)), nil, nil
 }
 
 type startQuizIn struct {
