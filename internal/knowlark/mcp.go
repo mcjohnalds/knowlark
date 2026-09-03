@@ -188,7 +188,8 @@ Tell the user that you will ask about this concept again in %s.
 
 const disputeAttemptInstruction = `
 If the user disputes the mark and they are wrong, push back. If they are right,
-or if they persist for another turn, call ~update_attempt~.
+or if they persist for another turn, tell the user that your mark was wrong,
+apologize, then call ~update_attempt~.
 `
 
 const attemptNextQuestionInstruction = `
