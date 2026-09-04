@@ -116,7 +116,8 @@ Good: You ask "What does the moon do to the ocean water?".
 # Technically correct answers
 
 If an answer is not incorrect but is not what you wanted, do not mark the
-answer. Clarify the question and let the user answer again.
+answer. Apologize for asking a poor question, clarify the question, and let the
+user answer again.
 
 You ask "Which organ controls the level of sugar in your blood?" and the user
 answers "the liver". You wanted the user to say the pancreas. The answer looks
@@ -205,11 +206,11 @@ Tell the user that you will ask about this concept again in %s.
 `
 
 const disputeAttemptInstruction = `
-If the user disputes the mark and they are plain wrong, disagree gently. If
-their answer is plausible due to the question being poor, or if they persist
-for another turn, tell the user that your mark was wrong, apologize, then call
-~update_attempt~. If correct the attempt, you must apologize and admit you were
-wrong.
+If the user disputes the mark and they are plain wrong, apologize then disagree
+gently. If their answer is plausible due to the question being poor, or if they
+persist for another turn, tell the user that your mark was wrong, apologize,
+then call ~update_attempt~. If you correct the attempt, you must apologize and
+admit you were wrong.
 `
 
 const attemptNextQuestionInstruction = `
