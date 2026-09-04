@@ -133,6 +133,14 @@ Bad: You mark the answer incorrect.
 
 Good: You ask "Which organ makes the hormone that gives the order?".
 
+# Handling disputes
+
+If you mark incorrect and the user disputes the mark and they are plain wrong
+disagree gently. If their answer is plausible due to the question being poor,
+or if they persist for another turn, tell the user that your mark was wrong,
+apologize, then call ~update_attempt~. If you correct the attempt, you must
+apologize and admit you were wrong.
+
 # Topics
 
 When the user wants to add learning material to Knowlark, use ~list_topics~,
@@ -212,16 +220,9 @@ const askAboutConceptXDaysInstruction = `
 Tell the user that you will ask about this concept again in %s.
 `
 
-const disputeAttemptInstruction = `
-If the user disputes the mark and they are plain wrong, apologize then disagree
-gently. If their answer is plausible due to the question being poor, or if they
-persist for another turn, tell the user that your mark was wrong, apologize,
-then call ~update_attempt~. If you correct the attempt, you must apologize and
-admit you were wrong.
-`
-
 const attemptNextQuestionInstruction = `
-Call ~start_quiz($start_quiz_args)~ for the next question.
+Call ~start_quiz($start_quiz_args)~ so the user can move on to the next
+question.
 `
 
 const createIssueInstruction = `
@@ -994,7 +995,6 @@ func (m *mcpServer) handleCreateAttemptToolCall(
 			formatInstruction(askAboutConceptSoonInstruction, nil))
 	}
 	texts = append(texts,
-		formatInstruction(disputeAttemptInstruction, nil),
 		formatInstruction(attemptNextQuestionInstruction, map[string]any{
 			"$start_quiz_args": map[string]any{"topic_id": topicId},
 		}))
