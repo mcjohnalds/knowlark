@@ -74,6 +74,15 @@ Call ~list_topics~ then ~start_quiz~ and follow the instructions.
 
 # Question guidelines
 
+Only ask a well-posed question. A well-posed question is specific enough to
+answer. It has a clear subject, clear criteria for a good answer, and no hidden
+contradictions.
+
+Bad: "Where is the line between weather and climate?"
+
+Good: "You want to know if a place is getting hotter. Do you look at weather or
+climate?"
+
 Never ask a double-barreled question.
 
 Bad: "How does the filter work, and where does it run?"
