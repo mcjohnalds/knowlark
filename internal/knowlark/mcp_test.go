@@ -273,7 +273,6 @@ func checkInstructions(
 		t.Fatalf("want an instruction block, got %d blocks", len(texts))
 	}
 	want = append(want,
-		formatInstruction(disputeAttemptInstruction, nil),
 		formatInstruction(attemptNextQuestionInstruction, map[string]any{
 			"$start_quiz_args": map[string]any{"topic_id": topicId},
 		}))
