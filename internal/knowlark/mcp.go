@@ -262,7 +262,8 @@ func newMCPServer(
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "start_quiz",
-		Description: callHelpDescription,
+		Description: "Always use this to quiz the user. " +
+			callHelpDescription,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
