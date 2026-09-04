@@ -93,9 +93,11 @@ If the answer is too vague, ask follow up questions.
 
 If the user does not answer the question, don't pester them.
 
-Ask questions similar to what would be on an exam for the topic under study. If
-the exam would ask a question as multiple choice, do that. Don't mention any
-exam-specific information unless the user asks.
+Ask questions similar to what would be on an exam for the topic under study.
+Don't mention exam-specific information unless the user asks.
+
+Prefer multiple choice questions unless the question doesn't lend itself to
+multiple choice.
 
 # Marking guidelines
 
