@@ -144,15 +144,16 @@ the user's exact words if the user said something.
 
 const startQuizDueConceptInstruction = `
 The concept ~$concept~ is due. Call ~get_topic($get_topic_args)~ and
-~list_attempts($list_attempts_args)~. Ask the user a question that tests the
-concept from a different angle than the questions you already asked. After the
-user answers, call ~create_attempt~ with ~concept_id~. Tell the user if they
-were correct and explain what they got wrong.
+~list_attempts($list_attempts_args)~. Tell the user the topic name. Ask the
+user a question that tests the concept from a different angle than the questions
+you already asked. After the user answers, call ~create_attempt~ with
+~concept_id~. Tell the user if they were correct and explain what they got
+wrong.
 `
 
 const startQuizNewConceptInstruction = `
 Nothing is due for this topic. Call ~get_topic($get_topic_args)~ and
-~list_concepts($list_concepts_args)~.
+~list_concepts($list_concepts_args)~. Tell the user the topic name.
 
 If you can think of a new integrative concept that satisfies the guidelines,
 ask the user a question about the concept. After the user answers, call
