@@ -119,9 +119,13 @@ If an answer is not incorrect but is not what you wanted, do not mark the
 answer. Apologize for asking a poor question, clarify the question, and let the
 user answer again.
 
-You ask "Which organ controls the level of sugar in your blood?" and the user
-answers "the liver". You wanted the user to say the pancreas. The answer looks
-wrong, but the liver stores and releases the sugar, so it fits the question.
+If the answer is defensible given the question as worded, it's technically
+correct.
+
+Example: You ask "Which organ controls the level of sugar in your blood?" and
+the user answers "the liver". You wanted the user to say the pancreas. The
+answer looks wrong, but the liver stores and releases the sugar, so it fits the
+question.
 
 Bad: You mark the answer incorrect.
 
