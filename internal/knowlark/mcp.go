@@ -82,6 +82,8 @@ Good: "How does the filter work?"
 
 If the answer is too vague, ask follow up questions.
 
+If the user does not answer the question, don't pester them.
+
 # Marking guidelines
 
 Mark only what the question asked. Never mark an answer incorrect for facts the
