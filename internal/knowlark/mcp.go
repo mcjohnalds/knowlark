@@ -148,7 +148,8 @@ the user's exact words if the user said something.
 `
 
 const startQuizDueConceptInstruction = `
-The concept ~$concept~ is due so you will ask a question about the concept.
+The concept ~$concept~ is due so you will ask a question about the concept. Do
+not mention this concept to the user.
 
 Call ~get_topic($get_topic_args)~ and ~list_attempts($list_attempts_args)~.
 Tell the user the topic name. Ask the user a question that tests the concept
@@ -159,7 +160,7 @@ correct and explain what they got wrong.
 
 const startQuizNewConceptInstruction = `
 Nothing is due for this topic so you will try to create a concept for the
-topic.
+topic. Do not mention this concept to the user.
 
 Call ~get_topic($get_topic_args)~ and ~list_concepts($list_concepts_args)~.
 Tell the user the topic name.
