@@ -14,15 +14,8 @@ jobs:
   push:
     runs-on: ubuntu-latest
     env:
-      # Run `go` with flags so that:
-      #
-      # - Every `go` command uses the same module cache.
-      # - The binary from `go build` only changes if the code changes.
-      #
-      # Both of these things speed up the deploy.
       CGO_ENABLED: 0
       GOFLAGS: -trimpath -buildvcs=false
-      TF_PLUGIN_CACHE_DIR: /home/runner/.terraform.d/plugin-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -31,13 +24,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
-
-      - uses: actions/cache@v4
-        with:
-          path: /home/runner/.terraform.d/plugin-cache
-          key: tf-${{ hashFiles('terraform/*/.terraform.lock.hcl') }}
-
-      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
 
       - uses: actions/setup-node@v4
         with:
@@ -60,55 +46,19 @@ jobs:
             https://github.com/mvdan/sh/releases/download/v3.13.1/shfmt_v3.13.1_linux_amd64
           chmod +x /usr/local/bin/shfmt
 
-      - if: github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
-          aws-region: us-west-2
+      - run: ./lint.sh
 
-      - if: github.ref == 'refs/heads/main'
-        run: ./.github/workflows/dns.sh
+      - run: go vet ./...
+
+      - run: node --test internal/site/*.test.js
+
+      - run: GOOS=linux GOARCH=arm64 go build ./...
 
       - uses: aws-actions/configure-aws-credentials@v4
-        id: sandbox_credentials
         with:
           role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
           aws-region: us-west-2
 
-      - run: ./.github/workflows/app.sh
-        env:
-          AWS_ACCOUNT_ID: ${{ steps.sandbox_credentials.outputs.aws-account-id }}
-          ENABLE_DSQL_INDEXES: ${{ github.ref_name == 'main' }}
-          TF_VAR_domain: ${{ github.ref_name }}.sandbox.knowlark.com
-          TF_VAR_zone_name: sandbox.knowlark.com
-          TF_VAR_enable_api_gateway_domain: ${{ github.ref_name != 'main' }}
-          TF_VAR_enable_bucket_expiry: ${{ github.ref_name == 'main' }}
-          TF_VAR_enable_cdn: ${{ github.ref_name == 'main' }}
-          TF_VAR_enable_deletion_protection: ${{ github.ref_name == 'main' }}
-          TF_VAR_enable_indexing: false
-          TF_VAR_enable_ses_alerts: ${{ github.ref_name == 'main' }}
-
       - run: ./test.sh
         env:
           DSQL_SCHEMA: ${{ github.ref_name }}
-
-      - if: github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@v4
-        id: production_credentials
-        with:
-          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
-          aws-region: us-west-2
-
-      - if: github.ref == 'refs/heads/main'
-        run: ./.github/workflows/app.sh
-        env:
-          AWS_ACCOUNT_ID: ${{ steps.production_credentials.outputs.aws-account-id }}
-          ENABLE_DSQL_INDEXES: true
-          TF_VAR_domain: knowlark.com
-          TF_VAR_zone_name: knowlark.com
-          TF_VAR_enable_api_gateway_domain: false
-          TF_VAR_enable_bucket_expiry: true
-          TF_VAR_enable_cdn: true
-          TF_VAR_enable_deletion_protection: true
-          TF_VAR_enable_indexing: true
-          TF_VAR_enable_ses_alerts: true

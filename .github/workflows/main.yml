@@ -1,6 +1,9 @@
 name: main
 
-on: workflow_dispatch
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: main
@@ -40,6 +43,13 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
+          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
+          aws-region: us-west-2
+
+      - run: ./.github/workflows/dns.sh
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
           role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
           aws-region: us-west-2
 
@@ -53,4 +63,21 @@ jobs:
           TF_VAR_enable_cdn: true
           TF_VAR_enable_deletion_protection: true
           TF_VAR_enable_indexing: false
+          TF_VAR_enable_ses_alerts: true
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.PRODUCTION_CI_ROLE }}
+          aws-region: us-west-2
+
+      - run: ./deploy.sh
+        env:
+          ENABLE_DSQL_INDEXES: true
+          TF_VAR_domain: knowlark.com
+          TF_VAR_zone_name: knowlark.com
+          TF_VAR_enable_api_gateway_domain: false
+          TF_VAR_enable_bucket_expiry: true
+          TF_VAR_enable_cdn: true
+          TF_VAR_enable_deletion_protection: true
+          TF_VAR_enable_indexing: true
           TF_VAR_enable_ses_alerts: true
