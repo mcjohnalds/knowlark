@@ -29,23 +29,15 @@ Create the roles that CI assumes:
 
 ## Deploy
 
-GitHub actions deploys an instance of Knowlark in the AWS sandbox account for
-every branch in GitHub.
-
-Website for a branch runs at `https://<branch>.sandbox.knowlark.com/`.
-
-Main also deploys to `https://knowlark.com/` in the production account.
+GitHub actions deploys the `main` branch to `https://knowlark.com`.
 
 ## Test
 
-Push to a branch to GitHub so GitHub actions can run tests.
+Push a branch to GitHub so GitHub actions can run tests.
 
 Do not run `go test` manually.
 
 ## Run locally
-
-Push a branch to GitHub so GitHub actions can create infrastructure then start
-HTTP server locally:
 
 ```
 AWS_PROFILE=sandbox ./dev.sh 8080
@@ -97,4 +89,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Name every field in a struct literal.
 - Do not run tests locally.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.
-- Do not manually deploy or run migrations. Only GitHub actions can do that.
+- Do not deploy by hand. Only GitHub actions deploys.
