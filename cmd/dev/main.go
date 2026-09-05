@@ -17,8 +17,9 @@ func main() {
 
 	port := os.Getenv("PORT")
 	dsqlHost := os.Getenv("DSQL_HOST")
-	if port == "" || dsqlHost == "" {
-		log.Error("PORT and DSQL_HOST must be set")
+	dsqlSchema := os.Getenv("DSQL_SCHEMA")
+	if port == "" || dsqlHost == "" || dsqlSchema == "" {
+		log.Error("PORT, DSQL_HOST, and DSQL_SCHEMA must be set")
 		os.Exit(1)
 	}
 
@@ -34,7 +35,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	pool, err := knowlark.OpenDSQL(ctx, dsqlHost)
+	pool, err := knowlark.OpenDSQL(ctx, dsqlHost, dsqlSchema)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)

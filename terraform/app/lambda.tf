@@ -11,12 +11,17 @@ locals {
         ENABLE_INDEXING       = tostring(var.enable_indexing)
         SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
         DSQL_HOST             = local.main_dsql
+        DSQL_SCHEMA           = "public"
       }
     }
 
     ops = {
-      timeout     = 600
-      environment = { DSQL_HOST = local.main_dsql }
+      timeout = 600
+
+      environment = {
+        DSQL_HOST   = local.main_dsql
+        DSQL_SCHEMA = "public"
+      }
     }
   }
 }

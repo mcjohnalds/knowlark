@@ -13,6 +13,7 @@ import (
 )
 
 type MigrateDSQLOptions struct {
+	Schema        string
 	EnableIndexes bool
 }
 
@@ -23,7 +24,13 @@ func MigrateDSQL(
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	err := executeDSQLWithRetry(ctx, pool, `
+	err := executeDSQLWithRetry(ctx, pool, "CREATE SCHEMA IF NOT EXISTS "+
+		pgx.Identifier{opts.Schema}.Sanitize())
+	if err != nil {
+		return fmt.Errorf("create schema %s: %w", opts.Schema, err)
+	}
+
+	err = executeDSQLWithRetry(ctx, pool, `
 		CREATE TABLE IF NOT EXISTS schema_version (
 			id      integer NOT NULL,
 			version integer NOT NULL,

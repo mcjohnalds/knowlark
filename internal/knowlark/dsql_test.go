@@ -56,7 +56,7 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
-	opts := MigrateDSQLOptions{EnableIndexes: false}
+	opts := MigrateDSQLOptions{Schema: "public", EnableIndexes: false}
 	if err := MigrateDSQL(ctx, pool, NewLogger(io.Discard), opts); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
@@ -264,7 +264,7 @@ func TestMigrateRerunsTheLastMigration(t *testing.T) {
 	pool := testDSQL(t)
 	ctx := context.Background()
 	log := NewLogger(io.Discard)
-	opts := MigrateDSQLOptions{EnableIndexes: false}
+	opts := MigrateDSQLOptions{Schema: "public", EnableIndexes: false}
 
 	want, err := readDSQLVersion(ctx, pool)
 	if err != nil {

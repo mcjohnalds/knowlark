@@ -43,7 +43,7 @@ select_workspace() {
 }
 
 migrate_database() {
-  DSQL_HOST=$(
+  DSQL_SCHEMA=public DSQL_HOST=$(
     terraform -chdir=terraform/database output -raw main_cluster_endpoint
   ) go run ./cmd/migrate
 }

@@ -14,11 +14,30 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func OpenDSQL(ctx context.Context, host string) (*pgxpool.Pool, error) {
+func OpenDSQL(
+	ctx context.Context, host string, schema string,
+) (*pgxpool.Pool, error) {
+	poolConfig, err := pgxpool.ParseConfig("")
+	if err != nil {
+		return nil, fmt.Errorf("parse pool config: %w", err)
+	}
+	// A pool config turns off the connector defaults, so we restore them.
+	poolConfig.MaxConnLifetime = connector.DefaultMaxConnLifetime
+	poolConfig.MaxConnIdleTime = connector.DefaultMaxConnIdleTime
+
+	setPath := "SET search_path TO " + pgx.Identifier{schema}.Sanitize()
+	poolConfig.AfterConnect = func(
+		ctx context.Context, conn *pgx.Conn,
+	) error {
+		_, err := conn.Exec(ctx, setPath)
+		return err
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 
-	pool, err := connector.NewPool(ctx, connector.Config{Host: host})
+	pool, err := connector.NewPool(
+		ctx, connector.Config{Host: host}, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

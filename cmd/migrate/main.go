@@ -12,12 +12,13 @@ func main() {
 	ctx := context.Background()
 
 	dsqlHost := os.Getenv("DSQL_HOST")
-	if dsqlHost == "" {
-		log.Error("DSQL_HOST is not set")
+	dsqlSchema := os.Getenv("DSQL_SCHEMA")
+	if dsqlHost == "" || dsqlSchema == "" {
+		log.Error("DSQL_HOST and DSQL_SCHEMA must be set")
 		os.Exit(1)
 	}
 
-	pool, err := knowlark.OpenDSQL(ctx, dsqlHost)
+	pool, err := knowlark.OpenDSQL(ctx, dsqlHost, dsqlSchema)
 	if err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
@@ -25,6 +26,7 @@ func main() {
 	defer pool.Close()
 
 	opts := knowlark.MigrateDSQLOptions{
+		Schema:        dsqlSchema,
 		EnableIndexes: os.Getenv("ENABLE_DSQL_INDEXES") == "true",
 	}
 
