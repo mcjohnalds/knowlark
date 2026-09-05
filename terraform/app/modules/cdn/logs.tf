@@ -20,8 +20,6 @@ resource "aws_s3_bucket" "logs" {
     data.aws_caller_identity.current.account_id,
     data.aws_region.current.region,
   )
-
-  force_destroy = !var.enable_deletion_protection
 }
 
 resource "aws_s3_bucket_ownership_controls" "logs" {

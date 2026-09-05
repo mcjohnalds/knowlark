@@ -50,7 +50,7 @@ ephemeral "aws_secretsmanager_random_password" "key" {
 resource "aws_secretsmanager_secret" "signing_key" {
   name_prefix             = "${local.prefix}-signing-key-"
   description             = "The HMAC key for tokens and sessions."
-  recovery_window_in_days = var.enable_deletion_protection ? 30 : 0
+  recovery_window_in_days = 30
 }
 
 resource "aws_secretsmanager_secret_version" "signing_key" {
@@ -141,8 +141,6 @@ resource "aws_s3_bucket" "build" {
     data.aws_caller_identity.current.account_id,
     data.aws_region.current.region,
   )
-
-  force_destroy = !var.enable_deletion_protection
 }
 
 resource "aws_s3_bucket_ownership_controls" "build" {
@@ -162,8 +160,6 @@ resource "aws_s3_bucket_public_access_block" "build" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "build" {
-  count = var.enable_bucket_expiry ? 1 : 0
-
   bucket = aws_s3_bucket.build.id
 
   rule {

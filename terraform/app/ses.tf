@@ -51,8 +51,6 @@ resource "aws_route53_record" "mail_from_spf" {
 }
 
 module "ses_alerts" {
-  count = var.enable_ses_alerts ? 1 : 0
-
   source        = "./modules/ses_alerts"
   name          = local.prefix
   account       = data.aws_caller_identity.current.account_id
@@ -97,8 +95,6 @@ resource "aws_s3_bucket" "test" {
     data.aws_caller_identity.current.account_id,
     data.aws_region.current.region,
   )
-
-  force_destroy = !var.enable_deletion_protection
 }
 
 resource "aws_s3_bucket_ownership_controls" "test" {
@@ -118,8 +114,6 @@ resource "aws_s3_bucket_public_access_block" "test" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "test" {
-  count = var.enable_bucket_expiry ? 1 : 0
-
   bucket = aws_s3_bucket.test.id
 
   rule {

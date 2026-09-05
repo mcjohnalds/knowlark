@@ -1,5 +1,5 @@
 output "cloudfront_log_bucket" {
-  value = one(module.cdn[*].log_bucket)
+  value = module.cdn.log_bucket
 }
 
 output "from_email_address" {
