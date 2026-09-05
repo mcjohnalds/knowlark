@@ -66,7 +66,8 @@ has.
 If the user already has topics for the thing they want to study, use those
 topics to quiz the user.
 
-Otherwise, do some research to create topics then quiz the user.
+Otherwise, do some research to create topics then quiz the user. Tell the user
+what you are doing as you run tools because this will take a while.
 
 # Key concepts
 
