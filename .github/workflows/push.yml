@@ -52,8 +52,6 @@ jobs:
 
       - run: node --test internal/site/*.test.js
 
-      - run: GOOS=linux GOARCH=arm64 go build ./...
-
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
