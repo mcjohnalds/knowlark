@@ -36,27 +36,28 @@ func testDSQL(t *testing.T) *pgxpool.Pool {
 }
 
 func openTestDSQL() (*pgxpool.Pool, error) {
-	endpoint := os.Getenv("TEST_CLUSTER_ENDPOINT")
-	if endpoint == "" {
-		return nil, errors.New("TEST_CLUSTER_ENDPOINT is not set")
+	host := os.Getenv("DSQL_HOST")
+	schema := os.Getenv("DSQL_SCHEMA")
+	if host == "" || schema == "" {
+		return nil, errors.New("DSQL_HOST and DSQL_SCHEMA must be set")
 	}
 	ctx := context.Background()
 
-	poolConfig, err := pgxpool.ParseConfig("")
+	poolConfig, err := newDSQLPoolConfig(schema)
 	if err != nil {
-		return nil, fmt.Errorf("parse pool config: %w", err)
+		return nil, err
 	}
 	poolConfig.MaxConns = testConns
 	pool, err := connector.NewPool(
-		ctx, connector.Config{Host: endpoint}, poolConfig)
+		ctx, connector.Config{Host: host}, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open pool: %w", err)
 	}
-	if err := dropTestTables(ctx, pool); err != nil {
+	if err := dropTestTables(ctx, pool, schema); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("drop tables: %w", err)
 	}
-	opts := MigrateDSQLOptions{Schema: "public", EnableIndexes: false}
+	opts := MigrateDSQLOptions{Schema: schema, EnableIndexes: false}
 	if err := MigrateDSQL(ctx, pool, NewLogger(io.Discard), opts); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
@@ -68,15 +69,17 @@ func openTestDSQL() (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func dropTestTables(ctx context.Context, pool *pgxpool.Pool) error {
+func dropTestTables(
+	ctx context.Context, pool *pgxpool.Pool, schema string,
+) error {
 	var names []string
 	err := withDSQLTransaction(ctx, pool, func(
 		ctx context.Context, tx pgx.Tx,
 	) error {
 		var err error
 		names, err = queryRows[string](ctx, tx,
-			"SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
-			nil)
+			"SELECT tablename FROM pg_tables WHERE schemaname = @schema",
+			pgx.NamedArgs{"schema": schema})
 		return err
 	})
 	if err != nil {
@@ -85,8 +88,8 @@ func dropTestTables(ctx context.Context, pool *pgxpool.Pool) error {
 
 	var drops []string
 	for _, name := range names {
-		drops = append(drops,
-			"DROP TABLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+		drops = append(drops, "DROP TABLE IF EXISTS "+
+			pgx.Identifier{schema, name}.Sanitize())
 	}
 	return executeDSQLDDLWithRetry(ctx, pool, drops)
 }
@@ -264,7 +267,10 @@ func TestMigrateRerunsTheLastMigration(t *testing.T) {
 	pool := testDSQL(t)
 	ctx := context.Background()
 	log := NewLogger(io.Discard)
-	opts := MigrateDSQLOptions{Schema: "public", EnableIndexes: false}
+	opts := MigrateDSQLOptions{
+		Schema:        os.Getenv("DSQL_SCHEMA"),
+		EnableIndexes: false,
+	}
 
 	want, err := readDSQLVersion(ctx, pool)
 	if err != nil {

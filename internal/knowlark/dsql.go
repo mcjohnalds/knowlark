@@ -17,6 +17,23 @@ import (
 func OpenDSQL(
 	ctx context.Context, host string, schema string,
 ) (*pgxpool.Pool, error) {
+	poolConfig, err := newDSQLPoolConfig(schema)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+
+	pool, err := connector.NewPool(
+		ctx, connector.Config{Host: host}, poolConfig)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	return pool, nil
+}
+
+func newDSQLPoolConfig(schema string) (*pgxpool.Config, error) {
 	poolConfig, err := pgxpool.ParseConfig("")
 	if err != nil {
 		return nil, fmt.Errorf("parse pool config: %w", err)
@@ -32,16 +49,7 @@ func OpenDSQL(
 		_, err := conn.Exec(ctx, setPath)
 		return err
 	}
-
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-
-	pool, err := connector.NewPool(
-		ctx, connector.Config{Host: host}, poolConfig)
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-	return pool, nil
+	return poolConfig, nil
 }
 
 func withDSQLTransaction(

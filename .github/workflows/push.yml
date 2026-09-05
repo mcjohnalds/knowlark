@@ -88,10 +88,9 @@ jobs:
           TF_VAR_enable_indexing: false
           TF_VAR_enable_ses_alerts: ${{ github.ref_name == 'main' }}
 
-      - run: |
-          TEST_CLUSTER_ENDPOINT=$(
-            terraform -chdir=terraform/app output -raw test_cluster_endpoint
-          ) go test -parallel 16 ./...
+      - run: ./test.sh
+        env:
+          DSQL_SCHEMA: ${{ github.ref_name }}
 
       - if: github.ref == 'refs/heads/main'
         uses: aws-actions/configure-aws-credentials@v4

@@ -17,4 +17,7 @@ check_branch_name() {
 
   [ "$1" != default ] ||
     die "the branch name must not be default"
+
+  [ "$1" != public ] ||
+    die "the branch name must not be public"
 }
