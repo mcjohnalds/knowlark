@@ -54,7 +54,8 @@ UptimeRobot polls `GET /health`.
 The ops Lambda runs admin commands:
 
 ```
-AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
+AWS_PROFILE=sandbox ./invoke-ops.sh \
+  '{"command": "delete-user", "user_id": "<user-id>"}'
 ```
 
 ## Icons

@@ -92,7 +92,12 @@ bug.
       tr '_-' '/+' | base64 -d | jq -r .sub
     ```
 
-20. Run `AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <sub>`.
+20. Run the delete command with the `sub` claim:
+
+    ```
+    AWS_PROFILE=sandbox ./invoke-ops.sh \
+      '{"command": "delete-user", "user_id": "<sub>"}'
+    ```
 
 21. Run `agent-browser close`.
 

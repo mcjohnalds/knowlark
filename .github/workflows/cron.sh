@@ -36,7 +36,8 @@ branches=$(git ls-remote --heads origin | sed -e 's|.*refs/heads/||') ||
 printf '%s\n' "$branches" | grep -qxF -- main ||
   die "the branch list holds no main branch"
 
-schemas=$(./invoke-ops.sh list-schemas) || die "cannot list the schemas"
+schemas=$(./invoke-ops.sh '{"command": "list-schemas"}') ||
+  die "cannot list the schemas"
 
 for schema in $schemas; do
   case "$schema" in
@@ -49,6 +50,8 @@ for schema in $schemas; do
 
   echo "The branch of the $schema schema is gone."
 
-  ./invoke-ops.sh drop-schema "$schema" ||
-    die "cannot drop the $schema schema"
+  payload=$(jq -nc --arg s "$schema" '{command: "drop-schema", schema: $s}') ||
+    die "cannot build the payload"
+
+  ./invoke-ops.sh "$payload" || die "cannot drop the $schema schema"
 done

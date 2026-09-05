@@ -26,4 +26,6 @@ jobs:
 
       - env:
           BRANCH: ${{ github.event.ref }}
-        run: ./invoke-ops.sh drop-schema "$BRANCH"
+        run: |
+          ./invoke-ops.sh "$(jq -nc --arg s "$BRANCH" \
+            '{command: "drop-schema", schema: $s}')"
