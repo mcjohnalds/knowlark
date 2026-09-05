@@ -1,0 +1,56 @@
+name: main
+
+on: workflow_dispatch
+
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0
+      GOFLAGS: -trimpath -buildvcs=false
+      TF_PLUGIN_CACHE_DIR: /home/runner/.terraform.d/plugin-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: cat roles.env >>"$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/.terraform.d/plugin-cache
+          key: tf-${{ hashFiles('terraform/*/.terraform.lock.hcl') }}
+
+      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
+          aws-region: us-west-2
+
+      - run: ./deploy.sh
+        env:
+          ENABLE_DSQL_INDEXES: true
+          TF_VAR_domain: main.sandbox.knowlark.com
+          TF_VAR_zone_name: sandbox.knowlark.com
+          TF_VAR_enable_api_gateway_domain: false
+          TF_VAR_enable_bucket_expiry: true
+          TF_VAR_enable_cdn: true
+          TF_VAR_enable_deletion_protection: true
+          TF_VAR_enable_indexing: false
+          TF_VAR_enable_ses_alerts: true
