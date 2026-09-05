@@ -32,6 +32,7 @@ func NewMux(
 	}
 	mux.HandleFunc("/", s.handleSite)
 	mux.HandleFunc("/author-photo.webp", handleAuthorPhoto)
+	mux.HandleFunc("GET /screenshots/{name}", handleScreenshot)
 	mux.HandleFunc("/inter.woff2", handleFont)
 	mux.HandleFunc("GET /site.js", handleScript)
 	mux.HandleFunc("GET /proof-of-work.js", handleProofOfWorkScript)

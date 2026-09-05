@@ -256,6 +256,69 @@ footer .social {
   min-height: 100svh;
 }
 
+.tabs {
+  display: flex;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2rem;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 0.6rem 0.9rem;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--foreground);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--foreground);
+  border-bottom-color: var(--accent);
+}
+
+.setup {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.setup li {
+  margin-bottom: 2rem;
+}
+
+.setup li:last-child {
+  margin-bottom: 0;
+}
+
+.setup p {
+  margin: 0 0 1rem;
+}
+
+.setup .address {
+  max-width: 26rem;
+  margin-bottom: 1rem;
+  padding: 0.6rem 1rem;
+}
+
+.setup img {
+  display: block;
+  width: 100%;
+  max-width: 18rem;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
 .prompt {
   display: flex;
   gap: 1rem;

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"path"
 	"strings"
 )
 
@@ -42,6 +43,13 @@ var AppleTouchIcon []byte
 
 //go:embed og-image.png
 var OpenGraphImage []byte
+
+//go:embed screenshots/*.webp
+var screenshotFiles embed.FS
+
+func Screenshot(name string) ([]byte, error) {
+	return screenshotFiles.ReadFile("screenshots/" + path.Base(name))
+}
 
 const (
 	iconBackground = "#1d6b4f"
@@ -166,7 +174,8 @@ func executePage(t *template.Template, page pageData) ([]byte, error) {
 }
 
 type IndexPage struct {
-	Prompt string
+	ServerURL string
+	Prompt    string
 }
 
 func RenderIndex(route Route) ([]byte, error) {
@@ -178,6 +187,7 @@ func RenderIndex(route Route) ([]byte, error) {
 			"resurfacing knowledge just before you forget. Study less. " +
 			"Remember more.",
 	}), IndexPage{
+		ServerURL: route.BaseURL + "/mcp",
 		Prompt: "Add the MCP server " + route.BaseURL + "/mcp and help me " +
 			"start studying.",
 	})

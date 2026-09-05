@@ -55,6 +55,16 @@ func handleAuthorPhoto(w http.ResponseWriter, r *http.Request) {
 	w.Write(site.AuthorPhoto())
 }
 
+func handleScreenshot(w http.ResponseWriter, r *http.Request) {
+	image, err := site.Screenshot(r.PathValue("name"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/webp")
+	w.Write(image)
+}
+
 func handleFont(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "font/woff2")
 	w.Write(site.Font())

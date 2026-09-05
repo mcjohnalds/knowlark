@@ -27,6 +27,7 @@ var crawlablePaths = []string{
 	"/inter.woff2",
 	"/llms.txt",
 	"/og-image.png",
+	"/screenshots/",
 	"/sitemap.xml",
 }
 
