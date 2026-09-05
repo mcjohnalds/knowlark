@@ -174,8 +174,9 @@ func executePage(t *template.Template, page pageData) ([]byte, error) {
 }
 
 type IndexPage struct {
-	ServerURL string
-	Prompt    string
+	ServerURL   string
+	Prompt      string
+	StudyPrompt string
 }
 
 func RenderIndex(route Route) ([]byte, error) {
@@ -187,9 +188,9 @@ func RenderIndex(route Route) ([]byte, error) {
 			"resurfacing knowledge just before you forget. Study less. " +
 			"Remember more.",
 	}), IndexPage{
-		ServerURL: route.BaseURL + "/mcp",
-		Prompt: "Add the MCP server " + route.BaseURL + "/mcp and help me " +
-			"start studying.",
+		ServerURL:   route.BaseURL + "/mcp",
+		Prompt:      "Add this MCP server: " + route.BaseURL + "/mcp",
+		StudyPrompt: "Help me study for the AWS CCP exam with Knowlark",
 	})
 }
 

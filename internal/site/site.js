@@ -11,9 +11,7 @@ for (const tab of tabs) {
   });
 }
 
-const button = document.querySelector(".copy");
-
-if (button) {
+for (const button of document.querySelectorAll(".copy")) {
   const label = button.querySelector("span");
   let timer;
   button.addEventListener("click", async () => {

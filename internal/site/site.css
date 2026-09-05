@@ -334,10 +334,11 @@ footer .social {
   min-width: 14rem;
 }
 
-.copy {
+.button.copy {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  border-color: var(--accent);
   transition: transform 0.1s;
 }
 

@@ -22,7 +22,9 @@
       </svg>
       Your AI
     </h2>
-    <p class="chat-you"><span>Help me study for the AWS CCP exam.</span></p>
+    <p class="chat-you">
+      <span>Help me study for the AWS CCP exam with Knowlark.</span>
+    </p>
     <p class="chat-tool">
       <span>
         <svg
@@ -627,7 +629,7 @@
           />
         </li>
         <li>
-          <p>Tell Claude to help you study.</p>
+          <p>Tell Claude to help you study with Knowlark.</p>
           <img
             src="/screenshots/claude-study.webp"
             width="576"
@@ -738,7 +740,7 @@
           />
         </li>
         <li>
-          <p>Tell ChatGPT to help you study.</p>
+          <p>Tell ChatGPT to help you study with Knowlark.</p>
           <img
             src="/screenshots/chatgpt-study.webp"
             width="576"
@@ -756,43 +758,57 @@
       aria-labelledby="other-tab"
       hidden
     >
-      <p>Paste this prompt into your AI.</p>
-      <div class="prompt">
-        <code>{{.Prompt}}</code>
-        <button class="button copy" type="button" data-prompt="{{.Prompt}}">
-          <svg
-            class="copy-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="9" y="9" width="12" height="12" rx="2" />
-            <path
-              d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"
-            />
-          </svg>
-          <svg
-            class="copied-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-          <span>Copy</span>
-        </button>
-      </div>
+      <ol class="setup">
+        <li>
+          <p>Paste this prompt into your AI.</p>
+          <div class="prompt">
+            <code>{{.Prompt}}</code>
+            {{template "copy" .Prompt}}
+          </div>
+        </li>
+        <li>
+          <p>Follow instructions to connect Knowlark MCP.</p>
+        </li>
+        <li>
+          <p>Tell your AI to help you study with Knowlark.</p>
+          <div class="prompt">
+            <code>{{.StudyPrompt}}</code>
+            {{template "copy" .StudyPrompt}}
+          </div>
+        </li>
+      </ol>
     </div>
   </div>
 </section>
+{{end}} {{define "copy"}}
+<button class="button plain copy" type="button" data-prompt="{{.}}">
+  <svg
+    class="copy-icon"
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+  </svg>
+  <svg
+    class="copied-icon"
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M20 6 9 17l-5-5" />
+  </svg>
+  <span>Copy</span>
+</button>
 {{end}}
