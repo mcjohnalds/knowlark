@@ -3,6 +3,8 @@ package knowlark
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,5 +90,80 @@ func TestOpsRejections(t *testing.T) {
 				t.Errorf("error = %v, want it to contain %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestOpsListSchemas(t *testing.T) {
+	t.Parallel()
+	pool := testDSQL(t)
+	ctx := context.Background()
+
+	payload := marshalJSON(map[string]string{"command": "list-schemas"})
+	out, err := HandleOpsPayload(ctx, pool, json.RawMessage(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := strings.Split(out, "\n")
+
+	if !slices.Contains(names, "public") {
+		t.Errorf("the list holds no public schema: %q", out)
+	}
+	if want := os.Getenv("DSQL_SCHEMA"); !slices.Contains(names, want) {
+		t.Errorf("the list holds no %s schema: %q", want, out)
+	}
+}
+
+func TestOpsDropSchema(t *testing.T) {
+	t.Parallel()
+	pool := testDSQL(t)
+	ctx := context.Background()
+	name := "drop-" + uuid.NewString()
+
+	create := "CREATE SCHEMA " + pgx.Identifier{name}.Sanitize()
+	if err := executeDSQLWithRetry(ctx, pool, create); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dropSchema(ctx, pool, name) })
+
+	table := pgx.Identifier{name, "t"}.Sanitize()
+	err := executeDSQLWithRetry(ctx, pool,
+		"CREATE TABLE "+table+" (id uuid NOT NULL, PRIMARY KEY (id))")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := marshalJSON(map[string]string{
+		"command": "drop-schema",
+		"schema":  name,
+	})
+	out, err := HandleOpsPayload(ctx, pool, json.RawMessage(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "dropped the schema " + name; out != want {
+		t.Errorf("result = %q, want %q", out, want)
+	}
+
+	names, err := listSchemas(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(names, name) {
+		t.Errorf("the schema %s survived the drop", name)
+	}
+}
+
+func TestOpsDropSchemaRefusesPublic(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	payload := marshalJSON(map[string]string{
+		"command": "drop-schema",
+		"schema":  "public",
+	})
+	want := "public is a protected schema"
+	_, err := HandleOpsPayload(ctx, nil, json.RawMessage(payload))
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
 	}
 }

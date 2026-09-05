@@ -34,14 +34,6 @@ output "test_bucket" {
   value = aws_s3_bucket.test.bucket
 }
 
-output "test_cluster_endpoint" {
-  value = format(
-    "%s.dsql.%s.on.aws",
-    aws_dsql_cluster.test.identifier,
-    data.aws_region.current.region,
-  )
-}
-
 output "test_email_address" {
   value = local.test_address
 }

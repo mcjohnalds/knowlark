@@ -13,7 +13,3 @@ data "terraform_remote_state" "database" {
     region = data.aws_region.current.region
   }
 }
-
-resource "aws_dsql_cluster" "test" {
-  deletion_protection_enabled = false
-}

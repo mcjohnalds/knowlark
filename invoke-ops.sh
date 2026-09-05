@@ -2,37 +2,36 @@
 # Run an ops command on the Knowlark ops Lambda.
 #
 #   AWS_PROFILE=sandbox ./invoke-ops.sh delete-user <user-id>
+#   AWS_PROFILE=sandbox ./invoke-ops.sh list-schemas
+#   AWS_PROFILE=sandbox ./invoke-ops.sh drop-schema <schema>
 
 set -o pipefail
 
 cd "$(dirname "$0")" || exit 1
 . ./lib.sh || exit 1
 
+usage="usage: invoke-ops.sh delete-user <user-id> | list-schemas |
+       invoke-ops.sh drop-schema <schema>"
+
 case "$1" in
   delete-user)
-    [ $# -eq 2 ] || die "usage: invoke-ops.sh delete-user <user-id>"
+    [ $# -eq 2 ] || die "$usage"
     payload=$(jq -nc --arg id "$2" '{command: "delete-user", user_id: $id}')
     ;;
+  list-schemas)
+    [ $# -eq 1 ] || die "$usage"
+    payload='{"command": "list-schemas"}'
+    ;;
+  drop-schema)
+    [ $# -eq 2 ] || die "$usage"
+    payload=$(jq -nc --arg s "$2" '{command: "drop-schema", schema: $s}')
+    ;;
   *)
-    die "usage: invoke-ops.sh delete-user <user-id>"
+    die "$usage"
     ;;
 esac
 
-branch=$(git rev-parse --abbrev-ref HEAD) || die "cannot read the branch"
-
-check_branch_name "$branch"
-
-state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
-
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" >/dev/null ||
-  die "cannot initialize terraform/app"
-
-terraform -chdir=terraform/app workspace select "$branch" >/dev/null ||
-  die "cannot select the $branch workspace"
-
-outputs=$(terraform -chdir=terraform/app output -json) ||
-  die "cannot read the terraform/app outputs"
+outputs=$(./read-terraform-outputs.sh) || exit 1
 
 function_name=$(printf '%s' "$outputs" | jq -re .ops_function_name.value) ||
   die "cannot read the ops_function_name output"

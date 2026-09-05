@@ -4,8 +4,6 @@ set -o pipefail
 cd "$(dirname "$0")/../.." || exit 1
 . ./lib.sh || exit 1
 
-state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
-
 git fetch --no-tags --prune --depth=1 origin \
   '+refs/heads/*:refs/remotes/origin/*' || die "cannot fetch the branches"
 
@@ -38,18 +36,19 @@ branches=$(git ls-remote --heads origin | sed -e 's|.*refs/heads/||') ||
 printf '%s\n' "$branches" | grep -qxF -- main ||
   die "the branch list holds no main branch"
 
-workspaces=$(aws s3 ls "s3://$state_bucket/env:/" |
-  awk '$1 == "PRE" { print $2 }' | tr -d /) ||
-  die "cannot list the workspaces"
+schemas=$(./invoke-ops.sh list-schemas) || die "cannot list the schemas"
 
-for workspace in $workspaces; do
-  check_branch_name "$workspace"
+for schema in $schemas; do
+  case "$schema" in
+    public | information_schema | sys | pg_*) continue ;;
+  esac
 
-  if printf '%s\n' "$branches" | grep -qxF -- "$workspace"; then
+  if printf '%s\n' "$branches" | grep -qxF -- "$schema"; then
     continue
   fi
 
-  echo "The branch of the $workspace workspace is gone."
-  ./.github/workflows/delete.sh "$workspace" ||
-    die "cannot destroy $workspace"
+  echo "The branch of the $schema schema is gone."
+
+  ./invoke-ops.sh drop-schema "$schema" ||
+    die "cannot drop the $schema schema"
 done
