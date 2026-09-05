@@ -22,40 +22,59 @@
       </svg>
       Your AI
     </h2>
-    <p class="chat-you"><span>Quiz me.</span></p>
-    <p class="chat-ai">
-      <span>Plants release oxygen. Where does the oxygen come from?</span>
-    </p>
-    <p class="chat-you"><span>From water.</span></p>
-    <p class="chat-ai">
-      <span>
-        Correct. Last time you said carbon dioxide. I'll ask you again in 6
-        days.
-      </span>
-    </p>
-    <p class="chat-you chat-file">
+    <p class="chat-you"><span>Help me study for the AWS CCP exam.</span></p>
+    <p class="chat-tool">
       <span>
         <svg
-          width="18"
-          height="18"
+          width="14"
+          height="14"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="1.6"
-          stroke-linejoin="round"
+          stroke-width="2"
+          stroke-linecap="round"
         >
-          <path
-            d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
-          />
-          <path d="M14 3v4h4" />
+          <circle cx="11" cy="11" r="7" />
+          <path d="M16 16l5 5" />
         </svg>
-        chapter.pdf
+        Searched the web
       </span>
     </p>
-    <p class="chat-you">
-      <span>Add this chapter on the Krebs cycle.</span>
+    <p class="chat-tool">
+      <span>
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        >
+          <path d="M4 6h16M4 12h16M4 18h9" />
+        </svg>
+        Created topics
+      </span>
     </p>
-    <p class="chat-ai"><span>Added.</span></p>
+    <p class="chat-ai chat-wide">
+      <span>
+        <span class="chat-line">Four topics added to Knowlark.</span>
+        <span class="chat-line">
+          First question: a job runs for ten minutes once a day. Which compute
+          service costs the least?
+        </span>
+        <span class="chat-line">
+          A. EC2 On-Demand<br />
+          B. AWS Lambda<br />
+          C. ECS on Fargate<br />
+          D. EC2 Reserved Instance
+        </span>
+      </span>
+    </p>
+    <p class="chat-you"><span>B.</span></p>
+    <p class="chat-ai">
+      <span>Correct. I'll ask you again in 6 days.</span>
+    </p>
   </div>
 </div>
 
@@ -72,8 +91,8 @@
       </li>
       <li>
         <p>
-          Paste learning material, or have your AI search the web, then tell
-          your AI to save the material to Knowlark.
+          Upload the exam guide, paste your notes, or have your AI search the
+          web.
         </p>
         <div class="chat">
           <p class="chat-you chat-file">
@@ -92,13 +111,29 @@
                 />
                 <path d="M14 3v4h4" />
               </svg>
-              chapter.pdf
+              exam.pdf
             </span>
           </p>
           <p class="chat-you">
-            <span>Add this chapter on photosynthesis to Knowlark.</span>
+            <span>Add this to Knowlark.</span>
           </p>
-          <p class="chat-ai"><span>Added a topic to Knowlark.</span></p>
+          <p class="chat-tool">
+            <span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M4 6h16M4 12h16M4 18h9" />
+              </svg>
+              Created topics
+            </span>
+          </p>
+          <p class="chat-ai"><span>Done.</span></p>
         </div>
       </li>
       <li>
@@ -108,12 +143,20 @@
         </p>
         <div class="chat">
           <p class="chat-you"><span>Quiz me.</span></p>
-          <p class="chat-ai">
-            <span>Plants release oxygen. Where does the oxygen come from?</span>
+          <p class="chat-ai chat-wide">
+            <span>
+              <span class="chat-line">
+                Who patches the operating system on an EC2 instance?
+              </span>
+              <span class="chat-line">
+                A. AWS<br />
+                B. You<br />
+                C. AWS Support<br />
+                D. The AMI vendor
+              </span>
+            </span>
           </p>
-          <p class="chat-you">
-            <span>From water. The plant splits water molecules.</span>
-          </p>
+          <p class="chat-you"><span>B.</span></p>
           <p class="chat-ai">
             <span>Correct. I'll ask you again in 6 days.</span>
           </p>

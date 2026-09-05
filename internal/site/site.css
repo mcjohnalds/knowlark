@@ -348,6 +348,37 @@ footer .social {
   color: var(--accent-foreground);
 }
 
+.chat-wide > span {
+  width: 62%;
+}
+
+.chat .chat-line {
+  display: block;
+  padding: 0;
+  max-width: none;
+  background: none;
+}
+
+.chat .chat-line + .chat-line {
+  margin-top: 0.6rem;
+}
+
+.chat .chat-tool {
+  text-align: left;
+  margin-bottom: 0.4rem;
+}
+
+.chat-tool span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.6rem;
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 .chat .chat-file {
   margin-bottom: 0.5rem;
 }
@@ -713,6 +744,14 @@ footer .social {
 
   .prompt .copy {
     justify-content: center;
+  }
+
+  .chat span {
+    max-width: 85%;
+  }
+
+  .chat-wide > span {
+    width: 85%;
   }
 
   .compare {
