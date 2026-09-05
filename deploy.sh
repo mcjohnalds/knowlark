@@ -37,13 +37,6 @@ build_lambdas() {
   done
 }
 
-start_terraform() {
-  terraform -chdir="terraform/$1" init -input=false -reconfigure \
-    -backend-config="bucket=$state_bucket" || return 1
-
-  terraform -chdir="terraform/$1" workspace select -or-create main
-}
-
 state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
 
 ./.github/workflows/put-state-bucket.sh "$state_bucket" ||
@@ -55,9 +48,13 @@ mkdir -p build || die "cannot create the build directory"
 
 build_lambdas || die "cannot build the lambdas"
 
-start_terraform database || die "cannot start terraform/database"
+terraform -chdir=terraform/database init -input=false -reconfigure \
+  -backend-config="bucket=$state_bucket" ||
+  die "cannot initialize terraform/database"
 
-start_terraform app || die "cannot start terraform/app"
+terraform -chdir=terraform/app init -input=false -reconfigure \
+  -backend-config="bucket=$state_bucket" ||
+  die "cannot initialize terraform/app"
 
 echo "Applying terraform/database."
 

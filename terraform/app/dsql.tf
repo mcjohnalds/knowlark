@@ -1,6 +1,5 @@
 data "terraform_remote_state" "database" {
-  backend   = "s3"
-  workspace = terraform.workspace
+  backend = "s3"
 
   config = {
     bucket = format(

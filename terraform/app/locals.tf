@@ -1,5 +1,5 @@
 locals {
-  prefix = "knowlark-${terraform.workspace}"
+  prefix = "knowlark-main"
 
   test_domain = "test.${var.domain}"
 
