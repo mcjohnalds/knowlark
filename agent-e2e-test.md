@@ -6,13 +6,13 @@ bug.
 1. Pick a browser session name that no other agent uses. Start every
    `agent-browser` command with `AGENT_BROWSER_SESSION=<name>`.
 
-2. Read the outputs of the deployment for your branch:
+2. Read the outputs of the deployment:
 
    ```
    AWS_PROFILE=sandbox ./read-terraform-outputs.sh
    ```
 
-   Read `site_url`, `test_email_address`, and `test_bucket`.
+   Read `site_url`, `mcp_url`, `test_email_address`, and `test_bucket`.
 
 3. Run `agent-browser open --headless <site_url>`.
 
@@ -50,10 +50,10 @@ bug.
 
 13. Enter the fresh one-time password. Sign in.
 
-14. Run `AWS_PROFILE=sandbox ./mcp.sh --method tools/list` in the background.
-    The script runs the MCP Inspector CLI against the deployed MCP endpoint. The
-    script prints `Please navigate to: <url>`, then waits for you to authorize
-    it.
+14. Run `AWS_PROFILE=sandbox ./mcp.sh <mcp_url> --method tools/list` in the
+    background. The script runs the MCP Inspector CLI against the MCP endpoint.
+    The script prints `Please navigate to: <url>`, then waits for you to
+    authorize it.
 
 15. Open `<url>` in your browser session.
 
@@ -66,7 +66,7 @@ bug.
     tool with this command:
 
     ```
-    AWS_PROFILE=sandbox ./mcp.sh --method tools/call \
+    AWS_PROFILE=sandbox ./mcp.sh <mcp_url> --method tools/call \
       --tool-name <name> --tool-arg <key>=<value>
     ```
 

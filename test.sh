@@ -9,12 +9,10 @@ cd "$(dirname "$0")" || exit 1
 
 check_branch_name "$DSQL_SCHEMA"
 
-state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
+outputs=$(./read-terraform-outputs.sh) || exit 1
 
-DSQL_HOST=$(
-  aws s3 cp "s3://$state_bucket/env:/main/app.tfstate" - |
-    jq -re .outputs.main_cluster_endpoint.value
-) || die "cannot read the main_cluster_endpoint output"
+DSQL_HOST=$(printf '%s' "$outputs" | jq -re .main_cluster_endpoint.value) ||
+  die "cannot read the main_cluster_endpoint output"
 
 export DSQL_SCHEMA DSQL_HOST
 

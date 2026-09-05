@@ -10,25 +10,6 @@ real_home=$HOME
 
 mkdir -p "$state" || die "cannot make the state directory"
 
-branch=$(git rev-parse --abbrev-ref HEAD) || die "cannot read the branch"
-
-check_branch_name "$branch"
-
-state_bucket=$(./get-terraform-state-bucket.sh) || exit 1
-
-terraform -chdir=terraform/app init -input=false \
-  -backend-config="bucket=$state_bucket" >/dev/null ||
-  die "cannot initialize terraform/app"
-
-terraform -chdir=terraform/app workspace select "$branch" >/dev/null ||
-  die "cannot select the $branch workspace"
-
-outputs=$(terraform -chdir=terraform/app output -json) ||
-  die "cannot read the terraform/app outputs"
-
-mcp_url=$(printf '%s' "$outputs" | jq -re .mcp_url.value) ||
-  die "cannot read the mcp_url output"
-
 port=6276
 while [ "$port" -lt 6296 ] && nc -z 127.0.0.1 "$port" >/dev/null 2>&1; do
   port=$((port + 1))
@@ -44,6 +25,8 @@ if [ -n "$(find "$state/client-id" -mmin -660 2>/dev/null)" ]; then
 fi
 
 if [ -z "$client_id" ]; then
+  outputs=$(./read-terraform-outputs.sh) || exit 1
+
   bucket=$(printf '%s' "$outputs" | jq -re .test_bucket.value) ||
     die "cannot read the test_bucket output"
 
@@ -82,5 +65,5 @@ chmod +x "$stub/open" || die "cannot write the browser stub"
 PATH="$stub:$PATH" MCP_AUTO_OPEN_ENABLED=true \
   HOME="$state" npm_config_cache="$real_home/.npm" \
   MCP_OAUTH_CALLBACK_URL="$callback" \
-  npx -y @modelcontextprotocol/inspector --cli "$mcp_url" \
-  --client-metadata-url "$client_id" "$@"
+  npx -y @modelcontextprotocol/inspector --cli "$@" \
+  --client-metadata-url "$client_id"

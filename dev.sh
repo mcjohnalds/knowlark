@@ -7,6 +7,10 @@ cd "$(dirname "$0")" || exit 1
 
 [ $# -eq 1 ] || die "usage: dev.sh <port>"
 
+DSQL_SCHEMA=$(git rev-parse --abbrev-ref HEAD) || die "cannot read the branch"
+
+check_branch_name "$DSQL_SCHEMA"
+
 outputs=$(./read-terraform-outputs.sh) || exit 1
 
 DSQL_HOST=$(printf '%s' "$outputs" | jq -re .main_cluster_endpoint.value) ||
@@ -20,8 +24,9 @@ FROM_EMAIL_ADDRESS=$(
 
 PORT=$1
 BASE_URL=http://localhost:$PORT
-DSQL_SCHEMA=public
 export PORT BASE_URL FROM_EMAIL_ADDRESS DSQL_HOST DSQL_SCHEMA
 export SIGNING_KEY_SECRET_ID
+
+go run ./cmd/migrate || die "cannot migrate the database"
 
 exec go run ./cmd/dev
