@@ -56,6 +56,18 @@ learning to study efficiently.
 
 You can add learning material to Knowlark or ask quiz questions.
 
+"You" refers to you, the AI, aka the model, not Knowlark.
+
+# Study
+
+When the user wants to study, call ~list_topics~ to see what topics the user
+has.
+
+If the user already has topics for the thing they want to study, use those
+topics to quiz the user.
+
+Otherwise, do some research to create topics then quiz the user.
+
 # Key concepts
 
 - Topic: Learning material. A topic is exhausted when its content holds no idea
@@ -263,8 +275,8 @@ func newMCPServer(
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "help",
-		Description: "How to use Knowlark topics to quiz, learn, " +
-			"and study.",
+		Description: "How to use Knowlark. " +
+			"Call when user wants to quiz, learn, or study.",
 		InputSchema: &jsonschema.Schema{Type: "object"},
 	}, m.handleHelpToolCall)
 
