@@ -56,8 +56,7 @@ jobs:
       - run: ./deploy.sh
         env:
           ENABLE_DSQL_INDEXES: true
-          TF_VAR_domain: main.sandbox.knowlark.com
-          TF_VAR_zone_name: sandbox.knowlark.com
+          TF_VAR_domain: sandbox.knowlark.com
           TF_VAR_enable_indexing: false
 
       - uses: aws-actions/configure-aws-credentials@v4
@@ -69,5 +68,4 @@ jobs:
         env:
           ENABLE_DSQL_INDEXES: true
           TF_VAR_domain: knowlark.com
-          TF_VAR_zone_name: knowlark.com
           TF_VAR_enable_indexing: true

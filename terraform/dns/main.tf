@@ -24,35 +24,6 @@ resource "aws_route53_record" "sandbox" {
   records = aws_route53_zone.sandbox.name_servers
 }
 
-resource "aws_acm_certificate" "sandbox" {
-  provider = aws.sandbox
-
-  domain_name       = "*.${aws_route53_zone.sandbox.name}"
-  validation_method = "DNS"
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "aws_route53_record" "sandbox_certificate" {
-  provider = aws.sandbox
-
-  zone_id         = aws_route53_zone.sandbox.zone_id
-  name            = local.sandbox_validation.resource_record_name
-  type            = local.sandbox_validation.resource_record_type
-  records         = [local.sandbox_validation.resource_record_value]
-  ttl             = 60
-  allow_overwrite = true
-}
-
-resource "aws_acm_certificate_validation" "sandbox" {
-  provider = aws.sandbox
-
-  certificate_arn         = aws_acm_certificate.sandbox.arn
-  validation_record_fqdns = [aws_route53_record.sandbox_certificate.fqdn]
-}
-
 resource "aws_route53_record" "mail" {
   zone_id = aws_route53_zone.main.zone_id
   name    = aws_route53_zone.main.name
