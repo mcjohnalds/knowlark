@@ -45,5 +45,4 @@ error=$(aws lambda invoke --function-name "$function_name" \
   die "cannot invoke $function_name"
 [ "$error" = "None" ] || die "$(cat "$out")"
 
-cat "$out"
-echo
+jq -re . "$out" || die "cannot read the result"

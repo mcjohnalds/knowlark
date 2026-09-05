@@ -1,0 +1,29 @@
+name: delete
+
+on: delete
+
+concurrency:
+  group: delete-${{ github.event.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  delete:
+    if: github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: cat roles.env >>"$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.SANDBOX_CI_ROLE }}
+          aws-region: us-west-2
+
+      - env:
+          BRANCH: ${{ github.event.ref }}
+        run: ./invoke-ops.sh drop-schema "$BRANCH"
