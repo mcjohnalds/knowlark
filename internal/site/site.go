@@ -104,6 +104,7 @@ func scriptURL() string {
 
 var (
 	indexTemplate           = parsePage("index")
+	startTemplate           = parsePage("start")
 	emailAddressTemplate    = parsePage("email-address")
 	oneTimePasswordTemplate = parsePage("one-time-password")
 	consentTemplate         = parsePage("consent")
@@ -173,7 +174,7 @@ func executePage(t *template.Template, page pageData) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-type IndexPage struct {
+type StartPage struct {
 	ServerURL   string
 	Prompt      string
 	StudyPrompt string
@@ -187,7 +188,16 @@ func RenderIndex(route Route) ([]byte, error) {
 		description: "This MCP turns your AI into a personal tutor, " +
 			"resurfacing knowledge just before you forget. Study less. " +
 			"Remember more.",
-	}), IndexPage{
+	}), nil)
+}
+
+func RenderStart(route Route) ([]byte, error) {
+	return renderPage(startTemplate, newHead(newHeadOptions{
+		route:       route,
+		title:       "Quick start guide — Knowlark",
+		ogTitle:     "Quick start guide — Knowlark",
+		description: "Connect your AI to Knowlark and start studying.",
+	}), StartPage{
 		ServerURL:   route.BaseURL + "/mcp",
 		Prompt:      "Add this MCP server: " + route.BaseURL + "/mcp",
 		StudyPrompt: "Help me study for the AWS CCP exam with Knowlark",

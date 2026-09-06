@@ -1,6 +1,6 @@
-const getStarted = document.getElementById("get-started");
+const getStarted = document.querySelectorAll('a[href="/start"]');
 
-if (getStarted) {
+if (getStarted.length) {
   if (!window.rdt) {
     window.rdt = function () {
       window.rdt.sendEvent
@@ -16,9 +16,11 @@ if (getStarted) {
   }
   window.rdt("init", "a2_jmxq80al8ovh");
   window.rdt("track", "PageVisit");
-  getStarted.addEventListener("click", () => {
-    window.rdt("track", "Lead");
-  });
+  for (const link of getStarted) {
+    link.addEventListener("click", () => {
+      window.rdt("track", "Lead");
+    });
+  }
 }
 
 const tabs = document.querySelectorAll(".tab");

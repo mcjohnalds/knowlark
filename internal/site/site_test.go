@@ -32,6 +32,7 @@ func TestPublicPageHead(t *testing.T) {
 		render func(Route) ([]byte, error)
 	}{
 		{path: "/", render: RenderIndex},
+		{path: "/start", render: RenderStart},
 		{path: "/terms", render: RenderTerms},
 		{path: "/privacy", render: RenderPrivacy},
 	}
