@@ -17,7 +17,6 @@ if (getStarted) {
   window.rdt("init", "a2_jmxq80al8ovh");
   window.rdt("track", "PageVisit");
   getStarted.addEventListener("click", () => {
-    // Opening the quick start guide is a content view, not a signup.
     window.rdt("track", "ViewContent");
   });
 }
