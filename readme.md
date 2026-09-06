@@ -91,3 +91,4 @@ Follow steps in `./agent-e2e-test.md`.
 - Do not run tests locally.
 - Check `robots.txt` and `sitemap.xml` after you change any route path.
 - Do not deploy by hand. Only GitHub actions deploys.
+- Always squash merge into main branch.
