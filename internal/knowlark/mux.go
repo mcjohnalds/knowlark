@@ -42,6 +42,7 @@ func NewMux(
 	mux.HandleFunc("/og-image.png", handleOpenGraphImage)
 	mux.HandleFunc("/apple-touch-icon.png", handleAppleTouchIcon)
 	mux.HandleFunc("GET /health", handleHealth)
+	mux.HandleFunc("GET /start", s.handleStart)
 	mux.HandleFunc("GET /terms", s.handleTerms)
 	mux.HandleFunc("GET /privacy", s.handlePrivacy)
 	mux.HandleFunc("GET /robots.txt", s.handleRobots)

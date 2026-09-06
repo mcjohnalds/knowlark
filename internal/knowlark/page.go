@@ -150,6 +150,27 @@ func (s *siteServer) handleSite(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *siteServer) handleStart(w http.ResponseWriter, r *http.Request) {
+	page, err := site.RenderStart(site.Route{
+		BaseURL: s.baseURL,
+		Path:    "/start",
+		Robots:  s.chooseRobots(),
+	})
+	if err != nil {
+		addLog(r.Context(), "error", err.Error())
+		renderErrorPage(w, r, renderErrorPageOptions{
+			baseURL: s.baseURL,
+			status:  http.StatusInternalServerError,
+			message: err.Error(),
+		})
+		return
+	}
+	writePage(w, writePageOptions{
+		status: http.StatusOK,
+		page:   page,
+	})
+}
+
 func (s *siteServer) handleTerms(w http.ResponseWriter, r *http.Request) {
 	page, err := site.RenderTerms(site.Route{
 		BaseURL: s.baseURL,

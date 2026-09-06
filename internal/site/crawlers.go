@@ -16,7 +16,7 @@ var largeLanguageModelTemplate = template.Must(
 	template.New("llms").Parse(largeLanguageModelGuide),
 )
 
-var indexablePaths = []string{"/", "/terms", "/privacy"}
+var indexablePaths = []string{"/", "/start", "/terms", "/privacy"}
 
 var crawlablePaths = []string{
 	"/.well-known/security.txt",
