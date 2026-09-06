@@ -105,7 +105,7 @@ func withSecurityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		if r.URL.Path == "/" {
+		if r.URL.Path == "/" || r.URL.Path == "/start" {
 			h.Set("Content-Security-Policy", strings.Replace(
 				contentSecurityPolicy,
 				"script-src 'self'",

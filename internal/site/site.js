@@ -1,6 +1,6 @@
-const getStarted = document.querySelectorAll('a[href="/start"]');
+const path = window.location.pathname;
 
-if (getStarted.length) {
+if (path === "/" || path === "/start") {
   if (!window.rdt) {
     window.rdt = function () {
       window.rdt.sendEvent
@@ -16,10 +16,8 @@ if (getStarted.length) {
   }
   window.rdt("init", "a2_jmxq80al8ovh");
   window.rdt("track", "PageVisit");
-  for (const link of getStarted) {
-    link.addEventListener("click", () => {
-      window.rdt("track", "Lead");
-    });
+  if (path === "/start") {
+    window.rdt("track", "Lead");
   }
 }
 
