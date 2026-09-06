@@ -1,3 +1,27 @@
+const getStarted = document.getElementById("get-started");
+
+if (getStarted) {
+  if (!window.rdt) {
+    window.rdt = function () {
+      window.rdt.sendEvent
+        ? window.rdt.sendEvent.apply(window.rdt, arguments)
+        : window.rdt.callQueue.push(arguments);
+    };
+    window.rdt.callQueue = [];
+    const pixel = document.createElement("script");
+    pixel.async = true;
+    pixel.src =
+      "https://www.redditstatic.com/ads/pixel.js?pixel_id=a2_jmxq80al8ovh";
+    document.head.appendChild(pixel);
+  }
+  window.rdt("init", "a2_jmxq80al8ovh");
+  window.rdt("track", "PageVisit");
+  getStarted.addEventListener("click", () => {
+    // Opening the quick start guide is a content view, not a signup.
+    window.rdt("track", "ViewContent");
+  });
+}
+
 const tabs = document.querySelectorAll(".tab");
 
 for (const tab of tabs) {

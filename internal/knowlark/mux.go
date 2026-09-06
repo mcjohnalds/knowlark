@@ -104,6 +104,14 @@ func withSecurityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		if r.URL.Path == "/" {
+			h.Set("Content-Security-Policy", strings.Replace(
+				contentSecurityPolicy,
+				"script-src 'self'",
+				"script-src 'self' https://www.redditstatic.com",
+				1,
+			))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
