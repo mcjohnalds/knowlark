@@ -17,7 +17,7 @@ if (getStarted) {
   window.rdt("init", "a2_jmxq80al8ovh");
   window.rdt("track", "PageVisit");
   getStarted.addEventListener("click", () => {
-    window.rdt("track", "ViewContent");
+    window.rdt("track", "Lead");
   });
 }
 
