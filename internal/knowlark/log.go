@@ -65,12 +65,11 @@ func withLogRequestMiddleware(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		event := &logEvent{fields: map[string]any{
-			"request_method": r.Method,
-			"request_path":   r.URL.Path,
+			"request_method":     r.Method,
+			"request_path":       r.URL.Path,
+			"request_user_agent": r.UserAgent(),
+			"request_referer":    r.Referer(),
 		}}
-		if agent := r.Header.Get("User-Agent"); agent != "" {
-			event.fields["request_user_agent"] = agent
-		}
 		ctx := context.WithValue(r.Context(), logEventKey{}, event)
 		start := time.Now()
 		writer := &statusWriter{ResponseWriter: w, status: http.StatusOK}

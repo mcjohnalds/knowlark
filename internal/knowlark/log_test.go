@@ -152,7 +152,7 @@ func TestRequestLogsTheUserAgent(t *testing.T) {
 		t, sink.lastLine(t), "request_user_agent", "claude-code/1.2.3")
 }
 
-func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
+func TestRequestLogsTheFullReferer(t *testing.T) {
 	t.Parallel()
 	sink := &logSink{}
 	h := withLogRequestMiddleware(
@@ -160,14 +160,12 @@ func TestRequestWithoutUserAgentOmitsTheField(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
 	)
 
-	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	r.Header.Del("User-Agent")
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	referer := "https://example.com/posts/123?campaign=launch"
+	r.Header.Set("Referer", referer)
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	line := sink.lastLine(t)
-	if _, ok := line["request_user_agent"]; ok {
-		t.Errorf("want no user agent field, got %v", line)
-	}
+	checkLogField(t, sink.lastLine(t), "request_referer", referer)
 }
 
 func TestEveryCallLogsTheClient(t *testing.T) {
