@@ -108,6 +108,7 @@ func handleAppleTouchIcon(w http.ResponseWriter, r *http.Request) {
 }
 
 type siteServer struct {
+	sendStartEvent func(*http.Request, startEvent) error
 	baseURL        string
 	enableIndexing bool
 	clock          clock

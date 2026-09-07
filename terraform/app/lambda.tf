@@ -6,12 +6,13 @@ locals {
       timeout = 20
 
       environment = {
-        BASE_URL              = local.base_url
-        FROM_EMAIL_ADDRESS    = local.from_address
-        ENABLE_INDEXING       = tostring(var.enable_indexing)
-        SIGNING_KEY_SECRET_ID = aws_secretsmanager_secret.signing_key.arn
-        DSQL_HOST             = local.main_dsql
-        DSQL_SCHEMA           = "public"
+        REDDIT_TOKEN_SECRET_ID = var.reddit_token_secret_arn
+        BASE_URL               = local.base_url
+        FROM_EMAIL_ADDRESS     = local.from_address
+        ENABLE_INDEXING        = tostring(var.enable_indexing)
+        SIGNING_KEY_SECRET_ID  = aws_secretsmanager_secret.signing_key.arn
+        DSQL_HOST              = local.main_dsql
+        DSQL_SCHEMA            = "public"
       }
     }
 
@@ -207,4 +208,21 @@ resource "aws_lambda_function" "lambda" {
     aws_cloudwatch_log_group.lambda,
     aws_secretsmanager_secret_version.signing_key,
   ]
+}
+
+data "aws_iam_policy_document" "read_reddit_token" {
+  count = var.reddit_token_secret_arn == "" ? 0 : 1
+
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [var.reddit_token_secret_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "read_reddit_token" {
+  count = var.reddit_token_secret_arn == "" ? 0 : 1
+
+  name   = "read-reddit-token"
+  role   = aws_iam_role.lambda.id
+  policy = data.aws_iam_policy_document.read_reddit_token[0].json
 }

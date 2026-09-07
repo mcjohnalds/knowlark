@@ -80,6 +80,7 @@ Follow steps in `./agent-e2e-test.md`.
 
 - One wide log per request.
 - Max 80 characters per line.
+- Keep `if` conditions short enough to fit on one line.
 - Put callers above the helpers they call. Keep a type, its constructor, and its
   methods together.
 - Function names must be actions, not things.

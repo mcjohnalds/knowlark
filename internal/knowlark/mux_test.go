@@ -143,7 +143,7 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestPublicPagesAllowRedditPixel(t *testing.T) {
+func TestPublicPagesRestrictScripts(t *testing.T) {
 	t.Parallel()
 	h := withSecurityHeadersMiddleware(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {},
@@ -151,7 +151,7 @@ func TestPublicPagesAllowRedditPixel(t *testing.T) {
 	for _, path := range []string{"/", "/start"} {
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
-		want := "script-src 'self' https://www.redditstatic.com; " +
+		want := "script-src 'self'; " +
 			"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		if got := res.Header().Get("Content-Security-Policy"); got != want {
 			t.Errorf("Content-Security-Policy = %q, want %q", got, want)

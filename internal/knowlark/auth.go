@@ -66,6 +66,7 @@ var (
 )
 
 type ServerConfig struct {
+	redditToken      string
 	baseURL          string
 	fromEmailAddress string
 	maxEmailSends    int
@@ -96,6 +97,13 @@ func LoadServerConfig(
 		return nil, err
 	}
 	cfg.signingKey = key
+	if id := os.Getenv("REDDIT_TOKEN_SECRET_ID"); id != "" {
+		token, err := fetchSigningKey(ctx, awsCfg, id)
+		if err != nil {
+			return nil, fmt.Errorf("load Reddit token: %w", err)
+		}
+		cfg.redditToken = string(token)
+	}
 	return cfg, nil
 }
 

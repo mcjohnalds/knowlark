@@ -1,23 +1,48 @@
-const path = window.location.pathname;
+if (window.location.pathname === "/start") {
+  sendStartEvent();
+}
 
-if (path === "/" || path === "/start") {
-  if (!window.rdt) {
-    window.rdt = function () {
-      window.rdt.sendEvent
-        ? window.rdt.sendEvent.apply(window.rdt, arguments)
-        : window.rdt.callQueue.push(arguments);
-    };
-    window.rdt.callQueue = [];
-    const pixel = document.createElement("script");
-    pixel.async = true;
-    pixel.src =
-      "https://www.redditstatic.com/ads/pixel.js?pixel_id=a2_jmxq80al8ovh";
-    document.head.appendChild(pixel);
+async function sendStartEvent() {
+  const key = "start-event";
+  let event;
+  try {
+    event = JSON.parse(sessionStorage.getItem(key));
+  } catch {}
+  if (event && Date.now() - event.at > 24 * 60 * 60 * 1000) {
+    event = null;
   }
-  window.rdt("init", "a2_jmxq80al8ovh");
-  window.rdt("track", "PageVisit");
-  if (path === "/start") {
-    window.rdt("track", "Lead");
+  if (event?.sent) {
+    return;
+  }
+  if (!event?.id) {
+    event = { id: crypto.randomUUID(), at: Date.now() };
+  }
+  const save = () => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(event));
+    } catch {}
+  };
+  save();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch("/events/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: event.id, at: event.at }),
+        keepalive: true,
+      });
+      if (response.ok) {
+        event.sent = true;
+        save();
+        return;
+      }
+      if (response.status < 500 && response.status !== 429) {
+        return;
+      }
+    } catch {}
+    if (attempt < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
 }
 

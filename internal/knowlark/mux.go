@@ -26,6 +26,9 @@ func NewMux(
 	mux := http.NewServeMux()
 
 	s := &siteServer{
+		sendStartEvent: func(r *http.Request, event startEvent) error {
+			return sendRedditStartEvent(r, cfg, event)
+		},
 		baseURL:        cfg.baseURL,
 		enableIndexing: cfg.enableIndexing,
 		clock:          cfg.clock,
@@ -58,6 +61,7 @@ func NewMux(
 
 	a := newAuthServer(cfg, pool, mail)
 	a.routes(mux)
+	mux.HandleFunc("POST /events/start", s.handleStartEvent)
 	mux.Handle(
 		"/mcp",
 		withCorsMiddleware(
@@ -67,7 +71,9 @@ func NewMux(
 		),
 	)
 
-	var handler http.Handler = a.withAuthenticateMiddleware(mux)
+	var handler http.Handler = a.withAuthenticateMiddleware(
+		withRedditClickIdMiddleware(cfg, mux),
+	)
 	if !cfg.enableIndexing {
 		handler = withNoIndexHeaderMiddleware(handler)
 	}
@@ -105,14 +111,7 @@ func withSecurityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		if r.URL.Path == "/" || r.URL.Path == "/start" {
-			h.Set("Content-Security-Policy", strings.Replace(
-				contentSecurityPolicy,
-				"script-src 'self'",
-				"script-src 'self' https://www.redditstatic.com",
-				1,
-			))
-		}
+
 		next.ServeHTTP(w, r)
 	})
 }
