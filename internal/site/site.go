@@ -175,9 +175,10 @@ func executePage(t *template.Template, page pageData) ([]byte, error) {
 }
 
 type StartPage struct {
-	ServerURL   string
-	Prompt      string
-	StudyPrompt string
+	ClaudeInstallURL string
+	ServerURL        string
+	Prompt           string
+	StudyPrompt      string
 }
 
 func RenderIndex(route Route) ([]byte, error) {
@@ -198,6 +199,9 @@ func RenderStart(route Route) ([]byte, error) {
 		ogTitle:     "Quick start guide — Knowlark",
 		description: "Connect your AI to Knowlark and start studying.",
 	}), StartPage{
+		ClaudeInstallURL: "https://claude.ai/customize/connectors" +
+			"?modal=add-custom-connector&connectorName=Knowlark" +
+			"&connectorUrl=https%3A%2F%2Fknowlark.com%2Fmcp",
 		ServerURL:   route.BaseURL + "/mcp",
 		Prompt:      "Add this MCP server: " + route.BaseURL + "/mcp",
 		StudyPrompt: "Help me study for the AWS CCP exam with Knowlark",
