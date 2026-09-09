@@ -361,51 +361,613 @@
 
 <section>
   <div class="wrap">
-    <h2>Use cases</h2>
-    <ul class="use-cases">
-      <li class="chat">
-        <h2 class="chat-title">Cloud certification</h2>
-        <p class="chat-ai">
-          <span>
-            Which S3 storage class is cheapest for data you read once a year?
+    <h2>What do you want to learn?</h2>
+    <p>See what studying with Knowlark looks like.</p>
+    <div class="use-cases" role="group" aria-label="Example topics">
+      <button
+        type="button"
+        id="example-cloud-button"
+        aria-pressed="false"
+        aria-controls="example-cloud"
+      >
+        Cloud certification
+      </button>
+      <button
+        type="button"
+        id="example-medical-button"
+        aria-pressed="false"
+        aria-controls="example-medical"
+      >
+        Medical school
+      </button>
+      <button
+        type="button"
+        id="example-javascript-button"
+        aria-pressed="true"
+        aria-controls="example-javascript"
+      >
+        JavaScript
+      </button>
+      <button
+        type="button"
+        id="example-bar-button"
+        aria-pressed="false"
+        aria-controls="example-bar"
+      >
+        Bar exam
+      </button>
+      <button
+        type="button"
+        id="example-spanish-button"
+        aria-pressed="false"
+        aria-controls="example-spanish"
+      >
+        Spanish
+      </button>
+      <button
+        type="button"
+        id="example-codebase-button"
+        aria-pressed="false"
+        aria-controls="example-codebase"
+      >
+        Codebase
+      </button>
+    </div>
+    <div
+      id="example-cloud"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-cloud-button"
+      hidden
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span
+          >Look up everything I'll need to know for the AWS Certified Cloud
+          Practitioner exam and add it to Knowlark.</span
+        >
+      </p>
+      <p class="chat-tool">
+        <span>Searched internet</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          Created topic “AWS Certified Cloud Practitioner” in Knowlark.
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> Quiz me. </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            An app only needs to read files from one S3 bucket. Which
+            permissions follow least privilege?
           </span>
-        </p>
-      </li>
-      <li class="chat">
-        <h2 class="chat-title">Medical school</h2>
-        <p class="chat-ai">
-          <span>
-            Which nerve carries taste from the back third of the tongue?
+          <span class="chat-line">
+            A. Full access to all S3 buckets<br />
+            B. Read access to just those files<br />
+            C. Administrator access<br />
+            D. Read and write access to all S3 buckets
           </span>
-        </p>
-      </li>
-      <li class="chat">
-        <h2 class="chat-title">JavaScript</h2>
-        <p class="chat-ai">
-          <span>What does Promise.all do when one promise rejects?</span>
-        </p>
-      </li>
-      <li class="chat">
-        <h2 class="chat-title">Bar exam</h2>
-        <p class="chat-ai">
-          <span>What makes an offer irrevocable under the UCC?</span>
-        </p>
-      </li>
-      <li class="chat">
-        <h2 class="chat-title">Spanish</h2>
-        <p class="chat-ai">
-          <span>When do you use ser instead of estar?</span>
-        </p>
-      </li>
-      <li class="chat">
-        <h2 class="chat-title">Codebase</h2>
-        <p class="chat-ai">
-          <span
-            >Which service retries a failed payout, and how many times?</span
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> B. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line"
+            >Next: An application needs temporary access to ...</span
           >
-        </p>
-      </li>
-    </ul>
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Topic: AWS Certified Cloud Practitioner.
+          </span>
+          <span class="chat-line">
+            A reporting service only reads one database table. Which permissions
+            should its role have?
+          </span>
+          <span class="chat-line">
+            A. Read and delete access to that table<br />
+            B. Full access to every table<br />
+            C. Read access to that table only<br />
+            D. Administrator access
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> C. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: A developer needs to assume a role in ...</span
+          >
+        </span>
+      </p>
+    </div>
+    <div
+      id="example-medical"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-medical-button"
+      hidden
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span>Add my study notes in Knowlark.</span>
+      </p>
+      <p class="chat-you chat-file">
+        <span>notes.pdf</span>
+      </p>
+      <p class="chat-tool">
+        <span>Read notes.pdf</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span> Created topic “Cranial nerves” in Knowlark. </span>
+      </p>
+      <p class="chat-you">
+        <span> Quiz me. </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Which cranial nerve carries taste from the posterior third of the
+            tongue?
+          </span>
+          <span class="chat-line">
+            A. The facial nerve (VII)<br />
+            B. The trigeminal nerve (V)<br />
+            C. The glossopharyngeal nerve (IX)<br />
+            D. The hypoglossal nerve (XII)
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> C. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line">Next: Which cranial nerve controls ...</span>
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line"> Topic: Cranial nerves. </span>
+          <span class="chat-line">
+            Taste signals from the back third of the tongue travel through which
+            cranial nerve?
+          </span>
+          <span class="chat-line">
+            A. IX<br />
+            B. VII<br />
+            C. V<br />
+            D. XII
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> A. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: A lesion affecting the facial nerve would ...</span
+          >
+        </span>
+      </p>
+    </div>
+    <div
+      id="example-javascript"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-javascript-button"
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span
+          >Search MDN and help me learn JavaScript promises with Knowlark.</span
+        >
+      </p>
+      <p class="chat-tool">
+        <span>Searched MDN</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span> Created topic “JavaScript promises” in Knowlark. </span>
+      </p>
+      <p class="chat-you">
+        <span> Quiz me. </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            You run three requests with Promise.all. One rejects. What happens
+            to the combined promise?
+          </span>
+          <span class="chat-line">
+            A. It fulfills with the two successful results<br />
+            B. It rejects with that error<br />
+            C. It retries the failed request<br />
+            D. It stays pending forever
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> B. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line"
+            >Next: What happens when an async function ...</span
+          >
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line"> Topic: JavaScript promises. </span>
+          <span class="chat-line">
+            Your app awaits Promise.all for a profile and notifications. The
+            profile request succeeds, but notifications reject. What happens to
+            the combined promise?
+          </span>
+          <span class="chat-line">
+            A. It fulfills with the profile only<br />
+            B. It retries notifications<br />
+            C. It fulfills with an error in the results array<br />
+            D. It rejects with the notification error
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> D. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: How would you handle an error thrown inside ...</span
+          >
+        </span>
+      </p>
+    </div>
+    <div
+      id="example-bar"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-bar-button"
+      hidden
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span>Add my study notes in Knowlark.</span>
+      </p>
+      <p class="chat-you chat-file">
+        <span>notes.pdf</span>
+      </p>
+      <p class="chat-tool">
+        <span>Read notes.pdf</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span> Created topic “Common-law contracts” in Knowlark. </span>
+      </p>
+      <p class="chat-you">
+        <span> Quiz me. </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            A painter offers to paint a room for $500. The homeowner replies, “I
+            accept only if you do it for $400.” Under common law, what is that
+            response?
+          </span>
+          <span class="chat-line">
+            A. An unconditional acceptance<br />
+            B. A counteroffer<br />
+            C. A revocation by the painter<br />
+            D. An inquiry that leaves the price unchanged
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> B. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line"
+            >Next: An offer states that acceptance must ...</span
+          >
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line"> Topic: Common-law contracts. </span>
+          <span class="chat-line">
+            A gardener offers a job for $200. The customer replies, “I accept
+            your offer. Would you consider $180?” Under common law, how does
+            this differ from a conditional acceptance?
+          </span>
+          <span class="chat-line">
+            A. Any mention of a different price rejects the offer<br />
+            B. The gardener has revoked the offer<br />
+            C. The customer accepts and separately requests a lower price<br />
+            D. The customer accepts only if the price falls
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> C. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: A buyer promises to keep an offer open ...</span
+          >
+        </span>
+      </p>
+    </div>
+    <div
+      id="example-spanish"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-spanish-button"
+      hidden
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span
+          >Find a guide to ser and estar and help me study it with
+          Knowlark.</span
+        >
+      </p>
+      <p class="chat-tool">
+        <span>Searched the web</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span> Created topic “Ser and estar” in Knowlark. </span>
+      </p>
+      <p class="chat-you">
+        <span> Quiz me. </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Choose the correct verb: “___ cansado hoy” (I am tired today).
+          </span>
+          <span class="chat-line">
+            A. Soy<br />
+            B. Es<br />
+            C. Está<br />
+            D. Estoy
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> D. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line"
+            >Next: Which verb would you use to describe ...</span
+          >
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line"> Topic: Ser and estar. </span>
+          <span class="chat-line">
+            Choose the correct verb: “___ nervioso hoy” (I am nervous today).
+          </span>
+          <span class="chat-line">
+            A. Soy<br />
+            B. Estoy<br />
+            C. Es<br />
+            D. Está
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> B. </span>
+      </p>
+      <p class="chat-tool">
+        <span> Called Knowlark · Recorded answer </span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: How would you say that your friend ...</span
+          >
+        </span>
+      </p>
+    </div>
+    <div
+      id="example-codebase"
+      class="chat use-case-chat"
+      role="region"
+      aria-labelledby="example-codebase-button"
+      hidden
+    >
+      <h3 class="chat-title">Your AI</h3>
+      <p class="chat-you">
+        <span>Explain our payments repo in GitHub at a high-level.</span>
+      </p>
+      <p class="chat-tool">
+        <span>Searched GitHub · Read repository files</span>
+      </p>
+      <p class="chat-ai">
+        <span> The payments API accepts payout requests and queues ... </span>
+      </p>
+      <p class="chat-you">
+        <span>Add this to Knowlark.</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Created topic</span>
+      </p>
+      <p class="chat-ai">
+        <span>Created topic “Payments system” in Knowlark.</span>
+      </p>
+      <p class="chat-you">
+        <span>Quiz me.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line"
+            >Which component retries a failed payout?</span
+          >
+          <span class="chat-line">
+            A. The API<br />
+            B. The payout worker<br />
+            C. The manual review queue<br />
+            D. The reporting service
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span>B.</span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Recorded answer</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again tomorrow.
+          </span>
+          <span class="chat-line"
+            >Next: What happens after the payout worker ...</span
+          >
+        </span>
+      </p>
+      <p class="chat-later">The next day</p>
+      <p class="chat-you">
+        <span>Quiz me with Knowlark.</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">Topic: Payments system.</span>
+          <span class="chat-line">
+            The API queues a failed payout. Which component picks it up and
+            retries it?
+          </span>
+          <span class="chat-line">
+            A. The reporting service<br />
+            B. The manual review queue<br />
+            C. The payout worker<br />
+            D. The API
+          </span>
+        </span>
+      </p>
+      <p class="chat-you">
+        <span> C. </span>
+      </p>
+      <p class="chat-tool">
+        <span>Called Knowlark · Recorded answer</span>
+      </p>
+      <p class="chat-ai">
+        <span>
+          <span class="chat-line">
+            Correct. I'll ask you about this again in a few days.
+          </span>
+          <span class="chat-line"
+            >Next: How does the payment system prevent ...</span
+          >
+        </span>
+      </p>
+    </div>
   </div>
 </section>
 

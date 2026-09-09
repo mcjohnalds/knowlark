@@ -463,7 +463,6 @@ footer .social {
 }
 
 .hero-chat {
-  max-width: 40rem;
   margin: 2rem 0 4rem;
 }
 
@@ -566,16 +565,42 @@ footer .social {
 }
 
 .use-cases {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.5rem 0;
 }
 
-.use-cases span {
-  max-width: 100%;
+.use-cases button {
+  font: inherit;
+  color: var(--foreground);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.6rem 0.9rem;
+  cursor: pointer;
+}
+
+.use-cases button:hover {
+  border-color: var(--accent);
+}
+
+.use-cases button[aria-pressed="true"] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.use-case-chat span {
+  max-width: 85%;
+}
+
+.use-case-chat .chat-later {
+  color: var(--muted);
+  text-align: center;
+  border-top: 1px solid var(--line);
+  padding-top: 1.25rem;
+  margin-top: 1.25rem;
 }
 
 .faq {
@@ -795,10 +820,6 @@ footer .social {
 
   .reasons > .reason:nth-child(even) .reason-figure {
     order: 0;
-  }
-
-  .use-cases {
-    grid-template-columns: 1fr;
   }
 
   .prompt {

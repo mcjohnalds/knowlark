@@ -77,3 +77,16 @@ for (const button of document.querySelectorAll(".copy")) {
     }, 2000);
   });
 }
+
+const examples = document.querySelectorAll(".use-cases button");
+
+for (const button of examples) {
+  button.addEventListener("click", () => {
+    for (const other of examples) {
+      const selected = other === button;
+      other.setAttribute("aria-pressed", String(selected));
+      document.getElementById(other.getAttribute("aria-controls")).hidden =
+        !selected;
+    }
+  });
+}
