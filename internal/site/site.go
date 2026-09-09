@@ -185,10 +185,9 @@ func RenderIndex(route Route) ([]byte, error) {
 	return renderPage(indexTemplate, newHead(newHeadOptions{
 		route:   route,
 		title:   "Knowlark",
-		ogTitle: "Walk into the exam knowing you'll pass",
-		description: "This MCP turns your AI into a personal tutor, " +
-			"resurfacing knowledge just before you forget. Study less. " +
-			"Remember more.",
+		ogTitle: "Study with Claude & ChatGPT.",
+		description: "Knowlark is a plugin for your AI. " +
+			"It takes your study notes and quizzes you on a schedule.",
 	}), nil)
 }
 

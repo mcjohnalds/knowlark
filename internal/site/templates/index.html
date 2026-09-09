@@ -1,9 +1,9 @@
 {{define "body"}}
 <div class="wrap">
-  <h1>Walk into the exam<br />knowing you'll pass.</h1>
+  <h1>Study with Claude &amp; ChatGPT.</h1>
   <p class="lead">
-    This MCP turns your AI into a personal tutor, resurfacing knowledge just
-    before you forget. Study less. Remember more.
+    Knowlark is a plugin for your AI. It takes your study notes and quizzes you
+    on a schedule.
   </p>
 
   <a class="button" id="get-started" href="/start">Get started</a>
@@ -23,23 +23,25 @@
       Your AI
     </h2>
     <p class="chat-you">
-      <span>Help me study for the AWS CCP exam with Knowlark.</span>
+      <span>Add my study notes to Knowlark.</span>
     </p>
-    <p class="chat-tool">
+    <p class="chat-you chat-file">
       <span>
         <svg
-          width="14"
-          height="14"
+          width="18"
+          height="18"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
+          stroke-width="1.6"
+          stroke-linejoin="round"
         >
-          <circle cx="11" cy="11" r="7" />
-          <path d="M16 16l5 5" />
+          <path
+            d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
+          />
+          <path d="M14 3v4h4" />
         </svg>
-        Searched the web
+        notes.doc
       </span>
     </p>
     <p class="chat-tool">
@@ -55,21 +57,20 @@
         >
           <path d="M4 6h16M4 12h16M4 18h9" />
         </svg>
-        Created topics
+        Knowlark · Created topic
       </span>
     </p>
     <p class="chat-ai chat-wide">
       <span>
-        <span class="chat-line">Four topics added to Knowlark.</span>
+        <span class="chat-line">Added to Knowlark.</span>
         <span class="chat-line">
-          First question: a job runs for ten minutes once a day. Which compute
-          service costs the least?
+          Quiz question: which chamber of the heart pumps blood around the body?
         </span>
         <span class="chat-line">
-          A. EC2 On-Demand<br />
-          B. AWS Lambda<br />
-          C. ECS on Fargate<br />
-          D. EC2 Reserved Instance
+          A. Left atrium<br />
+          B. Left ventricle<br />
+          C. Right atrium<br />
+          D. Right ventricle
         </span>
       </span>
     </p>
@@ -93,32 +94,16 @@
       </li>
       <li>
         <p>
-          Upload the exam guide, paste your notes, or have your AI search the
-          web.
+          Ask your AI to find study material on the web and add it to Knowlark.
         </p>
         <div class="chat">
-          <p class="chat-you chat-file">
+          <p class="chat-you">
             <span>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"
-                />
-                <path d="M14 3v4h4" />
-              </svg>
-              exam.pdf
+              Find an introduction to the circulatory system and add it to
+              Knowlark.
             </span>
           </p>
-          <p class="chat-you">
-            <span>Add this to Knowlark.</span>
-          </p>
+          <p class="chat-tool"><span>Searched the web</span></p>
           <p class="chat-tool">
             <span>
               <svg
@@ -132,7 +117,7 @@
               >
                 <path d="M4 6h16M4 12h16M4 18h9" />
               </svg>
-              Created topics
+              Knowlark · Created topic
             </span>
           </p>
           <p class="chat-ai"><span>Done.</span></p>
@@ -148,13 +133,13 @@
           <p class="chat-ai chat-wide">
             <span>
               <span class="chat-line">
-                Who patches the operating system on an EC2 instance?
+                Which blood vessels carry blood away from the heart?
               </span>
               <span class="chat-line">
-                A. AWS<br />
-                B. You<br />
-                C. AWS Support<br />
-                D. The AMI vendor
+                A. Veins<br />
+                B. Arteries<br />
+                C. Capillaries<br />
+                D. Lymph vessels
               </span>
             </span>
           </p>
