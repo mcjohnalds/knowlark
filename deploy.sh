@@ -68,18 +68,6 @@ DSQL_SCHEMA=public DSQL_HOST=$(
   terraform -chdir=terraform/database output -raw main_cluster_endpoint
 ) go run ./cmd/migrate || die "cannot migrate the database"
 
-distribution_arn=$(aws cloudfront list-distributions --output json |
-  jq -r --arg domain "$TF_VAR_domain" '
-    .DistributionList.Items[]? |
-    select((.Aliases.Items // []) | index($domain)) |
-    .ARN
-  ') || die "cannot find the CloudFront distribution"
-
-if [ -n "$distribution_arn" ]; then
-  ./terraform/app/modules/cdn/pricing-plan.sh cancel "$distribution_arn" ||
-    die "cannot migrate CloudFront to pay-as-you-go"
-fi
-
 echo "Applying terraform/app."
 
 terraform -chdir=terraform/app apply -input=false -auto-approve \

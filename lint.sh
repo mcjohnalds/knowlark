@@ -6,8 +6,7 @@ cd "$(dirname "$0")" || exit 1
 
 [ -z "$(gofmt -l .)" ] || die "gofmt failed"
 
-shfmt -i 2 -ci -d *.sh .github/workflows/*.sh \
-  terraform/app/modules/cdn/*.sh >/dev/null ||
+shfmt -i 2 -ci -d *.sh .github/workflows/*.sh >/dev/null ||
   die "shfmt failed"
 
 prettier --check --prose-wrap always *.md >/dev/null ||
