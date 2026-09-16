@@ -45,7 +45,7 @@ resource "aws_cloudfront_distribution" "main" {
   http_version    = "http2and3"
   is_ipv6_enabled = true
   aliases         = [var.domain]
-  web_acl_id      = aws_wafv2_web_acl.main.arn
+  web_acl_id      = ""
 
   origin {
     origin_id   = "function"

@@ -32,28 +32,6 @@ find_subscription() {
   done
 }
 
-subscribe() {
-  distribution_arn=$1
-  web_acl_arn=$2
-
-  subscription=$(find_subscription "$distribution_arn") ||
-    die "cannot search the pricing plan subscriptions"
-
-  if [ -n "$subscription" ]; then
-    echo "The distribution already has a pricing plan."
-    return 0
-  fi
-
-  aws pricing-plan-manager create-subscription \
-    --region us-east-1 \
-    --plan-family CloudFront \
-    --plan-tier FREE \
-    --resource-arns "$distribution_arn" "$web_acl_arn" >/dev/null ||
-    die "cannot create the pricing plan subscription"
-
-  echo "Subscribed the distribution to the CloudFront Free plan."
-}
-
 cancel() {
   distribution_arn=$1
 
@@ -80,16 +58,48 @@ cancel() {
   echo "Cancelled the pricing plan for the distribution."
 }
 
+detach_waf() {
+  id=${1##*/}
+  config=$(aws cloudfront get-distribution-config --id "$id") ||
+    die "cannot read the CloudFront configuration"
+
+  web_acl=$(printf '%s' "$config" | jq -r '.DistributionConfig.WebACLId') ||
+    die "cannot read the WAF association"
+
+  if [ -n "$web_acl" ]; then
+    update=$(printf '%s' "$config" | jq --arg id "$id" '{
+    Id: $id,
+    IfMatch: .ETag,
+    DistributionConfig: (.DistributionConfig | .WebACLId = "")
+  }') || die "cannot prepare the CloudFront configuration"
+
+    aws cloudfront update-distribution --cli-input-json "$update" >/dev/null ||
+      die "cannot detach WAF from CloudFront"
+  fi
+
+  for ((attempt = 0; attempt < 600; attempt++)); do
+    status=$(aws cloudfront get-distribution --id "$id" \
+      --query Distribution.Status --output text) ||
+      die "cannot read the CloudFront deployment status"
+
+    if [ "$status" = Deployed ]; then
+      echo "Detached WAF from CloudFront."
+      return 0
+    fi
+
+    sleep 1
+  done
+
+  die "timed out waiting for CloudFront to detach WAF"
+}
+
 case $1 in
-  subscribe)
-    [ $# -eq 3 ] || die "usage: pricing-plan.sh subscribe <dist> <web-acl>"
-    subscribe "$2" "$3"
-    ;;
   cancel)
     [ $# -eq 2 ] || die "usage: pricing-plan.sh cancel <dist>"
     cancel "$2"
+    detach_waf "$2"
     ;;
   *)
-    die "usage: pricing-plan.sh <subscribe|cancel> ..."
+    die "usage: pricing-plan.sh cancel <dist>"
     ;;
 esac
