@@ -7,29 +7,13 @@ die() {
 }
 
 find_subscription() {
-  arns=$(
-    aws pricing-plan-manager list-subscriptions \
-      --region us-east-1 \
-      --query 'subscriptionSummaries[?planFamily==`CloudFront`].arn' \
-      --output text
-  ) || return 1
-
-  for arn in $arns; do
-    subscription=$(
-      aws pricing-plan-manager get-subscription \
-        --region us-east-1 \
-        --arn "$arn"
-    ) || return 1
-
-    match=$(printf '%s' "$subscription" |
-      jq -r --arg arn "$1" \
-        '.subscription.resourceArns | index($arn) // empty') || return 1
-
-    if [ -n "$match" ]; then
-      printf '%s' "$subscription"
-      return 0
-    fi
-  done
+  aws pricing-plan-manager list-subscriptions --region us-east-1 |
+    jq -c --arg arn "$1" '
+      .subscriptionSummaries[]? |
+      select(.planFamily == "CloudFront") |
+      select(.resourceArns | index($arn)) |
+      {subscription: ., eTag: .eTag}
+    '
 }
 
 cancel() {
@@ -49,13 +33,30 @@ cancel() {
   etag=$(printf '%s' "$subscription" | jq -re .eTag) ||
     die "cannot read the subscription etag"
 
-  aws pricing-plan-manager cancel-subscription \
-    --region us-east-1 \
-    --arn "$arn" \
-    --if-match "$etag" >/dev/null ||
-    die "cannot cancel the pricing plan subscription"
+  status=$(printf '%s' "$subscription" | jq -re .subscription.status) ||
+    die "cannot read the subscription status"
 
-  echo "Cancelled the pricing plan for the distribution."
+  if [ "$status" != SYNC_IN_PROGRESS ]; then
+    aws pricing-plan-manager cancel-subscription \
+      --region us-east-1 \
+      --arn "$arn" \
+      --if-match "$etag" >/dev/null ||
+      die "cannot cancel the pricing plan subscription"
+  fi
+
+  for ((attempt = 0; attempt < 600; attempt++)); do
+    subscription=$(find_subscription "$distribution_arn") ||
+      die "cannot read the pricing plan cancellation status"
+
+    if [ -z "$subscription" ]; then
+      echo "Cancelled the pricing plan for the distribution."
+      return 0
+    fi
+
+    sleep 1
+  done
+
+  die "timed out waiting for pricing plan cancellation"
 }
 
 detach_waf() {
