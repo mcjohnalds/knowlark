@@ -44,6 +44,7 @@ resource "aws_route53_record" "mail_verification" {
 
   records = [
     "apple-domain=ZUj9ciEFMkVSsyI6",
+    "google-site-verification=nd4bkn1mjuom0p1atf6bqixDWS17N9Ta87XNY14LZ90",
     "v=spf1 include:icloud.com ~all",
   ]
 }
